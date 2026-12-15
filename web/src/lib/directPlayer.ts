@@ -30,6 +30,7 @@ export class DirectPlayer {
 	private startPosition = 0;
 	private audioBlocked = false;
 	private errorFired = false;
+	private muxed = false;
 	private syncTimer: number | null = null;
 
 	constructor(container: HTMLElement, callbacks: DirectPlayerCallbacks) {
@@ -57,8 +58,12 @@ export class DirectPlayer {
 			this.videoMetadata = true;
 			this.maybeStart();
 		});
+		video.addEventListener('ended', () => {
+			if (!this.videoId || this.ended) return;
+			if (this.muxed || this.audioBlocked) this.handleEnded();
+		});
 		audio.addEventListener('loadedmetadata', () => {
-			if (!this.videoId) return;
+			if (!this.videoId || this.muxed) return;
 			this.audioMetadata = true;
 			this.maybeStart();
 		});
@@ -67,16 +72,12 @@ export class DirectPlayer {
 			this.handleError('video', this.video.error?.message || 'Video stream could not load');
 		});
 		audio.addEventListener('error', () => {
-			if (!this.videoId || this.errorFired) return;
+			if (!this.videoId || this.errorFired || this.muxed) return;
 			this.handleError('audio', this.audio.error?.message || 'Audio stream could not load');
 		});
 		audio.addEventListener('ended', () => {
-			if (!this.videoId || this.ended) return;
+			if (!this.videoId || this.ended || this.muxed) return;
 			this.handleEnded();
-		});
-		video.addEventListener('ended', () => {
-			if (!this.videoId || this.ended) return;
-			if (this.audioBlocked) this.handleEnded();
 		});
 	}
 
@@ -99,6 +100,7 @@ export class DirectPlayer {
 		this.starting = false;
 		this.errorFired = false;
 		this.audioBlocked = false;
+		this.muxed = Boolean(streams.muxed || streams.video.url === streams.audio.url);
 		this.videoMetadata = false;
 		this.audioMetadata = false;
 		this.startPosition = Math.max(0, Number.isFinite(startSeconds) ? startSeconds : 0);
@@ -109,10 +111,23 @@ export class DirectPlayer {
 		} catch {
 			// ignore
 		}
-		this.video.src = streams.video.url;
-		this.audio.src = streams.audio.url;
-		this.video.load();
-		this.audio.load();
+		if (this.muxed) {
+			this.video.muted = false;
+			this.video.defaultMuted = false;
+			this.video.removeAttribute('muted');
+			this.video.src = streams.video.url;
+			this.audio.removeAttribute('src');
+			this.video.load();
+			this.audio.load();
+		} else {
+			this.video.muted = true;
+			this.video.defaultMuted = true;
+			this.video.setAttribute('muted', '');
+			this.video.src = streams.video.url;
+			this.audio.src = streams.audio.url;
+			this.video.load();
+			this.audio.load();
+		}
 		this.callbacks.onState('LOADING');
 	}
 
@@ -120,10 +135,11 @@ export class DirectPlayer {
 		if (!this.videoId) return;
 		this.paused = false;
 		this.ended = false;
-		if (positionSeconds > 1 && Math.abs(this.audio.currentTime - positionSeconds) > 2) {
+		const current = this.muxed ? this.video.currentTime : this.audio.currentTime;
+		if (positionSeconds > 1 && Math.abs(current - positionSeconds) > 2) {
 			try {
 				this.video.currentTime = positionSeconds;
-				this.audio.currentTime = positionSeconds;
+				if (!this.muxed) this.audio.currentTime = positionSeconds;
 			} catch {
 				// ignore
 			}
@@ -145,6 +161,21 @@ export class DirectPlayer {
 
 	unlock(): void {
 		if (!this.videoId || this.paused) return;
+		if (this.muxed) {
+			this.video.muted = false;
+			this.video.defaultMuted = false;
+			this.video.removeAttribute('muted');
+			this.video
+				.play()
+				.then(() => {
+					if (!this.videoId) return;
+					this.audioBlocked = false;
+				})
+				.catch(() => {
+					// Still blocked; user can click again.
+				});
+			return;
+		}
 		const target = this.getPositionSeconds();
 		if (this.audioBlocked || this.audio.paused) {
 			try {
@@ -205,9 +236,9 @@ export class DirectPlayer {
 	getPositionSeconds(): number {
 		if (!this.videoId) return 0;
 		const value =
-			!this.audioBlocked && this.audio.readyState > 0
-				? this.audio.currentTime
-				: this.video.currentTime;
+			this.muxed || this.audioBlocked || this.audio.readyState <= 0
+				? this.video.currentTime
+				: this.audio.currentTime;
 		return Number.isFinite(value) && value > 0 ? value : 0;
 	}
 
@@ -224,7 +255,10 @@ export class DirectPlayer {
 	}
 
 	private maybeStart(): void {
-		if (!this.videoMetadata || !this.audioMetadata) return;
+		const ready = this.muxed
+			? this.videoMetadata
+			: this.videoMetadata && this.audioMetadata;
+		if (!ready) return;
 		if (this.starting || this.started) return;
 		void this.startWhenReady();
 	}
@@ -235,10 +269,14 @@ export class DirectPlayer {
 		const token = this.loadToken;
 		try {
 			if (this.startPosition > 0.05) {
-				await Promise.all([
-					this.seekElement(this.video, this.startPosition),
-					this.seekElement(this.audio, this.startPosition)
-				]);
+				if (this.muxed) {
+					await this.seekElement(this.video, this.startPosition);
+				} else {
+					await Promise.all([
+						this.seekElement(this.video, this.startPosition),
+						this.seekElement(this.audio, this.startPosition)
+					]);
+				}
 			}
 		} catch {
 			// ignore seek errors
@@ -274,6 +312,35 @@ export class DirectPlayer {
 	private async playBoth(token: number): Promise<void> {
 		if (token !== this.loadToken || !this.videoId || this.errorFired) return;
 		this.started = true;
+
+		if (this.muxed) {
+			try {
+				await this.video.play();
+				if (token !== this.loadToken) return;
+				this.audioBlocked = false;
+			} catch (err) {
+				if (token !== this.loadToken) return;
+				const name = err instanceof DOMException ? err.name : '';
+				if (name === 'NotAllowedError' || name === 'AbortError') {
+					this.audioBlocked = true;
+					this.video.muted = true;
+					try {
+						await this.video.play();
+					} catch {
+						// stay paused until user interaction
+					}
+					if (token !== this.loadToken) return;
+				} else {
+					this.handleError('video', 'Video playback was rejected by the browser');
+					return;
+				}
+			}
+			if (token !== this.loadToken || !this.videoId || this.errorFired) return;
+			this.paused = false;
+			this.callbacks.onState('PLAYING');
+			return;
+		}
+
 		const videoPromise = this.video.play().catch(() => {
 			if (token === this.loadToken && !this.errorFired) {
 				this.handleError('video', 'Video playback was rejected by the browser');
@@ -302,7 +369,7 @@ export class DirectPlayer {
 
 	private startSync(token: number): void {
 		this.stopSync();
-		if (this.audioBlocked) return;
+		if (this.audioBlocked || this.muxed) return;
 		this.syncTimer = window.setInterval(() => {
 			if (token !== this.loadToken || !this.videoId) return;
 			this.syncTick();

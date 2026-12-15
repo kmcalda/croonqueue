@@ -88,6 +88,13 @@ export interface DirectStreamsResponse {
 	duration_ms: number;
 	video: DirectMedia;
 	audio: DirectMedia;
+	muxed?: boolean;
+}
+
+export interface ResolvedStreamsResult {
+	streams: DirectStreamsResponse;
+	provider: 'invidious' | 'piped';
+	instance: string;
 }
 
 export interface HostState {

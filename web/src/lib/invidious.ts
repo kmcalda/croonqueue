@@ -1,4 +1,4 @@
-import type { DirectMedia, DirectStreamsResponse } from './types';
+import type { DirectMedia, DirectStreamsResponse, ResolvedStreamsResult } from './types';
 
 const DEFAULT_INSTANCES = [
 	'https://yt.chocolatemoo53.com',
@@ -8,10 +8,13 @@ const INSTANCES_LIST_URL = 'https://api.invidious.io/instances.json?sort_by=type
 const RESOLVE_TTL_MS = 5 * 60 * 1000;
 const INSTANCES_TTL_MS = 60 * 60 * 1000;
 const INSTANCE_COOLDOWN_MS = 30 * 1000;
+const FETCH_TIMEOUT_MS = 5000;
+const PREFERRED_MAX_HEIGHT = 480;
+const FALLBACK_MAX_HEIGHT = 720;
 
 interface CachedStreams {
 	expiresAt: number;
-	streams: DirectStreamsResponse;
+	result: ResolvedStreamsResult;
 }
 
 interface InvidiousFormat {
@@ -132,11 +135,15 @@ export function parseInvidiousVideo(videoId: string, data: InvidiousVideo): Dire
 		throw new Error('Public resolver did not return video and audio streams');
 	}
 
+	const within480 = videoCandidates.filter((format) => {
+		const height = parseHeight(format);
+		return height === 0 || height <= PREFERRED_MAX_HEIGHT;
+	});
 	const within720 = videoCandidates.filter((format) => {
 		const height = parseHeight(format);
-		return height === 0 || height <= 720;
+		return height === 0 || height <= FALLBACK_MAX_HEIGHT;
 	});
-	const videoPool = within720.length > 0 ? within720 : videoCandidates;
+	const videoPool = within480.length > 0 ? within480 : within720.length > 0 ? within720 : videoCandidates;
 
 	function videoScore(format: InvidiousFormat): [number, number, number] {
 		const type = String(format.type || '').toLowerCase();
@@ -179,36 +186,49 @@ export function parseInvidiousVideo(videoId: string, data: InvidiousVideo): Dire
 	};
 }
 
-export async function resolveInvidiousStreams(videoId: string): Promise<DirectStreamsResponse> {
+export async function resolveInvidiousStreams(
+	videoId: string,
+	options: { force?: boolean } = {}
+): Promise<ResolvedStreamsResult> {
 	const now = Date.now();
-	const cached = streamCache.get(videoId);
-	if (cached && cached.expiresAt > now) return cached.streams;
+	if (options.force) {
+		streamCache.delete(videoId);
+	} else {
+		const cached = streamCache.get(videoId);
+		if (cached && cached.expiresAt > now) return cached.result;
+		if (cached) streamCache.delete(videoId);
+	}
 
 	const instances = await discoverInstances();
 	const healthy = instances.filter((instance) => (instanceCooldowns.get(instance) ?? 0) <= Date.now());
 	const candidates = healthy.length > 0 ? healthy : instances;
-	let lastError: unknown = null;
 
-	for (const instance of candidates) {
+	const attempts = candidates.map(async (instance) => {
 		try {
 			const response = await fetchWithTimeout(
 				`${instance}/api/v1/videos/${encodeURIComponent(videoId)}`,
 				{ headers: { Accept: 'application/json' }, cache: 'no-store' },
-				7000
+				FETCH_TIMEOUT_MS
 			);
 			if (!response.ok) throw new Error(`HTTP ${response.status}`);
 			const data = (await response.json()) as InvidiousVideo;
 			const streams = parseInvidiousVideo(videoId, data);
+			const result: ResolvedStreamsResult = { streams, provider: 'invidious', instance };
 			streamCache.set(videoId, {
 				expiresAt: Date.now() + RESOLVE_TTL_MS,
-				streams
+				result
 			});
 			instanceCooldowns.delete(instance);
-			return streams;
+			return result;
 		} catch (err) {
-			lastError = err;
 			instanceCooldowns.set(instance, Date.now() + INSTANCE_COOLDOWN_MS);
+			throw err;
 		}
+	});
+
+	try {
+		return await Promise.any(attempts);
+	} catch {
+		throw new Error('Public Invidious resolver unavailable');
 	}
-	throw lastError instanceof Error ? lastError : new Error('Public resolver unavailable');
 }

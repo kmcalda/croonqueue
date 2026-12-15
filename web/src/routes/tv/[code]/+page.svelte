@@ -7,7 +7,7 @@
 	import Marquee from '#lib/components/Marquee.svelte';
 	import { DirectPlayer, type DirectPlaybackState } from '#lib/directPlayer';
 	import { copyText, formatMs } from '#lib/format';
-	import { resolveInvidiousStreams } from '#lib/invidious';
+	import { resolvePublicStreams } from '#lib/publicResolver';
 	import {
 		playCountdownTick,
 		playScoreSounds,
@@ -71,9 +71,9 @@
 	let forceIframeFor: string | null = null;
 	let directFailureCount = 0;
 	let directSessionDisabled = false;
-	let browserResolverFailureCount = 0;
-	let browserResolverSessionDisabled = false;
-	let activeResolverSource: 'server' | 'browser' | null = null;
+	let activeResolverSource: 'server' | 'invidious' | 'piped' | null = null;
+	let directRetryDoneFor: string | null = null;
+	let iframeRetryDoneFor: string | null = null;
 
 	const joinLink = $derived(
 		joinUrl || (typeof window !== 'undefined' ? `${window.location.origin}/join/${code}` : '')
@@ -462,6 +462,10 @@
 			return;
 		}
 		currentVideoId = videoId;
+		if (directRetryDoneFor !== videoId && iframeRetryDoneFor !== videoId) {
+			directRetryDoneFor = null;
+			iframeRetryDoneFor = null;
+		}
 		engine = 'direct';
 		errorSentFor = null;
 		endedSentFor = null;
@@ -479,9 +483,14 @@
 		token: number,
 		videoId: string,
 		positionMs: number,
-		paused: boolean
+		paused: boolean,
+		options: { force?: boolean; skipServer?: boolean; allowIframeFallback?: boolean } = {}
 	) {
-		const allowServer = directPlaybackEnabled && !directSessionDisabled && Boolean(tvToken);
+		const allowServer =
+			!options.skipServer &&
+			directPlaybackEnabled &&
+			!directSessionDisabled &&
+			Boolean(tvToken);
 		if (allowServer) {
 			try {
 				const streams = await api.resolveDirectStreams(code, tvToken, videoId);
@@ -493,19 +502,28 @@
 				noteDirectFailure();
 			}
 		}
-		if (browserResolverEnabled && !browserResolverSessionDisabled) {
+		if (browserResolverEnabled) {
 			try {
-				const streams = await resolveInvidiousStreams(videoId);
+				const resolved = await resolvePublicStreams(videoId, { force: options.force });
 				if (token !== playRequestToken) return;
-				startDirectPlayback(videoId, streams, positionMs, paused, 'browser');
+				startDirectPlayback(
+					videoId,
+					resolved.streams,
+					positionMs,
+					paused,
+					resolved.provider
+				);
 				return;
 			} catch {
 				if (token !== playRequestToken) return;
-				noteBrowserResolverFailure();
 			}
 		}
 		if (token !== playRequestToken) return;
 		if (currentPhase !== 'PLAYBACK') return;
+		if (options.allowIframeFallback === false) {
+			sendPlayerError('Could not play this video');
+			return;
+		}
 		fallbackToIframe(videoId, positionMs, paused);
 	}
 
@@ -514,7 +532,7 @@
 		streams: Awaited<ReturnType<typeof api.resolveDirectStreams>>,
 		positionMs: number,
 		paused: boolean,
-		source: 'server' | 'browser'
+		source: 'server' | 'invidious' | 'piped'
 	) {
 		initDirectPlayer();
 		if (!directPlayer) {
@@ -531,11 +549,6 @@
 	function noteDirectFailure() {
 		directFailureCount += 1;
 		if (directFailureCount >= 2) directSessionDisabled = true;
-	}
-
-	function noteBrowserResolverFailure() {
-		browserResolverFailureCount += 1;
-		if (browserResolverFailureCount >= 2) browserResolverSessionDisabled = true;
 	}
 
 	function fallbackToIframe(videoId: string, positionMs: number, paused: boolean) {
@@ -596,6 +609,9 @@
 		stopProgress();
 		if (directPlayer) directPlayer.stop();
 		activeResolverSource = null;
+		directRetryDoneFor = null;
+		iframeRetryDoneFor = null;
+		forceIframeFor = null;
 		engine = null;
 		if (player && playerReady) {
 			try {
@@ -716,11 +732,9 @@
 		}
 	}
 
-	function onPlayerError(codeValue: number) {
-		if (engine !== 'iframe' || !currentVideoId) return;
-		if (errorSentFor === currentVideoId) return;
+	function sendPlayerError(message: string) {
+		if (!currentVideoId || errorSentFor === currentVideoId) return;
 		errorSentFor = currentVideoId;
-		const message = youtubeErrorMessage(Number(codeValue));
 		stopProgress();
 		socket?.send({
 			type: 'player_error',
@@ -729,11 +743,43 @@
 		});
 	}
 
+	function onPlayerError(codeValue: number) {
+		if (engine !== 'iframe' || !currentVideoId) return;
+		if (errorSentFor === currentVideoId) return;
+		const videoId = currentVideoId;
+		if (
+			browserResolverEnabled &&
+			iframeRetryDoneFor !== videoId &&
+			directRetryDoneFor !== videoId
+		) {
+			iframeRetryDoneFor = videoId;
+			directRetryDoneFor = videoId;
+			const token = ++playRequestToken;
+			pendingIframePlay = null;
+			pendingPauseAfterLoad = false;
+			stopProgress();
+			if (directPlayer) directPlayer.stop();
+			if (player && playerReady) {
+				try {
+					player.stopVideo();
+				} catch {
+					// ignore
+				}
+			}
+			void resolveAndPlayDirect(token, videoId, 0, false, {
+				force: true,
+				skipServer: true,
+				allowIframeFallback: false
+			});
+			return;
+		}
+		sendPlayerError(youtubeErrorMessage(Number(codeValue)));
+	}
+
 	function handleDirectState(state: DirectPlaybackState) {
 		if (engine !== 'direct' || !currentVideoId) return;
 		if (state === 'PLAYING') {
 			directFailureCount = 0;
-			browserResolverFailureCount = 0;
 		}
 		reportState(state);
 	}
@@ -749,10 +795,32 @@
 	function handleDirectError(videoId: string, _message: string) {
 		if (engine !== 'direct' || currentVideoId !== videoId) return;
 		const positionMs = directPlayer?.getPositionMs() ?? 0;
-		if (activeResolverSource === 'browser') {
-			noteBrowserResolverFailure();
-		} else {
-			noteDirectFailure();
+		if (activeResolverSource === 'server') noteDirectFailure();
+		if (directPlayer) {
+			try {
+				directPlayer.stop();
+			} catch {
+				// ignore
+			}
+		}
+
+		if (
+			browserResolverEnabled &&
+			directRetryDoneFor !== videoId &&
+			iframeRetryDoneFor !== videoId
+		) {
+			directRetryDoneFor = videoId;
+			const token = ++playRequestToken;
+			void resolveAndPlayDirect(token, videoId, positionMs, false, {
+				force: true,
+				skipServer: true,
+				allowIframeFallback: true
+			});
+			return;
+		}
+		if (iframeRetryDoneFor === videoId) {
+			sendPlayerError('Could not play this video');
+			return;
 		}
 		fallbackToIframe(videoId, positionMs, false);
 	}
