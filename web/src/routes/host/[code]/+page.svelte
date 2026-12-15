@@ -3,6 +3,8 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import * as api from '#lib/api';
+	import { parseActivity } from '#lib/activity';
+	import ActivityToasts from '#lib/components/ActivityToasts.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Marquee from '#lib/components/Marquee.svelte';
@@ -15,7 +17,7 @@
 		getHostPin,
 		setHostPin
 	} from '#lib/session';
-	import type { GuestInfo, HostCommand, RoomSnapshot } from '#lib/types';
+	import type { ActivityEvent, GuestInfo, HostCommand, RoomSnapshot, WsMessage } from '#lib/types';
 	import { RoomSocket, type SocketStatus } from '#lib/ws';
 
 	const code = $derived(String(page.params.code || '').toUpperCase());
@@ -48,6 +50,8 @@
 	} | null>(null);
 	let socket: RoomSocket | null = null;
 	let toastTimer: ReturnType<typeof setTimeout> | null = null;
+	let activityToasts = $state<ActivityEvent[]>([]);
+	const activityTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 	const progressPercent = $derived(
 		room && room.playback_duration_ms > 0
@@ -142,6 +146,7 @@
 		status = 'connecting';
 		error = '';
 		tab = 'home';
+		clearActivityToasts();
 		const stored = getHostPin(currentCode);
 		if (stored) {
 			void initHost(stored, currentCode, loadToken);
@@ -149,6 +154,7 @@
 			authChecked = true;
 		}
 		return () => {
+			clearActivityToasts();
 			socket?.close();
 			socket = null;
 		};
@@ -202,6 +208,10 @@
 			),
 			{
 				onMessage: (message) => {
+					if (message.type === 'activity') {
+						pushActivity(message);
+						return;
+					}
 					if (message.type === 'snapshot' && message.room) {
 						const snapshot = message.room as RoomSnapshot;
 						room = snapshot;
@@ -230,6 +240,7 @@
 		pin = '';
 		pinInput = '';
 		room = null;
+		clearActivityToasts();
 		clearHostPin(code);
 	}
 
@@ -237,6 +248,36 @@
 		toast = message;
 		if (toastTimer) clearTimeout(toastTimer);
 		toastTimer = setTimeout(() => (toast = ''), 3000);
+	}
+
+	function pushActivity(message: WsMessage) {
+		const event = parseActivity(message);
+		if (!event) return;
+		const next = [...activityToasts, event];
+		while (next.length > 3) {
+			const dropped = next.shift();
+			if (dropped) {
+				const timer = activityTimers.get(dropped.id);
+				if (timer) clearTimeout(timer);
+				activityTimers.delete(dropped.id);
+			}
+		}
+		activityToasts = next;
+		const timer = setTimeout(() => dismissActivity(event.id), 4000);
+		activityTimers.set(event.id, timer);
+	}
+
+	function dismissActivity(id: string) {
+		const timer = activityTimers.get(id);
+		if (timer) clearTimeout(timer);
+		activityTimers.delete(id);
+		activityToasts = activityToasts.filter((item) => item.id !== id);
+	}
+
+	function clearActivityToasts() {
+		for (const timer of activityTimers.values()) clearTimeout(timer);
+		activityTimers.clear();
+		activityToasts = [];
 	}
 
 	async function runCommand(command: HostCommand) {
@@ -488,6 +529,8 @@
 				</button>
 			</div>
 		</header>
+
+		<ActivityToasts items={activityToasts} />
 
 		{#if toast}
 			<div class="notice-box" role="status" style="margin-bottom: 0.85rem">{toast}</div>

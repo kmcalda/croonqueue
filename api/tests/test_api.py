@@ -385,3 +385,117 @@ def test_websocket_snapshots_and_auth(client: TestClient):
         message = ws.receive_json()
         assert message["type"] == "snapshot"
         assert message["room"]["code"] == code
+
+
+def _next_activity(ws, limit: int = 30) -> dict:
+    for _ in range(limit):
+        message = ws.receive_json()
+        if message.get("type") == "activity":
+            return message["activity"]
+    raise AssertionError("No activity message received")
+
+
+def _read_until_snapshot(ws, predicate, limit: int = 30):
+    seen: list[dict] = []
+    for _ in range(limit):
+        message = ws.receive_json()
+        seen.append(message)
+        if message.get("type") == "snapshot" and predicate(message["room"]):
+            return seen
+    raise AssertionError("Expected snapshot not received")
+
+
+def test_websocket_activity_notifications(client: TestClient):
+    created = client.post("/api/rooms").json()
+    code = created["code"]
+    pin = created["host_pin"]
+    tv_token = created["tv_token"]
+    alice = client.post(f"/api/rooms/{code}/join", json={"name": "Alice"}).json()
+    alice_token = alice["token"]
+
+    with (
+        client.websocket_connect(f"/ws/rooms/{code}?role=tv&token={tv_token}") as tv,
+        client.websocket_connect(f"/ws/rooms/{code}?role=host&token={pin}") as host,
+        client.websocket_connect(
+            f"/ws/rooms/{code}?role=guest&token={alice_token}"
+        ) as guest,
+    ):
+        # Guest joins -> TV and host are notified; other guests are not.
+        bob = client.post(f"/api/rooms/{code}/join", json={"name": "Bob"})
+        assert bob.status_code == 200
+
+        tv_join = _next_activity(tv)
+        host_join = _next_activity(host)
+        for event in (tv_join, host_join):
+            assert event["id"]
+            assert event["kind"] == "guest_joined"
+            assert event["actor"] == "Bob"
+            assert event["message"] == "Bob joined the room"
+
+        guest_seen = _read_until_snapshot(guest, lambda r: r["guest_count"] == 2)
+        assert all(message.get("type") != "activity" for message in guest_seen)
+
+        # Guest adds a song -> TV and host are notified; guest socket is not.
+        search = client.get(
+            f"/api/rooms/{code}/search?q=test",
+            headers={"X-Guest-Token": alice_token},
+        )
+        assert search.status_code == 200
+        result = search.json()["results"][0]
+        added = client.post(
+            f"/api/rooms/{code}/queue",
+            json={"video_id": result["video_id"]},
+            headers={"X-Guest-Token": alice_token},
+        )
+        assert added.status_code == 200
+
+        tv_add = _next_activity(tv)
+        host_add = _next_activity(host)
+        for event in (tv_add, host_add):
+            assert event["kind"] == "song_added"
+            assert event["actor"] == "Alice"
+            assert event["title"] == result["title"]
+            assert result["title"] in event["message"]
+
+        guest_seen = _read_until_snapshot(
+            guest,
+            lambda r: (r.get("now_playing") or {}).get("video_id") == result["video_id"]
+            or any(item["video_id"] == result["video_id"] for item in r["queue"]),
+        )
+        assert all(message.get("type") != "activity" for message in guest_seen)
+
+        # Rejected duplicate add emits no activity.
+        duplicate = client.post(
+            f"/api/rooms/{code}/queue",
+            json={"video_id": result["video_id"]},
+            headers={"X-Guest-Token": alice_token},
+        )
+        assert duplicate.status_code == 409
+        client.post(
+            f"/api/rooms/{code}/host/command",
+            json={"command": "set_lock", "locked": True},
+            headers={"X-Host-Pin": pin},
+        )
+        seen = _read_until_snapshot(tv, lambda r: r["settings"]["joins_locked"])
+        assert all(message.get("type") != "activity" for message in seen)
+
+        # Host adds a song -> TV is notified; host panel does not get its own event.
+        host_added = client.post(
+            f"/api/rooms/{code}/host/queue",
+            json={"video_id": result["video_id"]},
+            headers={"X-Host-Pin": pin},
+        )
+        assert host_added.status_code == 200
+        tv_host_add = _next_activity(tv)
+        assert tv_host_add["kind"] == "song_added"
+        assert tv_host_add["actor"] == "Host"
+        assert tv_host_add["title"] == result["title"]
+        assert tv_host_add["message"] == f"Host added “{result['title']}”"
+
+        client.post(
+            f"/api/rooms/{code}/host/command",
+            json={"command": "set_lock", "locked": False},
+            headers={"X-Host-Pin": pin},
+        )
+        host_seen = _read_until_snapshot(host, lambda r: not r["settings"]["joins_locked"])
+        assert all(message.get("type") != "activity" for message in host_seen)

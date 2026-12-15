@@ -104,6 +104,7 @@ Endpoint: `/ws/rooms/{code}?role=guest|host|tv&token=...`
 Server → client:
 
 - `snapshot` — personalized room snapshot
+- `activity` — ephemeral notification event for TV/host sockets (`id`, `kind`: `guest_joined` | `song_added`, `message`, `actor`, optional `title`); sent on successful joins and queue adds, never replayed
 - `sync` — sent to a reconnecting TV mid-song (`phase`, `playback`, `video_id`, `position_ms`)
 - `command` — TV playback commands (`play`, `pause`, `stop`, etc.; drained from `room.outbox`)
 
@@ -132,7 +133,7 @@ Both direct resolvers feed `web/src/lib/directPlayer.ts`: video-only muted in `<
 
 - Raw InnerTube WEB `httpx` client in `api/app/search.py`, behind `SearchProvider` for tests/replacement.
 - Strict karaoke filter requires karaoke/instrumental/minus-one/backing-track terms and rejects reaction/tutorial/concert terms. Plain queries lacking a karaoke term are augmented with `karaoke` (`build_search_query`) before searching.
-- A video must have appeared in search (`known_videos`, 10-min TTL) before it can be queued.
+- A video must have appeared in search in that room (`room.known_videos`, kept for the room lifetime) before it can be queued, so persisted sessionStorage search results remain addable after long idle periods.
 - Search cursors are guest/host-bound and expire after 10 minutes. Initial results live under `contents.twoColumnSearchResultsRenderer…`; continuations under `onResponseReceivedCommands[].appendContinuationItemsAction.continuationItems`.
 - Suggestions use `suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=en&q=...` via `InnerTubeSearchProvider.suggest`; cached 60s server-side.
 - `SearchPanel.svelte` adds client-side genre pills (no “All” pill; hidden while typing; active pill toggles off), recent searches excluding genre labels, 220ms debounced suggestions with keyboard nav, skeleton loading, infinite scroll, and session persistence.
@@ -149,6 +150,7 @@ Both direct resolvers feed `web/src/lib/directPlayer.ts`: video-only muted in `<
   - Leaving TV sends keepalive pause request; resumed paused room shows controls with Play.
 - Host panel: authenticated header (copy code, Live, TV connected/offline, playback mode, Lock panel), 3-tab bottom nav (`Home`, `Search`, `Guests`), grouped transport/utility controls, Now playing with requester/score icons, Guests list with Kick and clear sessions, invite QR/link/PIN, TV display toggles/End room. Uses native confirm `<dialog>` and no `window.confirm`.
 - Guest remote: header shows `Joined as <name>`; Home/Search/Favorites tabs; favorites stored in `localStorage` under `croonqueue.favorites`; search result and favorite buttons show Playing/Queued with fixed action column; active sessions resumable from home.
+- Activity notifications: shared `ActivityToasts.svelte` renders stacked, auto-dismissing join/add toasts on TV and host panel (last 3 kept, ~4s each, `pointer-events: none`, reduced-motion friendly). Server emits `activity` events to `tv`/`host` sockets only (host add notifies TV only; guest remotes stay quiet).
 - Shared UI: `ConfirmDialog.svelte` (`showModal`, `closedby="any"` with fallback, safe action focused), `Icon.svelte` inline SVGs, `Marquee.svelte` (ResizeObserver, overflow-only, pauses on hover, reduced motion), `ConfettiBurst.svelte` canvas.
 - Typography: self-hosted Plus Jakarta Sans variable WOFF2 (OFL) preloaded; FastAPI serves `/fonts/*.woff2` with immutable cache. Browser baseline 2024; `modern-web-guidance` legacy scan is clean.
 - Sounds: `scoreSounds.ts` Web Audio loads `score-applause.mp3`, `score-chime.wav`, `score-tick.wav` lazily on the sound-unlock gesture; volume 0.62/0.32/0.45; applause fades over ~400ms when leaving score; skipped when sound is locked.

@@ -5,6 +5,7 @@ import io
 import logging
 import os
 import re
+import uuid
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -119,6 +120,37 @@ class Hub:
                 except Exception:
                     self.remove(code, client)
 
+    async def broadcast_activity(
+        self,
+        code: str,
+        activity: dict[str, Any],
+        *,
+        roles: set[str] | None = None,
+    ) -> None:
+        sorted_clients = list(self.connections.get(code, set()))
+        payload = {"type": "activity", "activity": activity}
+        for client in sorted_clients:
+            if roles is not None and client.role not in roles:
+                continue
+            try:
+                await client.websocket.send_json(payload)
+            except Exception:
+                self.remove(code, client)
+
+
+def _activity_event(
+    kind: str, message: str, *, actor: str, title: str | None = None
+) -> dict[str, Any]:
+    event: dict[str, Any] = {
+        "id": uuid.uuid4().hex,
+        "kind": kind,
+        "message": message,
+        "actor": actor,
+    }
+    if title is not None:
+        event["title"] = title
+    return event
+
 
 def _guest_token(request: Request) -> str | None:
     token = request.headers.get("x-guest-token")
@@ -226,6 +258,16 @@ def create_app(
         room = service.require_room(code)
         result = service.join_guest(room, body.name)
         await hub.broadcast_room(room.code)
+        guest_name = result.room.guest_name or body.name.strip()[:24]
+        await hub.broadcast_activity(
+            room.code,
+            _activity_event(
+                "guest_joined",
+                f"{guest_name} joined the room",
+                actor=guest_name,
+            ),
+            roles={"tv", "host"},
+        )
         return result
 
     @app.delete("/api/rooms/{code}/guest", status_code=204)
@@ -278,8 +320,18 @@ def create_app(
     ) -> RoomSnapshot:
         room = service.require_room(code)
         guest = service.require_guest(room, _guest_token(request))
-        service.add_song(room, guest, body.video_id)
+        song = service.add_song(room, guest, body.video_id)
         await hub.broadcast_room(room.code)
+        await hub.broadcast_activity(
+            room.code,
+            _activity_event(
+                "song_added",
+                f"{guest.name} added “{song.title}”",
+                actor=guest.name,
+                title=song.title,
+            ),
+            roles={"tv", "host"},
+        )
         return service.snapshot_for(room, guest)
 
     @app.delete("/api/rooms/{code}/queue/{item_id}", response_model=RoomSnapshot)
@@ -348,8 +400,18 @@ def create_app(
     ) -> RoomSnapshot:
         room = service.require_room(code)
         service.require_host(room, _host_pin(request))
-        service.host_add_song(room, body.video_id)
+        song = service.host_add_song(room, body.video_id)
         await hub.broadcast_room(room.code)
+        await hub.broadcast_activity(
+            room.code,
+            _activity_event(
+                "song_added",
+                f"Host added “{song.title}”",
+                actor="Host",
+                title=song.title,
+            ),
+            roles={"tv"},
+        )
         return service.snapshot_for(room, host=True)
 
     @app.post("/api/rooms/{code}/host/command", response_model=RoomSnapshot)

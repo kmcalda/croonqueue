@@ -137,9 +137,18 @@ export interface HostCommand {
 	paused?: boolean | null;
 }
 
+export interface ActivityEvent {
+	id: string;
+	kind: 'guest_joined' | 'song_added';
+	message: string;
+	actor?: string;
+	title?: string;
+}
+
 export interface WsMessage {
 	type: string;
 	room?: RoomSnapshot;
+	activity?: ActivityEvent;
 	command?: string;
 	video_id?: string | null;
 	position_ms?: number;

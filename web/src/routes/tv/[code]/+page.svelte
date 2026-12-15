@@ -3,6 +3,8 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import * as api from '#lib/api';
+	import { parseActivity } from '#lib/activity';
+	import ActivityToasts from '#lib/components/ActivityToasts.svelte';
 	import ConfettiBurst from '#lib/components/ConfettiBurst.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -18,7 +20,7 @@
 		unlockScoreSounds
 	} from '#lib/scoreSounds';
 	import { clearRoomSessions, getTvToken } from '#lib/session';
-	import type { RoomSnapshot, WsMessage } from '#lib/types';
+	import type { ActivityEvent, RoomSnapshot, WsMessage } from '#lib/types';
 	import { RoomSocket, type SocketStatus } from '#lib/ws';
 	import { loadYouTubeApi, youtubeErrorMessage } from '#lib/youtube';
 
@@ -82,6 +84,8 @@
 	let roomMenuError = $state('');
 	let endingRoom = $state(false);
 	let endConfirmOpen = $state(false);
+	let activityToasts = $state<ActivityEvent[]>([]);
+	const activityTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 	const joinLink = $derived(
 		joinUrl || (typeof window !== 'undefined' ? `${window.location.origin}/join/${code}` : '')
@@ -250,6 +254,7 @@
 			document.removeEventListener('fullscreenchange', syncFullscreen);
 			document.removeEventListener('webkitfullscreenchange', syncFullscreen);
 			if (localNoticeTimer) clearTimeout(localNoticeTimer);
+			clearActivityToasts();
 			if (directPlayer) {
 				directPlayer.destroy();
 				directPlayer = null;
@@ -453,6 +458,10 @@
 	}
 
 	function handleMessage(message: WsMessage) {
+		if (message.type === 'activity') {
+			pushActivity(message);
+			return;
+		}
 		if (message.type === 'snapshot' && message.room) {
 			const next = message.room;
 			room = next;
@@ -888,6 +897,36 @@
 		localNotice = message;
 		if (localNoticeTimer) clearTimeout(localNoticeTimer);
 		localNoticeTimer = setTimeout(() => (localNotice = ''), 6000);
+	}
+
+	function pushActivity(message: WsMessage) {
+		const event = parseActivity(message);
+		if (!event) return;
+		const next = [...activityToasts, event];
+		while (next.length > 3) {
+			const dropped = next.shift();
+			if (dropped) {
+				const timer = activityTimers.get(dropped.id);
+				if (timer) clearTimeout(timer);
+				activityTimers.delete(dropped.id);
+			}
+		}
+		activityToasts = next;
+		const timer = setTimeout(() => dismissActivity(event.id), 4000);
+		activityTimers.set(event.id, timer);
+	}
+
+	function dismissActivity(id: string) {
+		const timer = activityTimers.get(id);
+		if (timer) clearTimeout(timer);
+		activityTimers.delete(id);
+		activityToasts = activityToasts.filter((item) => item.id !== id);
+	}
+
+	function clearActivityToasts() {
+		for (const timer of activityTimers.values()) clearTimeout(timer);
+		activityTimers.clear();
+		activityToasts = [];
 	}
 
 	function unlockSound() {
@@ -1361,6 +1400,8 @@
 	{#if visibleNotice && !fatal}
 		<div class="tv-toast" role="status">{visibleNotice}</div>
 	{/if}
+
+	<ActivityToasts items={activityToasts} />
 
 	{#if !fatal}
 		<div class="tv-corner-actions">

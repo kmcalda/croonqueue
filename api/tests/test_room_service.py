@@ -46,6 +46,27 @@ def search_and_add(service: RoomService, room, guest, query: str = "test", index
     return page
 
 
+def test_searched_song_remains_addable_after_long_idle():
+    service, clock = make_service()
+    room = service.create_room()
+    guest = join(service, room, "A")
+    page = asyncio.run(service.guest_search(room, guest, "idle song", None))
+    result = page.results[0]
+
+    # Wait well past the old 10-minute TTL; adding from the persisted result list still works.
+    clock.advance(3600)
+    service.add_song(room, guest, result.video_id)
+    assert room.now_playing is not None
+    assert room.now_playing.video_id == result.video_id
+
+    # Search provenance is scoped to the room where the search happened.
+    other_room = service.create_room()
+    other_guest = join(service, other_room, "B")
+    with pytest.raises(RoomError) as exc:
+        service.add_song(other_room, other_guest, result.video_id)
+    assert exc.value.code == 400
+
+
 def test_rotation_and_host_turn():
     service, _ = make_service()
     room = service.create_room()

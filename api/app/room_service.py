@@ -28,7 +28,6 @@ MAX_SONGS_PER_GUEST = 4
 MAX_QUEUE = 100
 INTRO_SECONDS = 13
 SCORE_SECONDS = 5
-VIDEO_TTL_SECONDS = 600
 CURSOR_TTL_SECONDS = 600
 SEARCH_WINDOW_SECONDS = 60.0
 GUEST_SEARCH_LIMIT = 10
@@ -76,7 +75,6 @@ class Song:
 @dataclass
 class KnownVideo:
     result: SearchResult
-    expires_at: float
 
 
 @dataclass
@@ -111,6 +109,7 @@ class Room:
     last_countdown_display: int = 0
     rotation_locked: bool = False
     added_counter: int = 0
+    known_videos: dict[str, KnownVideo] = field(default_factory=dict)
     outbox: list[dict[str, Any]] = field(default_factory=list)
     dirty: bool = False
 
@@ -127,7 +126,6 @@ class RoomService:
         self._clock = clock
         self._rng = rng or random.Random()
         self.rooms: dict[str, Room] = {}
-        self.known_videos: dict[str, KnownVideo] = {}
         self.search_cursors: dict[str, SearchCursor] = {}
         self._search_cache: dict[str, tuple[float, SearchPage]] = {}
         self._suggest_cache: dict[str, tuple[float, list[str]]] = {}
@@ -363,7 +361,7 @@ class RoomService:
 
         now = time.time()
         for result in page.results:
-            self.known_videos[result.video_id] = KnownVideo(result, now + VIDEO_TTL_SECONDS)
+            room.known_videos[result.video_id] = KnownVideo(result)
 
         next_cursor = None
         if page.next_token:
@@ -446,25 +444,22 @@ class RoomService:
         expired = [key for key, cursor in self.search_cursors.items() if cursor.expires_at <= now]
         for key in expired:
             self.search_cursors.pop(key, None)
-        expired_videos = [key for key, item in self.known_videos.items() if item.expires_at <= now]
-        for key in expired_videos:
-            self.known_videos.pop(key, None)
         expired_cache = [key for key, (expiry, _) in self._search_cache.items() if expiry <= now]
         for key in expired_cache:
             self._search_cache.pop(key, None)
 
     # -------------------------------------------------------------------- queue
-    def add_song(self, room: Room, guest: Guest, video_id: str) -> None:
+    def add_song(self, room: Room, guest: Guest, video_id: str) -> Song:
         if sum(1 for song in room.queue if song.owner_guest_id == guest.id) >= MAX_SONGS_PER_GUEST:
             raise RoomError(f"You already have {MAX_SONGS_PER_GUEST} songs in the queue", 409)
-        self._add_song_for(room, guest.id, guest.name, video_id)
+        return self._add_song_for(room, guest.id, guest.name, video_id)
 
-    def host_add_song(self, room: Room, video_id: str) -> None:
-        self._add_song_for(room, HOST_OWNER_ID, "Host", video_id)
+    def host_add_song(self, room: Room, video_id: str) -> Song:
+        return self._add_song_for(room, HOST_OWNER_ID, "Host", video_id)
 
     def _add_song_for(
         self, room: Room, owner_guest_id: str, owner_name: str, video_id: str
-    ) -> None:
+    ) -> Song:
         if not VIDEO_ID_RE.fullmatch(video_id or ""):
             raise RoomError("Invalid video", 400)
         if len(room.queue) >= MAX_QUEUE:
@@ -480,23 +475,22 @@ class RoomService:
             for song in room.queue
         ):
             raise RoomError("You already have that song queued", 409)
-        known = self.known_videos.get(video_id)
-        if known is None or known.expires_at <= time.time():
+        known = room.known_videos.get(video_id)
+        if known is None:
             raise RoomError("Search for that song again before adding it", 400)
         result = known.result
-        room.queue.append(
-            Song(
-                id=uuid.uuid4().hex,
-                video_id=result.video_id,
-                title=result.title,
-                channel=result.channel,
-                thumbnail_url=result.thumbnail_url,
-                duration_seconds=result.duration_seconds,
-                added_by=owner_name,
-                owner_guest_id=owner_guest_id,
-                added_order=room.added_counter,
-            )
+        song = Song(
+            id=uuid.uuid4().hex,
+            video_id=result.video_id,
+            title=result.title,
+            channel=result.channel,
+            thumbnail_url=result.thumbnail_url,
+            duration_seconds=result.duration_seconds,
+            added_by=owner_name,
+            owner_guest_id=owner_guest_id,
+            added_order=room.added_counter,
         )
+        room.queue.append(song)
         room.added_counter += 1
         room.rotation_locked = False
         self._resequence(room)
@@ -504,6 +498,7 @@ class RoomService:
         if room.now_playing is None and room.phase == "IDLE" and room.queue:
             self._begin_song(room, "INTRO", now)
         room.dirty = True
+        return song
 
     def _resequence(self, room: Room) -> None:
         if room.rotation_locked or not room.queue:
