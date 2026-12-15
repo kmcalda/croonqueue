@@ -48,4 +48,4 @@ No third-party media streams are proxied or stored by CroonQueue.
 ## Notes
 
 - Full license text for each package is distributed with the package in `node_modules/` or the Python environment and in the upstream repositories.
-- Branding assets, app icons, score sounds, and requester microphone artwork in this repository are first-party CroonQueue assets.
+- Branding assets (`static/` source files and `web/static/` runtime copies), app icons, score sounds, and requester microphone artwork in this repository are first-party CroonQueue assets.

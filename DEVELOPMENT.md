@@ -130,6 +130,7 @@ web/src/lib/             API/ws/session helpers, players, components, icons, sou
 web/static/fonts/        Plus Jakarta Sans WOFF2 + OFL license
 web/static/audio/        Score applause/chime and countdown tick audio
 docs/screenshots/        README screenshots
+static/                  Branding source assets (runtime copies in web/static/)
 scripts/run-lan.ps1      LAN Docker build/run helper
 Dockerfile               Multi-stage static web build + Python runtime
 render.yaml              Render Blueprint (Docker, single free instance)
