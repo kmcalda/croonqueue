@@ -6,6 +6,7 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Marquee from '#lib/components/Marquee.svelte';
+	import RoomCodeChanger from '#lib/components/RoomCodeChanger.svelte';
 	import SearchPanel from '#lib/components/SearchPanel.svelte';
 	import { copyText, formatMs } from '#lib/format';
 	import {
@@ -117,23 +118,47 @@
 		}
 	});
 
+	let authLoadToken = 0;
+
 	onMount(() => {
-		const stored = getHostPin(code);
+		return () => {
+			if (toastTimer) clearTimeout(toastTimer);
+		};
+	});
+
+	$effect(() => {
+		const currentCode = code;
+		const loadToken = ++authLoadToken;
+		socket?.close();
+		socket = null;
+		pin = '';
+		pinInput = '';
+		authChecked = false;
+		authed = false;
+		room = null;
+		hostPinDisplay = '';
+		joinUrl = '';
+		tvConnected = false;
+		status = 'connecting';
+		error = '';
+		tab = 'home';
+		const stored = getHostPin(currentCode);
 		if (stored) {
-			initHost(stored);
+			void initHost(stored, currentCode, loadToken);
 		} else {
 			authChecked = true;
 		}
 		return () => {
-			if (toastTimer) clearTimeout(toastTimer);
 			socket?.close();
+			socket = null;
 		};
 	});
 
-	async function initHost(candidate: string) {
+	async function initHost(candidate: string, targetCode = code, loadToken: number | null = null) {
 		error = '';
 		try {
-			const state = await api.getHostState(code, candidate);
+			const state = await api.getHostState(targetCode, candidate);
+			if (loadToken !== null && loadToken !== authLoadToken) return;
 			pin = candidate;
 			hostPinDisplay = state.host_pin;
 			joinUrl = state.join_url;
@@ -142,17 +167,18 @@
 			browserResolverEnabled = state.browser_resolver !== false;
 			room = state.room;
 			authed = true;
-			setHostPin(code, candidate);
-			connectSocket(candidate);
+			setHostPin(targetCode, candidate);
+			connectSocket(candidate, targetCode);
 		} catch (err) {
+			if (loadToken !== null && loadToken !== authLoadToken) return;
 			if (err instanceof api.ApiError && err.status === 401) {
-				clearHostPin(code);
+				clearHostPin(targetCode);
 				error = 'That PIN is not correct. Use the PIN shown on the TV screen.';
 			} else {
 				error = err instanceof Error ? err.message : 'Could not open host panel';
 			}
 		} finally {
-			authChecked = true;
+			if (loadToken === null || loadToken === authLoadToken) authChecked = true;
 		}
 	}
 
@@ -168,11 +194,11 @@
 		submitting = false;
 	}
 
-	function connectSocket(hostPin: string) {
+	function connectSocket(hostPin: string, targetCode = code) {
 		socket?.close();
 		socket = new RoomSocket(
 			api.wsUrl(
-				`/ws/rooms/${encodeURIComponent(code)}?role=host&token=${encodeURIComponent(hostPin)}`
+				`/ws/rooms/${encodeURIComponent(targetCode)}?role=host&token=${encodeURIComponent(hostPin)}`
 			),
 			{
 				onMessage: (message) => {
@@ -392,12 +418,13 @@
 	<main class="center-screen">
 		<div class="compact-card stack">
 			<div class="landing-hero">
-				<div class="logo-halo">
+				<a class="logo-halo" href="/" aria-label="CroonQueue home">
 					<img class="logo" src="/app-logo-light.png" alt="CroonQueue" />
-				</div>
+				</a>
 				<span class="pill pink"><Icon name="lock" size={13} /> Host access</span>
 				<h1>Host panel</h1>
 				<p>Room <strong class="code-text">{code}</strong></p>
+				<RoomCodeChanger {code} onchange={(next) => goto(`/host/${next}`)} />
 			</div>
 			{#if !authChecked}
 				<div class="card empty"><span class="spinner"></span> Checking saved PIN…</div>
@@ -437,11 +464,11 @@
 {:else}
 	<main class="host-shell">
 		<header class="host-header">
-			<div class="brand">
+			<a class="brand" href="/" aria-label="CroonQueue home">
 				<img src="/app-mark.png" alt="" />
 				<span>CroonQueue</span>
 				<span class="pill">Host</span>
-			</div>
+			</a>
 			<div class="row-wrap">
 				<button class="room-code-chip" onclick={copyCode} title="Copy room code" aria-label="Copy room code">
 					<Icon name={copiedCode ? 'check' : 'copy'} size={13} />

@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import * as api from '#lib/api';
 	import ConfettiBurst from '#lib/components/ConfettiBurst.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Marquee from '#lib/components/Marquee.svelte';
 	import { DirectPlayer, type DirectPlaybackState } from '#lib/directPlayer';
@@ -15,7 +17,7 @@
 		stopScoreSounds,
 		unlockScoreSounds
 	} from '#lib/scoreSounds';
-	import { getTvToken } from '#lib/session';
+	import { clearRoomSessions, getTvToken } from '#lib/session';
 	import type { RoomSnapshot, WsMessage } from '#lib/types';
 	import { RoomSocket, type SocketStatus } from '#lib/ws';
 	import { loadYouTubeApi, youtubeErrorMessage } from '#lib/youtube';
@@ -76,6 +78,10 @@
 	let playbackAttemptVideoId: string | null = null;
 	let directRetryStep = 0;
 	let iframeRetryUsedFor: string | null = null;
+	let roomMenuDialog: HTMLDialogElement | null = $state(null);
+	let roomMenuError = $state('');
+	let endingRoom = $state(false);
+	let endConfirmOpen = $state(false);
 
 	const joinLink = $derived(
 		joinUrl || (typeof window !== 'undefined' ? `${window.location.origin}/join/${code}` : '')
@@ -287,6 +293,53 @@
 		if (!showPlayback) return;
 		hudVisible = true;
 		scheduleHudHide();
+	}
+
+	function openRoomMenu() {
+		roomMenuError = '';
+		if (roomMenuDialog && !roomMenuDialog.open) roomMenuDialog.showModal();
+	}
+
+	function closeRoomMenu() {
+		if (roomMenuDialog?.open) roomMenuDialog.close();
+	}
+
+	function leaveTvRoom() {
+		closeRoomMenu();
+		pauseTvOnLeave();
+		socket?.close();
+		stopPlayback();
+		void goto('/', { replaceState: true });
+	}
+
+	function confirmEndRoom() {
+		closeRoomMenu();
+		endConfirmOpen = true;
+	}
+
+	async function endRoom() {
+		if (!tvToken || endingRoom) return;
+		endingRoom = true;
+		try {
+			await api.closeRoom(code, tvToken);
+			leavePauseSent = true;
+			clearRoomSessions(code);
+			socket?.close();
+			stopPlayback();
+			await goto('/', { replaceState: true });
+		} catch (err) {
+			if (err instanceof api.ApiError && (err.status === 404 || err.status === 401)) {
+				leavePauseSent = true;
+				clearRoomSessions(code);
+				socket?.close();
+				stopPlayback();
+				await goto('/', { replaceState: true });
+			} else {
+				showLocalNotice(err instanceof Error ? err.message : 'Could not end room');
+			}
+		} finally {
+			endingRoom = false;
+		}
 	}
 
 	async function runPlayerCommand(command: 'play' | 'pause' | 'skip' | 'stop') {
@@ -961,10 +1014,10 @@
 			{#if showScore}
 				<div class="tv-score-stage">
 					<div class="tv-score-topbar">
-						<div class="tv-score-brand">
+						<a class="tv-score-brand" href="/" aria-label="CroonQueue home">
 							<img src="/app-mark.png" alt="" />
 							<span>CroonQueue</span>
-						</div>
+						</a>
 						<div class="tv-score-heading">
 							<span class="tv-score-line"></span>
 							<span>Song completed</span>
@@ -1237,10 +1290,10 @@
 				<div class="tv-waiting-inner">
 					<div class="stack">
 						<div class="row">
-							<div class="brand" style="font-size: 1.15rem">
+							<a class="brand" href="/" aria-label="CroonQueue home" style="font-size: 1.15rem">
 								<img src="/app-mark.png" alt="" />
 								<span>CroonQueue</span>
-							</div>
+							</a>
 							<span class="pill pink">Karaoke room</span>
 						</div>
 						<div class="tv-title">Scan. Pick a song.<br />Start singing.</div>
@@ -1309,7 +1362,7 @@
 		<div class="tv-toast" role="status">{visibleNotice}</div>
 	{/if}
 
-	{#if !fatal && (!room || showWaiting || !soundUnlocked)}
+	{#if !fatal}
 		<div class="tv-corner-actions">
 			{#if !room || showWaiting}
 				{#if !isFullscreen}
@@ -1324,6 +1377,17 @@
 					</button>
 				{/if}
 			{/if}
+			{#if room}
+				<button
+					type="button"
+					class="tv-icon-btn"
+					onclick={openRoomMenu}
+					aria-label="Room options"
+					title="Leave or end room"
+				>
+					<Icon name="logout" size={18} />
+				</button>
+			{/if}
 			{#if !soundUnlocked}
 				<button class="btn btn-primary sound-unlock icon-label" onclick={unlockSound}>
 					<Icon name="volume" size={17} /> Tap to enable sound
@@ -1331,6 +1395,40 @@
 			{/if}
 		</div>
 	{/if}
+
+	<dialog
+		bind:this={roomMenuDialog}
+		class="tv-room-dialog"
+		aria-labelledby="tv-room-dialog-title"
+		onclose={() => (roomMenuError = '')}
+	>
+		<div class="tv-room-dialog-body">
+			<div>
+				<div class="eyebrow">Room {room?.code ?? ''}</div>
+				<h2 id="tv-room-dialog-title">TV room options</h2>
+			</div>
+			<button type="button" class="btn btn-block icon-label" onclick={leaveTvRoom}>
+				<Icon name="logout" size={16} /> Leave TV room
+			</button>
+			<div class="small muted">
+				Stops playback and returns home. The room stays active and you can resume it from the home
+				screen.
+			</div>
+			<button
+				type="button"
+				class="btn btn-danger btn-block icon-label"
+				onclick={confirmEndRoom}
+				disabled={endingRoom}
+			>
+				<Icon name="trash" size={15} /> End room
+			</button>
+			<div class="small muted">Ends the room for everyone and disconnects guests.</div>
+			{#if roomMenuError}
+				<div class="error-box" role="alert">{roomMenuError}</div>
+			{/if}
+			<button type="button" class="btn btn-ghost btn-block" onclick={closeRoomMenu}>Cancel</button>
+		</div>
+	</dialog>
 
 	{#if fatal}
 		<div class="tv-fatal">
@@ -1343,7 +1441,45 @@
 	{/if}
 </div>
 
+<ConfirmDialog
+	bind:open={endConfirmOpen}
+	title="End this room?"
+	message={`End room ${code} for everyone? Guests on their phones and the host panel will be disconnected.`}
+	confirmLabel="End room"
+	cancelLabel="Keep room"
+	danger={true}
+	onconfirm={endRoom}
+/>
+
 <style>
+	.tv-room-dialog {
+		width: min(24rem, calc(100vw - 2rem));
+		padding: 0;
+		border: 1px solid rgba(255, 255, 255, 0.16);
+		border-radius: 1.3rem;
+		background:
+			linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.045)),
+			#140b25;
+		color: var(--text);
+		box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+	}
+
+	.tv-room-dialog::backdrop {
+		background: rgba(4, 2, 9, 0.68);
+		backdrop-filter: blur(6px);
+	}
+
+	.tv-room-dialog-body {
+		display: grid;
+		gap: 0.65rem;
+		padding: 1.25rem;
+	}
+
+	.tv-room-dialog-body h2 {
+		margin: 0.1rem 0 0;
+		font-size: 1.15rem;
+	}
+
 	.code-button {
 		border: none;
 		background: transparent;

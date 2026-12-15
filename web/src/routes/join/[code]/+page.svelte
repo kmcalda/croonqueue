@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { getRoom, joinRoom } from '#lib/api';
 	import Icon from '#lib/components/Icon.svelte';
+	import RoomCodeChanger from '#lib/components/RoomCodeChanger.svelte';
 	import type { RoomSnapshot } from '#lib/types';
 	import { getGuestToken, setGuestToken } from '#lib/session';
 
@@ -16,15 +16,20 @@
 	let missing = $state(false);
 	let error = $state('');
 
-	onMount(() => {
+	$effect(() => {
+		const currentCode = code;
 		let cancelled = false;
+		loading = true;
+		missing = false;
+		room = null;
+		error = '';
 		(async () => {
-			const existing = getGuestToken(code);
+			const existing = getGuestToken(currentCode);
 			if (existing) {
 				try {
-					await getRoom(code, existing);
+					await getRoom(currentCode, existing);
 					if (!cancelled) {
-						await goto(`/room/${code}`, { replaceState: true });
+						await goto(`/room/${currentCode}`, { replaceState: true });
 						return;
 					}
 				} catch {
@@ -32,7 +37,7 @@
 				}
 			}
 			try {
-				const snapshot = await getRoom(code);
+				const snapshot = await getRoom(currentCode);
 				if (!cancelled) room = snapshot;
 			} catch {
 				if (!cancelled) missing = true;
@@ -44,6 +49,10 @@
 			cancelled = true;
 		};
 	});
+
+	async function changeCode(nextCode: string) {
+		await goto(`/join/${nextCode}`);
+	}
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -71,12 +80,13 @@
 <main class="center-screen join-screen">
 	<div class="compact-card stack">
 		<div class="landing-hero">
-			<div class="logo-halo">
+			<a class="logo-halo" href="/" aria-label="CroonQueue home">
 				<img class="logo" src="/app-logo-light.png" alt="CroonQueue" />
-			</div>
+			</a>
 			<span class="pill pink"><Icon name="mic" size={13} /> Guest remote</span>
 			<h1>Join the party</h1>
 			<p>Room <strong class="code-text">{code}</strong></p>
+			<RoomCodeChanger {code} onchange={changeCode} />
 		</div>
 
 		{#if loading}

@@ -276,9 +276,9 @@
 <main class="landing">
 	<div class="landing-layout">
 		<section class="landing-hero">
-			<div class="logo-halo">
+			<a class="logo-halo" href="/" aria-label="CroonQueue home">
 				<img class="logo" src="/app-logo-light.png" alt="" />
-			</div>
+			</a>
 			<h1 class="sr-only">CroonQueue — Karaoke from any screen</h1>
 			<p>Turn any screen into a karaoke party. Queue songs from your phone, sing along on the big screen.</p>
 			<div class="landing-badges">

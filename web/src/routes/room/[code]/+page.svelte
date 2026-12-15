@@ -287,7 +287,7 @@
 
 <main class="guest-shell">
 	<header class="guest-header">
-		<div class="brand guest-brand">
+		<a class="brand guest-brand" href="/" aria-label="CroonQueue home">
 			<img src="/app-mark.png" alt="" />
 			<span class="guest-brand-text">
 				<span>CroonQueue</span>
@@ -295,7 +295,7 @@
 					<span class="guest-name">Joined as {room.guest_name}</span>
 				{/if}
 			</span>
-		</div>
+		</a>
 		<div class="row">
 			<button class="room-code-chip" onclick={copyCode} title="Copy room code">
 				<Icon name={copied ? 'check' : 'copy'} size={13} />
