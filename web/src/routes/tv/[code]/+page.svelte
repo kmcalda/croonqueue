@@ -1,12 +1,20 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import * as api from '#lib/api';
+	import ConfettiBurst from '#lib/components/ConfettiBurst.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Marquee from '#lib/components/Marquee.svelte';
 	import { DirectPlayer, type DirectPlaybackState } from '#lib/directPlayer';
 	import { copyText, formatMs } from '#lib/format';
 	import { resolveInvidiousStreams } from '#lib/invidious';
+	import {
+		playCountdownTick,
+		playScoreSounds,
+		preloadScoreSounds,
+		stopScoreSounds,
+		unlockScoreSounds
+	} from '#lib/scoreSounds';
 	import { getTvToken } from '#lib/session';
 	import type { RoomSnapshot, WsMessage } from '#lib/types';
 	import { RoomSocket, type SocketStatus } from '#lib/ws';
@@ -30,6 +38,15 @@
 	let hudTimer: ReturnType<typeof setTimeout> | null = null;
 	let tvBusy = $state(false);
 	let isFullscreen = $state(false);
+	let leavePauseSent = false;
+	let displayScore = $state(0);
+	let starsRevealed = $state(0);
+	let showScoreBadge = $state(false);
+	let scoreTimers: ReturnType<typeof setTimeout>[] = [];
+	let scoreRaf: number | null = null;
+	let lastCountdownSeconds = 0;
+	let lastCountdownPhase = '';
+	let lastCountdownSong = '';
 
 	let tvToken = '';
 	let socket: RoomSocket | null = null;
@@ -67,7 +84,14 @@
 	const showWaiting = $derived(!!room && room.phase === 'IDLE');
 	const showIntro = $derived(!!room && (room.phase === 'INTRO' || room.phase === 'NEXT'));
 	const showScore = $derived(!!room && room.phase === 'SCORE');
+	const scoreFinal = $derived(room?.score ?? 0);
+	const scoreSongKey = $derived(room?.now_playing?.id ?? room?.now_playing?.video_id ?? '');
 	const showPlayback = $derived(!!room && room.phase === 'PLAYBACK');
+	const countdownTotal = $derived(Math.max(1, room?.countdown_total ?? 13));
+	const countdownProgress = $derived(
+		Math.min(1, Math.max(0, (room?.countdown_seconds ?? 0) / countdownTotal))
+	);
+	const countdownOffset = $derived(2 * Math.PI * 54 * (1 - countdownProgress));
 	const progressPercent = $derived(
 		room && room.playback_duration_ms > 0
 			? Math.min(100, (room.playback_position_ms / room.playback_duration_ms) * 100)
@@ -86,12 +110,66 @@
 
 	$effect(() => {
 		if (showPlayback) {
-			hudVisible = false;
-			clearHudTimer();
+			if (room?.playback === 'PAUSED') {
+				hudVisible = true;
+				clearHudTimer();
+			} else {
+				hudVisible = false;
+				clearHudTimer();
+			}
 		} else {
 			hudVisible = true;
 			clearHudTimer();
 		}
+	});
+
+	$effect(() => {
+		if (showPlayback) syncFullscreen();
+	});
+
+	$effect(() => {
+		const inScore = showScore;
+		const finalScore = scoreFinal;
+		const songKey = scoreSongKey;
+		if (!inScore) {
+			clearScoreEffects();
+			stopScoreSounds();
+			return;
+		}
+		startScoreEffects(finalScore, songKey);
+		if (untrack(() => soundUnlocked)) void playScoreSounds();
+		return () => {
+			clearScoreEffects();
+			stopScoreSounds();
+		};
+	});
+
+	$effect(() => {
+		const active = !!room && (room.phase === 'INTRO' || room.phase === 'NEXT');
+		const phase = room?.phase ?? '';
+		const songId = room?.now_playing?.id ?? room?.now_playing?.video_id ?? '';
+		const seconds = room?.countdown_seconds ?? 0;
+		const paused = room?.countdown_paused ?? false;
+
+		if (!active || !room?.now_playing) {
+			lastCountdownSeconds = 0;
+			lastCountdownPhase = phase;
+			lastCountdownSong = songId;
+			return;
+		}
+
+		const isNewCountdown = phase !== lastCountdownPhase || songId !== lastCountdownSong;
+		if (isNewCountdown) {
+			lastCountdownPhase = phase;
+			lastCountdownSong = songId;
+			lastCountdownSeconds = seconds;
+			return;
+		}
+
+		if (!paused && seconds > 0 && seconds < lastCountdownSeconds) {
+			if (untrack(() => soundUnlocked)) playCountdownTick();
+		}
+		lastCountdownSeconds = seconds;
 	});
 
 	onMount(() => {
@@ -144,17 +222,25 @@
 		window.addEventListener('pointermove', revealHud);
 		window.addEventListener('pointerdown', revealHud);
 		window.addEventListener('keydown', revealHud);
+		window.addEventListener('pagehide', pauseTvOnLeave);
 		document.addEventListener('fullscreenchange', syncFullscreen);
+		document.addEventListener('webkitfullscreenchange', syncFullscreen);
+		syncFullscreen();
 
 		return () => {
 			cancelled = true;
+			pauseTvOnLeave();
 			socket?.close();
 			stopProgress();
+			clearScoreEffects();
+			stopScoreSounds();
 			clearHudTimer();
 			window.removeEventListener('pointermove', revealHud);
 			window.removeEventListener('pointerdown', revealHud);
 			window.removeEventListener('keydown', revealHud);
+			window.removeEventListener('pagehide', pauseTvOnLeave);
 			document.removeEventListener('fullscreenchange', syncFullscreen);
+			document.removeEventListener('webkitfullscreenchange', syncFullscreen);
 			if (localNoticeTimer) clearTimeout(localNoticeTimer);
 			if (directPlayer) {
 				directPlayer.destroy();
@@ -180,11 +266,19 @@
 
 	function scheduleHudHide() {
 		clearHudTimer();
-		if (!showPlayback) return;
+		if (!showPlayback || room?.playback === 'PAUSED') return;
 		hudTimer = setTimeout(() => {
 			hudTimer = null;
 			hudVisible = false;
 		}, 3200);
+	}
+
+	function pauseTvOnLeave() {
+		if (leavePauseSent || !tvToken || fatal || currentPhase !== 'PLAYBACK') return;
+		leavePauseSent = true;
+		void api.pauseTvRoom(code, tvToken).catch(() => {
+			// Leaving the page; the server keeps the last known playback state on failure.
+		});
 	}
 
 	function revealHud() {
@@ -205,18 +299,41 @@
 		}
 	}
 
+	function readFullscreenState(): boolean | null {
+		const doc = document as Document & { webkitFullscreenElement?: Element | null };
+		if ('fullscreenElement' in document) return Boolean(document.fullscreenElement);
+		if ('webkitFullscreenElement' in doc) return Boolean(doc.webkitFullscreenElement);
+		return null;
+	}
+
 	function syncFullscreen() {
-		isFullscreen = Boolean(document.fullscreenElement);
+		const state = readFullscreenState();
+		if (state !== null) isFullscreen = state;
 	}
 
 	async function toggleFullscreen() {
+		const doc = document as Document & {
+			webkitFullscreenElement?: Element | null;
+			webkitExitFullscreen?: () => Promise<void> | void;
+		};
+		const root = document.documentElement as HTMLElement & {
+			webkitRequestFullscreen?: () => Promise<void> | void;
+		};
 		try {
-			if (document.fullscreenElement) {
-				await document.exitFullscreen();
+			const active = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+			if (active) {
+				if (document.exitFullscreen) await document.exitFullscreen();
+				else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+				isFullscreen = false;
 			} else if (document.documentElement.requestFullscreen) {
 				await document.documentElement.requestFullscreen();
+				isFullscreen = true;
+			} else if (root.webkitRequestFullscreen) {
+				await root.webkitRequestFullscreen();
+				isFullscreen = true;
 			} else {
 				showLocalNotice('Full screen is not supported in this browser.');
+				return;
 			}
 		} catch {
 			showLocalNotice('Could not toggle full screen.');
@@ -648,6 +765,12 @@
 
 	function unlockSound() {
 		soundUnlocked = true;
+		unlockScoreSounds();
+		preloadScoreSounds();
+		if (currentPhase === 'SCORE') {
+			void playScoreSounds();
+			return;
+		}
 		if (currentPhase !== 'PLAYBACK') return;
 		if (engine === 'direct' && directPlayer) {
 			directPlayer.unlock();
@@ -669,20 +792,89 @@
 		}
 	}
 
-	function starText(count: number): string {
-		return '★'.repeat(Math.max(0, count)) + '☆'.repeat(Math.max(0, 3 - count));
+	function scoreBadge(value: number): string {
+		if (value >= 95) return 'PERFECT BIRIT!';
+		if (value >= 85) return 'SUPERSTAR!';
+		if (value >= 55) return 'NICE ONE!';
+		return 'KEEP SINGING!';
 	}
 
-	function scoreBadge(stars: number): string {
-		if (stars >= 3) return 'Superstar!';
-		if (stars === 2) return 'Nice pipes!';
-		return 'Brave performance!';
+	function fastOutSlowIn(progress: number): number {
+		let low = 0;
+		let high = 1;
+		let solved = progress;
+		for (let step = 0; step < 6; step += 1) {
+			solved = (low + high) / 2;
+			const x = 3 * (1 - solved) * (1 - solved) * solved * 0.4 + 3 * (1 - solved) * solved * solved * 0.2 + solved ** 3;
+			if (x < progress) low = solved;
+			else high = solved;
+		}
+		const s = (low + high) / 2;
+		return 3 * (1 - s) * s * s + s ** 3;
+	}
+
+	function clearScoreEffects() {
+		for (const timer of scoreTimers) clearTimeout(timer);
+		scoreTimers = [];
+		if (scoreRaf !== null) {
+			cancelAnimationFrame(scoreRaf);
+			scoreRaf = null;
+		}
+	}
+
+	function startScoreEffects(finalScore: number, _songKey: string) {
+		clearScoreEffects();
+		const reduced =
+			typeof window !== 'undefined' &&
+			window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		if (reduced) {
+			displayScore = finalScore;
+			starsRevealed = 3;
+			showScoreBadge = true;
+			return;
+		}
+
+		displayScore = 0;
+		starsRevealed = 0;
+		showScoreBadge = false;
+
+		[200, 500, 800].forEach((delay, index) => {
+			scoreTimers.push(
+				setTimeout(() => {
+					starsRevealed = index + 1;
+				}, delay)
+			);
+		});
+
+		scoreTimers.push(
+			setTimeout(() => {
+				const started = performance.now();
+				const duration = 1500;
+				const tick = (now: number) => {
+					const progress = Math.min(1, (now - started) / duration);
+					displayScore = Math.round(finalScore * fastOutSlowIn(progress));
+					if (progress < 1) {
+						scoreRaf = requestAnimationFrame(tick);
+					} else {
+						displayScore = finalScore;
+						scoreRaf = null;
+					}
+				};
+				scoreRaf = requestAnimationFrame(tick);
+			}, 500)
+		);
+
+		scoreTimers.push(
+			setTimeout(() => {
+				showScoreBadge = true;
+			}, 2200)
+		);
 	}
 </script>
 
 <svelte:head><title>{code} · CroonQueue TV</title></svelte:head>
 
-<div class="tv-page" class:idle={!room || showWaiting}>
+<div class="tv-page" class:idle={!room || showWaiting} class:end-panel-open={showEndPanel}>
 	<div class="tv-player-layer" class:engine-hidden={engine === 'direct' || !room || showWaiting}>
 		<div id="yt-player"></div>
 	</div>
@@ -691,32 +883,93 @@
 	</div>
 
 	{#if room && (showIntro || showScore)}
-		<div class="tv-overlay">
-			<div class="tv-overlay-content">
-				<div class="tv-stage-card">
-					{#if showScore}
-						<div class="tv-stage-head">
-							<span class="eyebrow">Song complete</span>
-							<span class="pill pink">{scoreBadge(room.score_stars ?? 0)}</span>
+		<div class="tv-overlay" class:score-overlay={showScore}>
+			{#if showScore}
+				<div class="tv-score-stage">
+					<div class="tv-score-topbar">
+						<div class="tv-score-brand">
+							<img src="/app-mark.png" alt="" />
+							<span>CroonQueue</span>
 						</div>
-						<div class="tv-stage-grid">
-							<div class="tv-stage-media">
-								{#if room.now_playing?.thumbnail_url}
-									<img class="tv-thumb-big" src={room.now_playing.thumbnail_url} alt="" />
-								{/if}
-							</div>
-							<div class="tv-stage-info">
-								<div class="tv-score">{room.score ?? 0}</div>
-								<div class="tv-stars">{starText(room.score_stars ?? 0)}</div>
-								<div class="tv-song-title">
-									<Marquee text={room.now_playing?.title ?? ''} speed={65} />
-								</div>
-								<div class="small muted">Next singer in {room.countdown_seconds}s</div>
-							</div>
+						<div class="tv-score-heading">
+							<span class="tv-score-line"></span>
+							<span>Song completed</span>
+							<span class="tv-score-line"></span>
 						</div>
-					{:else}
+						<span class="tv-score-room">Room {room.code} · {room.guest_count}/{room.max_guests}</span>
+					</div>
+
+					<div class="tv-score-main">
+						<div class="tv-score-singer">
+							<Icon name="mic" size={17} />
+							<span>{room.now_playing?.added_by ?? 'Singer'}</span>
+						</div>
+						<div class="tv-song-title tv-score-title">
+							<Marquee text={room.now_playing?.title ?? ''} speed={65} />
+						</div>
+						<div class="tv-score-channel">{room.now_playing?.channel ?? ''}</div>
+
+						<div class="tv-score-stars" aria-label={`${room.score_stars ?? 0} out of 3 stars`}>
+							{#each [0, 1, 2] as index (index)}
+								{@const filled = index < (room.score_stars ?? 0)}
+								<span
+									class="tv-score-star"
+									class:filled
+									class:middle={index === 1}
+									class:shown={starsRevealed > index}
+								>
+									<svg viewBox="0 0 100 100" aria-hidden="true">
+										{#if filled}
+											<defs>
+												<linearGradient
+													id={`score-star-gold-${index}`}
+													x1="0"
+													y1="0"
+													x2="1"
+													y2="1"
+												>
+													<stop offset="0" stop-color="#FFE27A" />
+													<stop offset="1" stop-color="#F0A030" />
+												</linearGradient>
+											</defs>
+											<path
+												d="M50 4 62 36 96 38 69 59 79 93 50 74 21 93 31 59 4 38 38 36Z"
+												fill={`url(#score-star-gold-${index})`}
+												stroke="#F7B84A"
+												stroke-width="2.2"
+												stroke-linejoin="round"
+											/>
+											<path d="M50 16 58 38 50 52 42 38Z" fill="#FF7FC0" opacity="0.85" />
+											<path d="M50 52 69 59 79 85 50 70Z" fill="#E0489A" opacity="0.6" />
+											<path d="M50 52 31 59 21 85 50 70Z" fill="#FF8ED0" opacity="0.7" />
+										{:else}
+											<path
+												d="M50 4 62 36 96 38 69 59 79 93 50 74 21 93 31 59 4 38 38 36Z"
+												fill="rgba(255, 255, 255, 0.14)"
+											/>
+										{/if}
+									</svg>
+								</span>
+							{/each}
+						</div>
+
+						<div class="tv-score-number">{displayScore}</div>
+						<div class="tv-score-badge" class:shown={showScoreBadge}>
+							{scoreBadge(room.score ?? 0)}
+						</div>
+						<div class="tv-score-next small muted">Next singer in {room.countdown_seconds}s</div>
+					</div>
+				</div>
+				<ConfettiBurst />
+			{:else}
+				<div class="tv-overlay-content">
+					<div class="tv-stage-card">
 						<div class="tv-stage-head">
-							<span class="eyebrow">{room.phase === 'INTRO' ? 'Up first' : 'Next singer'}</span>
+							<div class="tv-stage-singer">
+								<img class="tv-stage-mic" src="/requester-mic.svg" alt="" />
+								<span>{room.phase === 'INTRO' ? 'First singer' : 'Next singer'}</span>
+								<strong>{room.now_playing?.added_by ?? 'Singer'}</strong>
+							</div>
 							{#if room.countdown_paused}
 								<span class="pill yellow">Countdown paused</span>
 							{/if}
@@ -728,9 +981,33 @@
 								{/if}
 							</div>
 							<div class="tv-stage-info">
-								<div class="tv-countdown-wrap">
-									<span class="tv-countdown-ring" aria-hidden="true"></span>
-									<span class="tv-countdown-number">{room.countdown_seconds}</span>
+								<div class="tv-countdown-wrap" class:paused={room.countdown_paused}>
+									<svg class="tv-countdown-svg" viewBox="0 0 120 120" aria-hidden="true">
+										<defs>
+											<linearGradient
+												id="tv-countdown-gradient"
+												x1="0"
+												y1="0"
+												x2="1"
+												y2="1"
+											>
+												<stop offset="0%" stop-color="#ff4fa3" />
+												<stop offset="55%" stop-color="#8b5cf6" />
+												<stop offset="100%" stop-color="#31d9f5" />
+											</linearGradient>
+										</defs>
+										<circle class="tv-countdown-track" cx="60" cy="60" r="54" />
+										<circle
+											class="tv-countdown-progress"
+											cx="60"
+											cy="60"
+											r="54"
+											style={`stroke-dashoffset: ${countdownOffset}px`}
+										/>
+									</svg>
+									{#key room.countdown_seconds}
+										<span class="tv-countdown-number">{room.countdown_seconds}</span>
+									{/key}
 									<span class="tv-countdown-label">seconds</span>
 								</div>
 								<div class="tv-song-title">
@@ -738,13 +1015,12 @@
 								</div>
 								<div class="small muted">
 									{room.now_playing?.channel ?? ''}
-									{#if room.now_playing?.added_by} · queued by {room.now_playing.added_by}{/if}
 								</div>
 							</div>
 						</div>
-					{/if}
+					</div>
 				</div>
-			</div>
+			{/if}
 		</div>
 	{/if}
 

@@ -245,7 +245,7 @@
 	}
 
 	async function readdFavorite(favorite: FavoriteSong) {
-		if (!token || addingFavoriteId) return;
+		if (!token || addingFavoriteId || activeOwnedSongIds.includes(favorite.video_id)) return;
 		addingFavoriteId = favorite.video_id;
 		error = '';
 		try {
@@ -287,9 +287,14 @@
 
 <main class="guest-shell">
 	<header class="guest-header">
-		<div class="brand">
+		<div class="brand guest-brand">
 			<img src="/app-mark.png" alt="" />
-			<span>CroonQueue</span>
+			<span class="guest-brand-text">
+				<span>CroonQueue</span>
+				{#if room?.guest_name}
+					<span class="guest-name">Joined as {room.guest_name}</span>
+				{/if}
+			</span>
 		</div>
 		<div class="row">
 			<button class="room-code-chip" onclick={copyCode} title="Copy room code">
@@ -541,11 +546,17 @@
 										</button>
 										<button
 											class="btn btn-small"
+											class:btn-success={activeOwnedSongIds.includes(favorite.video_id)}
 											onclick={() => readdFavorite(favorite)}
-											disabled={addingFavoriteId !== null}
+											disabled={addingFavoriteId !== null ||
+												activeOwnedSongIds.includes(favorite.video_id)}
 										>
 											{#if addingFavoriteId === favorite.video_id}
 												<span class="spinner"></span>
+											{:else if nowPlayingOwnedId === favorite.video_id}
+												<span class="pulse-dot"></span> Playing
+											{:else if activeOwnedSongIds.includes(favorite.video_id)}
+												<Icon name="check" size={14} /> Queued
 											{:else}
 												Add
 											{/if}
@@ -604,6 +615,25 @@
 		margin-bottom: 0.7rem;
 	}
 
+	.guest-brand-text {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		line-height: 1.1;
+	}
+
+	.guest-name {
+		margin-top: 0.12rem;
+		color: var(--muted);
+		font-size: 0.66rem;
+		font-weight: 650;
+		letter-spacing: 0.01em;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		max-width: 11.5rem;
+	}
+
 	.now-card .meta {
 		margin-top: 0.2rem;
 	}
@@ -621,12 +651,16 @@
 	}
 
 	.fav-item .result-actions {
-		width: 4.9rem;
+		width: 5.6rem;
 		align-items: center;
 		flex: 0 0 auto;
 	}
 
 	.fav-item .result-actions .btn {
 		width: 100%;
+	}
+
+	.fav-item .result-actions .btn-success:disabled {
+		opacity: 0.92;
 	}
 </style>

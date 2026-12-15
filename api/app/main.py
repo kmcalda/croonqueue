@@ -85,6 +85,9 @@ class Hub:
                 snapshot = self.service.snapshot_for(room, host=True)
             else:
                 snapshot = self.service.snapshot_for(room)
+            snapshot = snapshot.model_copy(
+                update={"tv_connected": self.tv_connected(room.code)}
+            )
             await client.websocket.send_json(
                 {"type": "snapshot", "room": snapshot.model_dump(mode="json")}
             )
@@ -359,6 +362,16 @@ def create_app(
         await hub.broadcast_room(room.code)
         return service.snapshot_for(room, host=True)
 
+    @app.delete("/api/rooms/{code}/host/guests/{guest_id}", response_model=RoomSnapshot)
+    async def host_kick_guest(
+        code: str, guest_id: str, request: Request
+    ) -> RoomSnapshot:
+        room = service.require_room(code)
+        service.require_host(room, _host_pin(request))
+        service.host_kick_guest(room, guest_id)
+        await hub.broadcast_room(room.code)
+        return service.snapshot_for(room, host=True)
+
     @app.get("/api/rooms/{code}/tv/state", response_model=HostState)
     async def tv_state(code: str, request: Request) -> HostState:
         room = service.require_room(code)
@@ -371,6 +384,14 @@ def create_app(
             direct_playback=direct_playback_enabled(),
             browser_resolver=browser_resolver_enabled(),
         )
+
+    @app.post("/api/rooms/{code}/tv/pause", status_code=204)
+    async def tv_pause(code: str, request: Request) -> Response:
+        room = service.require_room(code)
+        service.require_tv(room, _tv_token(request))
+        if service.pause_for_tv_leave(room):
+            await hub.broadcast_room(room.code)
+        return Response(status_code=204)
 
     @app.get(
         "/api/rooms/{code}/resolve/{video_id}",
@@ -467,6 +488,9 @@ def create_app(
             pass
         finally:
             hub.remove(room.code, client)
+            if role == "tv" and service.rooms.get(room.code) is not None:
+                with suppress(Exception):
+                    await hub.broadcast_room(room.code)
 
     static_root = Path(static_dir) if static_dir is not None else STATIC_DIR_DEFAULT
 

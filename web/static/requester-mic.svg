@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" fill="none">
+  <defs>
+    <mask id="mic-head-mask">
+      <rect width="800" height="800" fill="black"/>
+      <g transform="rotate(40 390 390)">
+        <rect x="290" y="24" width="220" height="302" rx="110" fill="white"/>
+        <path d="M275 132 Q400 176 525 126" stroke="black" stroke-width="16" stroke-linecap="round"/>
+        <path d="M275 216 Q400 260 525 210" stroke="black" stroke-width="16" stroke-linecap="round"/>
+      </g>
+    </mask>
+  </defs>
+
+  <!-- Microphone head with curved grille grooves -->
+  <rect width="800" height="800" fill="white" mask="url(#mic-head-mask)"/>
+
+  <!-- Tapered handle -->
+  <g transform="rotate(40 390 390)">
+    <path d="M348 350 C363 365 437 365 452 350 L420 604 C415 638 385 638 380 604 Z" fill="white"/>
+  </g>
+
+  <!-- Cable -->
+  <path
+    d="M118 590 C78 651 104 718 197 739 C326 767 455 625 577 525 C640 472 716 503 710 577 C707 613 695 642 674 678"
+    stroke="white"
+    stroke-width="56"
+    stroke-linecap="butt"
+  />
+</svg>

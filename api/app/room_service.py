@@ -12,6 +12,7 @@ from typing import Any
 
 from .errors import RoomError
 from .models import (
+    GuestInfo,
     HostCommand,
     JoinResponse,
     QueueItem,
@@ -225,6 +226,21 @@ class RoomService:
         if room.phase in COUNTDOWN_PHASES and room.countdown_remaining > 0:
             countdown = max(1, math.ceil(room.countdown_remaining))
 
+        guests = None
+        if host:
+            guests = [
+                GuestInfo(
+                    id=guest.id,
+                    name=guest.name,
+                    queued=sum(1 for song in room.queue if song.owner_guest_id == guest.id),
+                    singing=(
+                        room.now_playing is not None
+                        and room.now_playing.owner_guest_id == guest.id
+                    ),
+                )
+                for guest in room.guests.values()
+            ]
+
         return RoomSnapshot(
             code=room.code,
             now_playing=now_playing,
@@ -232,14 +248,17 @@ class RoomService:
             settings=room.settings.model_copy(deep=True),
             guest_count=len(room.guests),
             max_guests=MAX_GUESTS,
+            guests=guests,
             can_skip=can_skip,
             playback=room.playback,
             playback_position_ms=room.playback_position_ms,
             playback_duration_ms=room.playback_duration_ms,
             guest_is_singing=singing,
             guest_songs_ahead=songs_ahead,
+            guest_name=guest.name if guest is not None else None,
             phase=room.phase,
             countdown_seconds=countdown,
+            countdown_total=room.countdown_total,
             countdown_paused=room.countdown_paused,
             score=room.score,
             score_stars=room.score_stars,
@@ -268,6 +287,27 @@ class RoomService:
 
     def host_clear_guests(self, room: Room) -> None:
         room.guests.clear()
+        room.dirty = True
+
+    def host_kick_guest(
+        self, room: Room, guest_id: str, now: float | None = None
+    ) -> None:
+        guest_token: str | None = None
+        for token, guest in room.guests.items():
+            if guest.id == guest_id:
+                guest_token = token
+                break
+        if guest_token is None:
+            raise RoomError("Guest not found", 404)
+        guest = room.guests.pop(guest_token)
+        room.queue = [song for song in room.queue if song.owner_guest_id != guest.id]
+        self._resequence(room)
+        if room.now_playing is not None and room.now_playing.owner_guest_id == guest.id:
+            now = self._clock() if now is None else now
+            if room.queue:
+                self._begin_song(room, "INTRO", now)
+            else:
+                self._stop_to_idle(room)
         room.dirty = True
 
     # ------------------------------------------------------------------- search
@@ -719,6 +759,12 @@ class RoomService:
             raise RoomError("Unknown host command", 400)
 
     # --------------------------------------------------------------- TV events
+    def pause_for_tv_leave(self, room: Room, now: float | None = None) -> bool:
+        if room.phase != "PLAYBACK" or room.now_playing is None or room.playback == "PAUSED":
+            return False
+        self.handle_host_command(room, HostCommand(command="pause"), now)
+        return True
+
     def on_player_state(self, room: Room, payload: dict[str, Any], now: float | None = None) -> None:
         now = self._clock() if now is None else now
         if room.phase != "PLAYBACK" or room.now_playing is None:

@@ -181,6 +181,120 @@ def test_close_room_auth(client: TestClient):
     )
 
 
+def test_tv_pause_endpoint(client: TestClient):
+    created, joined = create_and_join(client)
+    code = created["code"]
+    pin = created["host_pin"]
+    tv_token = created["tv_token"]
+    guest_token = joined["token"]
+
+    assert (
+        client.post(f"/api/rooms/{code}/tv/pause").status_code == 401
+    )
+    assert (
+        client.post(
+            f"/api/rooms/{code}/tv/pause", headers={"X-TV-Token": "wrong"}
+        ).status_code
+        == 401
+    )
+
+    search = client.get(
+        f"/api/rooms/{code}/search?q=test", headers={"X-Guest-Token": guest_token}
+    )
+    video_id = search.json()["results"][0]["video_id"]
+    assert (
+        client.post(
+            f"/api/rooms/{code}/queue",
+            json={"video_id": video_id},
+            headers={"X-Guest-Token": guest_token},
+        ).status_code
+        == 200
+    )
+    # Enter PLAYBACK from INTRO.
+    assert (
+        client.post(
+            f"/api/rooms/{code}/host/command",
+            json={"command": "continue"},
+            headers={"X-Host-Pin": pin},
+        ).status_code
+        == 200
+    )
+
+    paused = client.post(
+        f"/api/rooms/{code}/tv/pause", headers={"X-TV-Token": tv_token}
+    )
+    assert paused.status_code == 204
+    snapshot = client.get(
+        f"/api/rooms/{code}", headers={"X-Guest-Token": guest_token}
+    ).json()
+    assert snapshot["phase"] == "PLAYBACK"
+    assert snapshot["playback"] == "PAUSED"
+
+    # Idempotent when already paused.
+    again = client.post(
+        f"/api/rooms/{code}/tv/pause", headers={"X-TV-Token": tv_token}
+    )
+    assert again.status_code == 204
+
+
+def test_host_guest_list_and_kick(client: TestClient):
+    created = client.post("/api/rooms").json()
+    code = created["code"]
+    pin = created["host_pin"]
+    alice = client.post(f"/api/rooms/{code}/join", json={"name": "Alice"}).json()
+    bob = client.post(f"/api/rooms/{code}/join", json={"name": "Bob"}).json()
+
+    state = client.get(f"/api/rooms/{code}/host/state", headers={"X-Host-Pin": pin})
+    assert state.status_code == 200
+    guests = state.json()["room"]["guests"]
+    assert [(g["name"], g["queued"], g["singing"]) for g in guests] == [
+        ("Alice", 0, False),
+        ("Bob", 0, False),
+    ]
+    # Guests must not receive the host-only guest list.
+    guest_view = client.get(
+        f"/api/rooms/{code}", headers={"X-Guest-Token": alice["token"]}
+    ).json()
+    assert guest_view["guests"] is None
+
+    # Queue a song for Alice, then kick her: session and song are removed.
+    search = client.get(
+        f"/api/rooms/{code}/search?q=test",
+        headers={"X-Guest-Token": alice["token"]},
+    )
+    video_id = search.json()["results"][0]["video_id"]
+    added = client.post(
+        f"/api/rooms/{code}/queue",
+        json={"video_id": video_id},
+        headers={"X-Guest-Token": alice["token"]},
+    )
+    assert added.status_code == 200
+    alice_id = next(g["id"] for g in guests if g["name"] == "Alice")
+    assert (
+        client.delete(
+            f"/api/rooms/{code}/host/guests/{alice_id}", headers={"X-Host-Pin": "bad"}
+        ).status_code
+        == 401
+    )
+    kicked = client.delete(
+        f"/api/rooms/{code}/host/guests/{alice_id}", headers={"X-Host-Pin": pin}
+    )
+    assert kicked.status_code == 200
+    room = kicked.json()
+    assert room["guest_count"] == 1
+    assert [g["name"] for g in room["guests"]] == ["Bob"]
+    assert room["queue"] == []
+    assert room["now_playing"] is None
+    assert room["phase"] == "IDLE"
+    assert (
+        client.get(
+            f"/api/rooms/{code}/search?q=test",
+            headers={"X-Guest-Token": alice["token"]},
+        ).status_code
+        == 401
+    )
+
+
 def test_suggest_endpoints(client: TestClient):
     created, joined = create_and_join(client)
     code = created["code"]

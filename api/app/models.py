@@ -6,6 +6,13 @@ class RoomSettings(BaseModel):
     joins_locked: bool = False
 
 
+class GuestInfo(BaseModel):
+    id: str
+    name: str
+    queued: int = 0
+    singing: bool = False
+
+
 class QueueItem(BaseModel):
     id: str
     video_id: str
@@ -25,14 +32,18 @@ class RoomSnapshot(BaseModel):
     settings: RoomSettings = Field(default_factory=RoomSettings)
     guest_count: int = 0
     max_guests: int = 20
+    guests: list[GuestInfo] | None = None
+    tv_connected: bool = False
     can_skip: bool = False
     playback: str | None = None
     playback_position_ms: int = 0
     playback_duration_ms: int = 0
     guest_is_singing: bool = False
     guest_songs_ahead: int | None = None
+    guest_name: str | None = None
     phase: str = "IDLE"
     countdown_seconds: int = 0
+    countdown_total: int = 0
     countdown_paused: bool = False
     score: int | None = None
     score_stars: int | None = None

@@ -10,10 +10,11 @@
 	import { copyText, formatMs } from '#lib/format';
 	import {
 		clearHostPin,
+		clearRoomSessions,
 		getHostPin,
 		setHostPin
 	} from '#lib/session';
-	import type { HostCommand, RoomSnapshot } from '#lib/types';
+	import type { GuestInfo, HostCommand, RoomSnapshot } from '#lib/types';
 	import { RoomSocket, type SocketStatus } from '#lib/ws';
 
 	const code = $derived(String(page.params.code || '').toUpperCase());
@@ -31,10 +32,12 @@
 	let toast = $state('');
 	let copied = $state(false);
 	let copiedPin = $state(false);
+	let copiedCode = $state(false);
 	let submitting = $state(false);
 	let busy = $state(false);
 	let directPlaybackEnabled = $state(true);
 	let browserResolverEnabled = $state(true);
+	let tab = $state<'home' | 'search' | 'guests'>('home');
 	let confirmOpen = $state(false);
 	let pendingConfirm = $state<{
 		title: string;
@@ -50,6 +53,8 @@
 			? Math.min(100, (room.playback_position_ms / room.playback_duration_ms) * 100)
 			: 0
 	);
+
+	const guests = $derived(room?.guests ?? []);
 
 	const isCountdown = $derived(
 		!!room && (room.phase === 'INTRO' || room.phase === 'NEXT' || room.phase === 'SCORE')
@@ -172,7 +177,11 @@
 			{
 				onMessage: (message) => {
 					if (message.type === 'snapshot' && message.room) {
-						room = message.room as RoomSnapshot;
+						const snapshot = message.room as RoomSnapshot;
+						room = snapshot;
+						if (typeof snapshot.tv_connected === 'boolean') {
+							tvConnected = snapshot.tv_connected;
+						}
 					}
 				},
 				onStatus: (next) => (status = next),
@@ -253,6 +262,41 @@
 		showToast('Guest sessions cleared');
 	}
 
+	function switchTab(next: 'home' | 'search' | 'guests') {
+		tab = next;
+		error = '';
+	}
+
+	function guestInitial(name: string): string {
+		const trimmed = name.trim();
+		return trimmed ? trimmed.charAt(0).toUpperCase() : '?';
+	}
+
+	function kickGuest(guest: GuestInfo) {
+		askConfirm(
+			`Kick ${guest.name}?`,
+			`Remove ${guest.name} from the room? Their queued songs will be removed.`,
+			'Kick guest',
+			() => doKickGuest(guest)
+		);
+	}
+
+	async function doKickGuest(guest: GuestInfo) {
+		if (!pin || busy) return;
+		busy = true;
+		error = '';
+		try {
+			room = await api.hostKickGuest(code, pin, guest.id);
+			showToast(`${guest.name} was kicked`);
+		} catch (err) {
+			const message = err instanceof Error ? err.message : 'Could not kick guest';
+			error = message;
+			showToast(message);
+		} finally {
+			busy = false;
+		}
+	}
+
 	function clearQueue() {
 		askConfirm(
 			'Clear the queue?',
@@ -268,6 +312,45 @@
 
 	async function removeSong(itemId: string) {
 		await runCommand({ command: 'remove', item_id: itemId });
+	}
+
+	async function copyCode() {
+		if (await copyText(code)) {
+			copiedCode = true;
+			setTimeout(() => (copiedCode = false), 1500);
+		}
+	}
+
+	function endRoom() {
+		if (!pin || busy) return;
+		askConfirm(
+			'End this room?',
+			'End the room for everyone? Guests on their phones and the TV will be disconnected.',
+			'End room',
+			doEndRoom
+		);
+	}
+
+	async function doEndRoom() {
+		if (!pin || busy) return;
+		busy = true;
+		error = '';
+		try {
+			await api.closeRoomWithHostPin(code, pin);
+			clearRoomSessions(code);
+			socket?.close();
+			await goto('/', { replaceState: true });
+		} catch (err) {
+			if (err instanceof api.ApiError && (err.status === 404 || err.status === 401)) {
+				clearRoomSessions(code);
+				socket?.close();
+				await goto('/', { replaceState: true });
+			} else {
+				error = err instanceof Error ? err.message : 'Could not end room';
+			}
+		} finally {
+			busy = false;
+		}
 	}
 
 	async function copyJoinUrl() {
@@ -309,7 +392,10 @@
 	<main class="center-screen">
 		<div class="compact-card stack">
 			<div class="landing-hero">
-				<img class="logo" src="/app-logo-light.png" alt="CroonQueue" />
+				<div class="logo-halo">
+					<img class="logo" src="/app-logo-light.png" alt="CroonQueue" />
+				</div>
+				<span class="pill pink"><Icon name="lock" size={13} /> Host access</span>
 				<h1>Host panel</h1>
 				<p>Room <strong class="code-text">{code}</strong></p>
 			</div>
@@ -357,10 +443,17 @@
 				<span class="pill">Host</span>
 			</div>
 			<div class="row-wrap">
-				<span class="room-code-chip">{code}</span>
+				<button class="room-code-chip" onclick={copyCode} title="Copy room code" aria-label="Copy room code">
+					<Icon name={copiedCode ? 'check' : 'copy'} size={13} />
+					{#if copiedCode}Copied!{:else}{code}{/if}
+				</button>
 				<span class="pill" class:green={status === 'open'}>
 					<span class="pulse-dot"></span>
 					{status === 'open' ? 'Live' : status === 'connecting' ? 'Connecting…' : 'Offline'}
+				</span>
+				<span class="pill" class:green={tvConnected} class:red={!tvConnected}>
+					<Icon name="tv" size={13} />
+					{tvConnected ? 'TV connected' : 'TV offline'}
 				</span>
 				<span class="pill hide-sm">{playbackModeLabel}</span>
 				<button class="btn btn-ghost btn-small icon-label" onclick={signOut}>
@@ -376,14 +469,20 @@
 			<div class="error-box" role="alert" style="margin-bottom: 0.85rem">{error}</div>
 		{/if}
 
-		<div class="host-grid">
-			<div class="stack">
-				<section class="card stack now-playing-card">
+		{#if tab === 'home'}
+			<div class="host-grid">
+				<div class="stack">
+					<section class="card stack now-playing-card">
 					<div class="card-title">
 						<span class="row"><Icon name="mic" size={16} /> Now playing</span>
-						<span class="pill" class:pink={room?.phase === 'PLAYBACK'}>
-							{phaseLabel}
-						</span>
+						<div class="row-wrap">
+							{#if room?.now_playing}
+								<span class="pill pink"><Icon name="mic" size={13} /> {room.now_playing.added_by}</span>
+							{/if}
+							<span class="pill" class:pink={room?.phase === 'PLAYBACK'}>
+								{phaseLabel}
+							</span>
+						</div>
 					</div>
 					{#if room?.now_playing}
 						<div class="now-main">
@@ -398,7 +497,7 @@
 							<div class="grow">
 								<div class="now-title"><Marquee text={room.now_playing.title} speed={42} /></div>
 								<div class="muted small">
-									{room.now_playing.channel} · queued by {room.now_playing.added_by}
+									{room.now_playing.channel}
 								</div>
 							</div>
 						</div>
@@ -413,11 +512,16 @@
 								</div>
 							</div>
 						{:else if room.phase === 'SCORE'}
-							<div class="row">
+							<div class="row-wrap">
 								<span class="pill yellow">Score {room.score ?? '—'}</span>
-								<span class="muted small">
-									{'★'.repeat(room.score_stars ?? 0)} · next singer in {room.countdown_seconds}s
+								<span class="host-score-stars" aria-label={`${room.score_stars ?? 0} out of 3 stars`}>
+									{#each [0, 1, 2] as index (index)}
+										<span class="host-star" class:filled={index < (room.score_stars ?? 0)}>
+											<Icon name="star" size={15} filled={index < (room.score_stars ?? 0)} />
+										</span>
+									{/each}
 								</span>
+								<span class="muted small">· next singer in {room.countdown_seconds}s</span>
 							</div>
 						{:else if room.phase === 'INTRO' || room.phase === 'NEXT'}
 							<div class="small muted">
@@ -435,71 +539,75 @@
 						</div>
 					{/if}
 
-					<div class="control-grid">
-						{#if showPause}
+					<div class="control-stack">
+						<div class="control-grid primary-controls">
+							{#if showPause}
+								<button
+									class="btn btn-primary"
+									onclick={() => runCommand({ command: 'pause' })}
+									disabled={busy}
+								>
+									<Icon name="pause" size={16} /> Pause
+								</button>
+							{:else if showPlay}
+								<button
+									class="btn btn-primary"
+									onclick={() => runCommand({ command: 'play' })}
+									disabled={busy}
+								>
+									<Icon name="play" size={16} /> Play
+								</button>
+							{:else}
+								<button class="btn btn-primary" disabled><Icon name="play" size={16} /> Play</button>
+							{/if}
 							<button
-								class="btn btn-primary"
-								onclick={() => runCommand({ command: 'pause' })}
-								disabled={busy}
+								class="btn btn-success"
+								onclick={() => runCommand({ command: 'continue' })}
+								disabled={busy || !isCountdown}
 							>
-								<Icon name="pause" size={16} /> Pause
+								<Icon name="next" size={16} />
+								{room?.phase === 'SCORE' ? 'Next song' : 'Start now'}
 							</button>
-						{:else if showPlay}
 							<button
-								class="btn btn-primary"
-								onclick={() => runCommand({ command: 'play' })}
-								disabled={busy}
+								class="btn"
+								onclick={() => runCommand({ command: 'skip' })}
+								disabled={busy || !room?.now_playing || room?.phase === 'IDLE'}
 							>
-								<Icon name="play" size={16} /> Play
+								<Icon name="skip" size={16} /> Skip
 							</button>
-						{:else}
-							<button class="btn btn-primary" disabled><Icon name="play" size={16} /> Play</button>
-						{/if}
-						<button
-							class="btn btn-success"
-							onclick={() => runCommand({ command: 'continue' })}
-							disabled={busy || !isCountdown}
-						>
-							<Icon name="next" size={16} />
-							{room?.phase === 'SCORE' ? 'Next song' : 'Start now'}
-						</button>
-						<button
-							class="btn"
-							onclick={() => runCommand({ command: 'skip' })}
-							disabled={busy || !room?.now_playing || room?.phase === 'IDLE'}
-						>
-							<Icon name="skip" size={16} /> Skip
-						</button>
-						<button
-							class="btn btn-danger"
-							onclick={() => runCommand({ command: 'stop' })}
-							disabled={busy || !room?.now_playing}
-						>
-							<Icon name="stop" size={15} /> Stop
-						</button>
-						<button
-							class="btn"
-							onclick={() =>
-								runCommand({ command: 'pause_countdown', paused: !room?.countdown_paused })}
-							disabled={busy || !isCountdown}
-						>
-							<Icon name={room?.countdown_paused ? 'play' : 'pause'} size={15} />
-							{room?.countdown_paused ? 'Resume countdown' : 'Pause countdown'}
-						</button>
-						<button
-							class="btn"
-							onclick={() => runCommand({ command: 'shuffle' })}
-							disabled={busy || (room?.queue.length ?? 0) < 2}
-						>
-							<Icon name="shuffle" size={16} /> Shuffle queue
-						</button>
-						<button
-							class="btn btn-danger"
-							onclick={clearQueue}
-							disabled={busy || !room?.queue.length}
-						>
-							<Icon name="trash" size={15} /> Clear queue
-						</button>
+							<button
+								class="btn btn-danger"
+								onclick={() => runCommand({ command: 'stop' })}
+								disabled={busy || !room?.now_playing}
+							>
+								<Icon name="stop" size={15} /> Stop
+							</button>
+						</div>
+						<div class="control-grid secondary-controls">
+							<button
+								class="btn btn-small"
+								onclick={() =>
+									runCommand({ command: 'pause_countdown', paused: !room?.countdown_paused })}
+								disabled={busy || !isCountdown}
+							>
+								<Icon name={room?.countdown_paused ? 'play' : 'pause'} size={15} />
+								{room?.countdown_paused ? 'Resume countdown' : 'Pause countdown'}
+							</button>
+							<button
+								class="btn btn-small"
+								onclick={() => runCommand({ command: 'shuffle' })}
+								disabled={busy || (room?.queue.length ?? 0) < 2}
+							>
+								<Icon name="shuffle" size={15} /> Shuffle queue
+							</button>
+							<button
+								class="btn btn-danger btn-small"
+								onclick={clearQueue}
+								disabled={busy || !room?.queue.length}
+							>
+								<Icon name="trash" size={14} /> Clear queue
+							</button>
+						</div>
 					</div>
 				</section>
 
@@ -547,75 +655,49 @@
 				</section>
 			</div>
 
-			<div class="stack">
-				<section class="card stack">
-					<div class="card-title">
-						<span class="row"><Icon name="users" size={16} /> Guests</span>
-						<span class="pill">{room?.guest_count ?? 0}/{room?.max_guests ?? 20}</span>
-					</div>
-					<div class="qr-frame" class:hidden-qr={room && !room.settings.qr_visible}>
-						<img src={`/api/rooms/${code}/qr.svg`} alt={`QR code to join room ${code}`} />
-					</div>
-					<div class="small muted" style="text-align: center">
-						{#if room?.settings.qr_visible}
-							Scan to join, or open the link below.
-						{:else}
-							TV QR is hidden. Joins are {room?.settings.joins_locked ? 'locked' : 'still open'}.
-						{/if}
-					</div>
-					<button class="btn btn-small icon-label" onclick={copyJoinUrl} title={joinUrl}>
-						<Icon name={copied ? 'check' : 'copy'} size={14} />
-						{#if copied}Copied!{:else}Copy join link{/if}
-					</button>
-					<div class="join-url small">{joinUrl}</div>
-					<div class="row spread pin-row">
-						<span class="small muted row"><Icon name="lock" size={14} /> Host PIN</span>
-						<button class="pin-copy" onclick={copyHostPin} title="Copy host PIN">
-							<span class="pin-display">{copiedPin ? 'Copied!' : hostPinDisplay}</span>
-							<Icon name={copiedPin ? 'check' : 'copy'} size={14} />
+				<div class="stack">
+					<section class="card stack">
+						<div class="card-title"><span class="row"><Icon name="tv" size={16} /> TV display</span></div>
+						<div class="toggle-row">
+							<div>
+								<div class="strong small">Show TV QR</div>
+								<div class="tiny muted">Cosmetic hint on the waiting screen</div>
+							</div>
+							<button
+								class="switch"
+								class:on={room?.settings.qr_visible}
+								aria-label="Toggle TV QR"
+								aria-pressed={!!room?.settings.qr_visible}
+								onclick={toggleQr}
+								disabled={busy}
+							></button>
+						</div>
+						<div class="toggle-row">
+							<div>
+								<div class="strong small">Lock joins</div>
+								<div class="tiny muted">Prevent new guests from joining</div>
+							</div>
+							<button
+								class="switch"
+								class:on={room?.settings.joins_locked}
+								aria-label="Toggle join lock"
+								aria-pressed={!!room?.settings.joins_locked}
+								onclick={toggleLock}
+								disabled={busy}
+							></button>
+						</div>
+						<button class="btn btn-danger btn-small icon-label" onclick={endRoom} disabled={busy}>
+							<Icon name="stop" size={14} /> End room
 						</button>
-					</div>
-				</section>
-
-				<section class="card stack">
-					<div class="card-title"><span class="row"><Icon name="tv" size={16} /> TV display</span></div>
-					<div class="toggle-row">
-						<div>
-							<div class="strong small">Show TV QR</div>
-							<div class="tiny muted">Cosmetic hint on the waiting screen</div>
+						<div class="tiny muted">
+							{status === 'open' ? 'Connected to room updates.' : 'Reconnecting to room updates…'}
 						</div>
-						<button
-							class="switch"
-							class:on={room?.settings.qr_visible}
-							aria-label="Toggle TV QR"
-							aria-pressed={!!room?.settings.qr_visible}
-							onclick={toggleQr}
-							disabled={busy}
-						></button>
-					</div>
-					<div class="toggle-row">
-						<div>
-							<div class="strong small">Lock joins</div>
-							<div class="tiny muted">Prevent new guests from joining</div>
-						</div>
-						<button
-							class="switch"
-							class:on={room?.settings.joins_locked}
-							aria-label="Toggle join lock"
-							aria-pressed={!!room?.settings.joins_locked}
-							onclick={toggleLock}
-							disabled={busy}
-						></button>
-					</div>
-					<button class="btn btn-danger btn-small icon-label" onclick={clearGuests} disabled={busy}>
-						<Icon name="trash" size={14} /> Clear guest sessions
-					</button>
-					<div class="tiny muted">
-						{status === 'open' ? 'Connected to room updates.' : 'Reconnecting to room updates…'}
-					</div>
-				</section>
-
-				<section class="card">
+					</section>
+				</div>
+			</div>
+		{:else if tab === 'search'}
+			<div class="host-tab-view">
+				<section class="card host-search-card">
 					<div class="card-title" style="margin-bottom: 0.7rem">
 						<span class="row"><Icon name="search" size={16} /> Add a song</span>
 					</div>
@@ -632,7 +714,113 @@
 					/>
 				</section>
 			</div>
-		</div>
+		{:else}
+			<div class="host-grid">
+				<div class="stack">
+					<section class="card stack">
+						<div class="card-title">
+							<span class="row"><Icon name="users" size={16} /> Guests</span>
+							<span class="pill">{room?.guest_count ?? 0}/{room?.max_guests ?? 20}</span>
+						</div>
+						{#if guests.length === 0}
+							<div class="empty">
+								<div class="empty-icon"><Icon name="users" size={24} /></div>
+								No guests have joined yet.
+							</div>
+						{:else}
+							<div class="host-guest-list">
+								{#each guests as guest (guest.id)}
+									<div class="queue-item host-guest-item">
+										<span class="guest-avatar" aria-hidden="true">{guestInitial(guest.name)}</span>
+										<div class="grow">
+											<div class="title strong">{guest.name}</div>
+											<div class="meta host-guest-status">
+												{#if guest.singing}
+													<span class="guest-singing"><span class="pulse-dot"></span> Singing now</span>
+													{#if guest.queued > 0}· {guest.queued} queued{/if}
+												{:else if guest.queued > 0}
+													{guest.queued} song{guest.queued === 1 ? '' : 's'} queued
+												{:else}
+													No songs yet
+												{/if}
+											</div>
+										</div>
+										<button
+											class="btn btn-danger btn-small icon-label"
+											onclick={() => kickGuest(guest)}
+											disabled={busy}
+											aria-label={`Kick ${guest.name}`}
+										>
+											<Icon name="x" size={14} /> Kick
+										</button>
+									</div>
+								{/each}
+							</div>
+						{/if}
+						<button
+							class="btn btn-danger btn-small icon-label"
+							onclick={clearGuests}
+							disabled={busy || guests.length === 0}
+						>
+							<Icon name="trash" size={14} /> Clear guest sessions
+						</button>
+					</section>
+				</div>
+				<div class="stack">
+					<section class="card stack">
+						<div class="card-title">
+							<span class="row"><Icon name="qr" size={16} /> Invite guests</span>
+						</div>
+						<div class="qr-frame" class:hidden-qr={room && !room.settings.qr_visible}>
+							<img src={`/api/rooms/${code}/qr.svg`} alt={`QR code to join room ${code}`} />
+						</div>
+						<div class="small muted" style="text-align: center">
+							{#if room?.settings.qr_visible}
+								Scan to join, or open the link below.
+							{:else}
+								TV QR is hidden. Joins are {room?.settings.joins_locked ? 'locked' : 'still open'}.
+							{/if}
+						</div>
+						<button class="btn btn-small icon-label btn-block" onclick={copyJoinUrl} title={joinUrl}>
+							<Icon name={copied ? 'check' : 'copy'} size={14} />
+							{#if copied}Copied!{:else}Copy join link{/if}
+						</button>
+						<div class="join-url small">{joinUrl}</div>
+						<div class="row spread pin-row">
+							<span class="small muted row"><Icon name="lock" size={14} /> Host PIN</span>
+							<button class="pin-copy" onclick={copyHostPin} title="Copy host PIN">
+								<span class="pin-display">{copiedPin ? 'Copied!' : hostPinDisplay}</span>
+								<Icon name={copiedPin ? 'check' : 'copy'} size={14} />
+							</button>
+						</div>
+					</section>
+				</div>
+			</div>
+		{/if}
+
+		<nav class="bottom-nav host-nav" aria-label="Host navigation">
+			<button
+				class:active={tab === 'home'}
+				onclick={() => switchTab('home')}
+				aria-current={tab === 'home' ? 'page' : undefined}
+			>
+				<Icon name="home" size={19} /> Home
+			</button>
+			<button
+				class:active={tab === 'search'}
+				onclick={() => switchTab('search')}
+				aria-current={tab === 'search' ? 'page' : undefined}
+			>
+				<Icon name="search" size={19} /> Search
+			</button>
+			<button
+				class:active={tab === 'guests'}
+				onclick={() => switchTab('guests')}
+				aria-current={tab === 'guests' ? 'page' : undefined}
+			>
+				<Icon name="users" size={19} /> Guests
+			</button>
+		</nav>
 
 		<ConfirmDialog
 			bind:open={confirmOpen}
@@ -654,6 +842,112 @@
 	.code-text {
 		letter-spacing: 0.12em;
 		color: var(--cyan);
+	}
+
+	.center-screen .landing-hero {
+		align-items: center;
+		text-align: center;
+	}
+
+	.host-shell {
+		padding-bottom: calc(6.9rem + env(safe-area-inset-bottom, 0px));
+	}
+
+	.host-grid > * {
+		min-width: 0;
+	}
+
+	.now-playing-card,
+	.now-main,
+	.now-main .grow,
+	.now-title {
+		min-width: 0;
+	}
+
+	.host-nav {
+		grid-template-columns: repeat(3, 1fr);
+	}
+
+	.host-tab-view {
+		width: min(760px, 100%);
+		margin: 0 auto;
+	}
+
+	.host-search-card {
+		width: 100%;
+	}
+
+	.host-guest-list {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.host-guest-item {
+		align-items: center;
+		gap: 0.65rem;
+		flex-wrap: wrap;
+	}
+
+	.guest-avatar {
+		width: 2.3rem;
+		height: 2.3rem;
+		border-radius: 999px;
+		display: grid;
+		place-items: center;
+		flex: 0 0 auto;
+		font-weight: 800;
+		color: #fff;
+		background: linear-gradient(145deg, rgba(255, 79, 163, 0.28), rgba(139, 92, 246, 0.18));
+		border: 1px solid rgba(255, 255, 255, 0.16);
+	}
+
+	.host-guest-item .btn {
+		margin-left: auto;
+	}
+
+	.host-guest-status {
+		display: flex;
+		align-items: center;
+		gap: 0.3rem;
+		flex-wrap: wrap;
+	}
+
+	.guest-singing {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		color: var(--green);
+		font-weight: 700;
+	}
+
+	.control-stack {
+		display: flex;
+		flex-direction: column;
+		gap: 0.55rem;
+	}
+
+	.secondary-controls {
+		grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+	}
+
+	.secondary-controls .btn {
+		min-height: 2.45rem;
+		font-size: 0.78rem;
+	}
+
+	.host-score-stars {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.12rem;
+	}
+
+	.host-star {
+		display: inline-flex;
+		color: rgba(255, 255, 255, 0.24);
+	}
+
+	.host-star.filled {
+		color: var(--yellow);
 	}
 
 	.now-main {
@@ -709,6 +1003,31 @@
 	@media (max-width: 560px) {
 		.hide-sm {
 			display: none;
+		}
+
+		.host-header .row-wrap {
+			justify-content: flex-start;
+		}
+
+		.host-shell .card-title {
+			flex-wrap: wrap;
+		}
+
+		.now-playing-card .card-title .row-wrap {
+			justify-content: flex-start;
+		}
+
+		.primary-controls,
+		.secondary-controls {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+
+		.host-search-card {
+			padding: 0.9rem;
+		}
+
+		.host-guest-item .btn {
+			margin-left: 0;
 		}
 	}
 </style>

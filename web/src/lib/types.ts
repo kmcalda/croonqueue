@@ -3,6 +3,13 @@ export interface RoomSettings {
 	joins_locked: boolean;
 }
 
+export interface GuestInfo {
+	id: string;
+	name: string;
+	queued: number;
+	singing: boolean;
+}
+
 export interface QueueItem {
 	id: string;
 	video_id: string;
@@ -22,14 +29,18 @@ export interface RoomSnapshot {
 	settings: RoomSettings;
 	guest_count: number;
 	max_guests: number;
+	guests?: GuestInfo[] | null;
+	tv_connected: boolean;
 	can_skip: boolean;
 	playback: string | null;
 	playback_position_ms: number;
 	playback_duration_ms: number;
 	guest_is_singing: boolean;
 	guest_songs_ahead: number | null;
+	guest_name?: string | null;
 	phase: 'IDLE' | 'INTRO' | 'PLAYBACK' | 'SCORE' | 'NEXT';
 	countdown_seconds: number;
+	countdown_total: number;
 	countdown_paused: boolean;
 	score: number | null;
 	score_stars: number | null;

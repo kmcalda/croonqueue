@@ -91,11 +91,31 @@ export function closeRoom(code: string, tvToken: string): Promise<void> {
 	);
 }
 
+export function hostKickGuest(
+	code: string,
+	pin: string,
+	guestId: string
+): Promise<RoomSnapshot> {
+	return request<RoomSnapshot>(
+		`/api/rooms/${encodeURIComponent(code)}/host/guests/${encodeURIComponent(guestId)}`,
+		{ method: 'DELETE' },
+		{ 'X-Host-Pin': pin }
+	);
+}
+
 export function closeRoomWithHostPin(code: string, pin: string): Promise<void> {
 	return request<void>(
 		`/api/rooms/${encodeURIComponent(code)}`,
 		{ method: 'DELETE' },
 		{ 'X-Host-Pin': pin }
+	);
+}
+
+export function pauseTvRoom(code: string, tvToken: string): Promise<void> {
+	return request<void>(
+		`/api/rooms/${encodeURIComponent(code)}/tv/pause`,
+		{ method: 'POST', keepalive: true },
+		{ 'X-TV-Token': tvToken }
 	);
 }
 
