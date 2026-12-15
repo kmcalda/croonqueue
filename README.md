@@ -1,36 +1,70 @@
 # CroonQueue
 
-A browser-based karaoke room: the TV/laptop browser creates a room and plays YouTube videos, guests join from their phones to search and queue karaoke songs, and a PIN-gated host panel controls the party.
+A browser-based karaoke party: open it on a TV/laptop to create a room and play YouTube karaoke videos, while guests scan a QR code and use their phones to search, queue, and favorite songs. A PIN-gated host panel runs the party from another phone or laptop.
 
-Built with **SvelteKit** (static SPA, minimal browser bundle) and **FastAPI** (REST + WebSockets + room state), packaged as a single Render-ready Docker service.
+No app install, no accounts — just a browser on the same network (or the deployed URL).
 
-## Features (MVP)
+<p align="center">
+  <img src="docs/screenshots/landing.jpg" alt="CroonQueue landing page" width="820" />
+</p>
 
-- TV room creation with QR code, 6-character room code, and host PIN
-- Guest join/leave, 20-guest limit, 6-char code join page, guest tokens stored locally
-- Karaoke-only YouTube search (InnerTube WEB) with genre pills, YouTube autocomplete suggestions, recent searches, skeleton loading, infinite scroll, persisted results per room/tab, add/remove queued songs, per-owner duplicate prevention (different guests can each queue the same song), 4-song queue quota per guest
-- Search result states distinguish **Playing** (your currently playing song) from **Queued** (your upcoming songs), with non-blocking hints when someone else has queued/playing the song
-- Long song titles scroll smoothly on TV, guest, and host title surfaces via a lightweight measurable marquee (only animates on overflow, pauses on hover, respects reduced motion)
-- Device-local guest Favorites tab (stars on search/queue/now-playing, one-tap re-add, Clear all) stored in `localStorage` under `croonqueue.favorites`
-- Playful animated party styling with layered aurora glows, sweeping light beams, floating music-note tiles, bokeh orbs, twinkling specks, and subtle equalizer bars; inline SVG icon set, responsive mobile/desktop/TV layouts, accessible focus states, and reduced-motion support
-- Rotation queue (up to 2 songs per singer per turn, host-added songs get their own turn, one-time host shuffle)
-- TV phases: waiting screen, 13s intro/countdown, ad-free direct playback when available (split video/audio streams), 5s score card with stars, 13s next-singer intro, final-15s up-next panel
-- Playback resolver chain: local `yt-dlp` resolver → public Invidious browser resolver → official YouTube IFrame fallback
-- Host panel: play/pause, start now, skip, stop, pause/resume countdown, remove song, clear queue, shuffle queue, show/hide TV QR, lock joins, clear guest sessions, host search/add
-- Live snapshots over WebSocket (progress updates, queue changes, personalized turn info and skip permissions)
-- Mobile-first guest UI with Home and Search tabs
+## How it works
 
-### Deferred / non-goals for now
+1. **Start a room on the TV/laptop** — you get a 6-character room code, join QR/link, and host PIN.
+2. **Guests join from their phones** — scan the QR, enter a display name, then search karaoke songs and add them to the queue.
+3. **Host controls the show** — play/pause, skip, manage the queue, lock joins, monitor guests, and kick guests if needed.
+4. **TV runs the show** — animated countdown with the singer's name, playback with auto-hiding controls, an end-of-song up-next/QR panel, and a score card with stars, confetti, and applause.
 
-- TV show effects: sound effects, confetti/particles, score count-up
-- In-app updates
-- Room persistence across restarts (in-memory only)
+### TV room waiting screen
 
-## Local development
+<p align="center">
+  <img src="docs/screenshots/tv-waiting.jpg" alt="TV waiting screen with room code and QR code" width="820" />
+</p>
 
-Requirements: Node 20+ (tested with Node 26) and Python 3.12 for a native backend; Docker is enough to run the backend here.
+### Countdown with first/next singer
 
-### Quickest: Docker
+<p align="center">
+  <img src="docs/screenshots/tv-countdown.jpg" alt="TV countdown card showing first singer, progress ring, and ticking timer" width="820" />
+</p>
+
+### Guest remote
+
+<p align="center">
+  <img src="docs/screenshots/guest-remote.jpg" alt="Guest remote on a phone showing now playing and queue" width="320" />
+</p>
+
+### Host panel & guest management
+
+<p align="center">
+  <img src="docs/screenshots/host-panel.jpg" alt="Host panel with transport controls, queue, and TV display settings" width="820" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/host-guests.jpg" alt="Host guests tab with kick buttons and invite QR" width="320" />
+</p>
+
+### Score celebration
+
+<p align="center">
+  <img src="docs/screenshots/tv-score.jpg" alt="TV score card with stars, score count-up, badge, and confetti" width="820" />
+</p>
+
+## Features
+
+- **TV room** — create a room with room code, join QR/link, host PIN, ambient desktop background, waiting-screen fullscreen toggle.
+- **Guest remote** — join/leave, display name shown in the header, Home / Search / Favorites tabs, YouTube autocomplete suggestions, genre pills, recent searches, skeleton loading, infinite scroll, favorites saved locally, per-owner duplicate prevention, 4-song queue quota per guest, and Playing/Queued status on search and favorite buttons.
+- **Rotation queue** — each singer gets a turn (up to 2 songs per turn); host-added songs get their own turn; one-time host shuffle.
+- **Host panel** — Home / Search / Guests tabs:
+  - Home: now playing with requester, play/pause, start now, skip, stop, pause/resume countdown, shuffle/clear queue, TV QR/lock joins toggles, TV connection status, End room.
+  - Search: add songs from the host device.
+  - Guests: live guest list with queued/singing status, kick guest, clear guest sessions, invite QR/link/PIN.
+- **TV show flow** — waiting screen, 13-second intro/countdown with requester mic/name, animated progress ring, ticking sound, playback HUD with auto-hide controls and fullscreen, up-next panel in the final 15 seconds (with QR join panel when the queue is empty), and 5-second score card with count-up, stars, badge, confetti, and applause/chime.
+- **Shared sessions** — TV, guest, and host sessions are remembered on the home page with Resume/Leave/End room actions. Returning to home from the TV pauses playback so remotes show Paused instead of frozen Playing.
+- **Accessible modern UI** — self-hosted Plus Jakarta Sans, reduced-motion support, native confirm dialogs, responsive mobile/tablet/TV layouts, and no framework-heavy client bundle.
+
+## Quick start
+
+### Docker
 
 ```powershell
 docker build -t croonqueue .
@@ -50,37 +84,26 @@ pip install -r requirements-dev.txt
 uvicorn app.main:app --reload --port 8000
 ```
 
-Frontend (proxies `/api`, `/ws`, `/health` to port 8000):
+Frontend (Vite proxies `/api`, `/ws`, `/health` to port 8000):
 
 ```powershell
 cd web
-npm install        # or npm.cmd install if npm.ps1 execution is blocked
-npm run dev
+npm.cmd install
+npm.cmd run dev
 # open http://localhost:5173
 ```
 
-On this Windows machine, `npm.ps1` is blocked by execution policy, so use `npm.cmd`. If Python is not installed, run backend tests through Docker:
+On Windows, `npm.ps1` is blocked by execution policy — use `npm.cmd`/`npx.cmd`. If Python is not installed, run backend tests through Docker (see [`DEVELOPMENT.md`](DEVELOPMENT.md)).
+
+### Run on your LAN (phone access)
+
+Phones need the host machine’s LAN address, not `localhost`:
 
 ```powershell
-docker run --rm -v "${PWD}\api:/app" -w /app python:3.12-slim sh -c "pip install -q -r requirements-dev.txt && pytest -q"
-```
-
-### Run on your local network (phone access)
-
-Phones need the host machine's LAN address, not `localhost`. On Windows, run:
-
-```powershell
-.\scripts\run-lan.ps1
-# if PowerShell blocks local scripts:
 powershell -ExecutionPolicy Bypass -File .\scripts\run-lan.ps1
 ```
 
-The script finds the active IPv4 address, builds/starts the `croonqueue` container with `PUBLIC_BASE_URL=http://<LAN-IP>:8000`, and prints the URL to open on the TV/laptop. Then:
-
-1. Open the printed URL (for example `http://192.168.1.20:8000`) on the TV/laptop browser and click **Start a karaoke room**.
-2. The QR code and join link will use the LAN address automatically.
-3. Make sure the phone is on the same Wi-Fi/LAN and Windows Firewall allows Docker/port 8000. Guest networks with AP/client isolation block phone-to-PC connections.
-4. If your LAN IP changes, re-run the script (or set `PUBLIC_BASE_URL` when starting the container).
+The script detects the active LAN IPv4 address, builds/starts the container with `PUBLIC_BASE_URL=http://<LAN-IP>:8000`, and prints the URL to open on the TV/laptop. Phones must be on the same Wi-Fi/LAN and Windows Firewall must allow port 8000.
 
 Manual equivalent:
 
@@ -88,74 +111,42 @@ Manual equivalent:
 docker run --rm -p 8000:8000 -e PUBLIC_BASE_URL="http://<LAN-IP>:8000" croonqueue
 ```
 
-### Verification
+## Using a room
 
-```powershell
-cd web
-npm.cmd run check
-npm.cmd run build
-```
-
-Backend tests live in `api/tests/` and use a deterministic fake search provider. They cover rotation, quotas/auth, phase transitions, WebSockets, QR static serving, search parsing/filtering, resolver format selection, and the TV resolve endpoint.
-
-Live yt-dlp extraction is an opt-in smoke test:
-
-```powershell
-docker run --rm -e CROONQUEUE_LIVE_TEST=1 -v "${PWD}\api:/app" -w /app python:3.12-slim sh -c "pip install -q -r requirements-dev.txt && pytest -q tests/test_playback.py"
-```
-
-## How to use a room
-
-1. Open the deployed URL on the TV/laptop and click **Start a karaoke room**.
-2. The TV screen shows the room code, join URL, QR, host PIN, and host panel URL.
-3. Guests scan the QR or open `/join/<CODE>`, enter a name, then search and add songs.
+1. Open the URL on the TV/laptop and click **Start a karaoke room** (or resume an active TV session from the home page).
+2. The TV shows the room code, QR, join link, host PIN, and host panel link.
+3. Guests scan the QR or open `/join/<CODE>`, enter a name, then search, favorite, and add songs.
 4. Open `/host/<CODE>` on the host device and enter the PIN shown on the TV.
-5. The first queued song starts automatically after a 13-second intro. Click **Tap to enable sound** on the TV once (browsers require a user gesture before audio can play).
+5. Tap **Tap to enable sound** on the TV once — browsers require a user gesture before audio can play. Sound effects and countdown ticks use the same unlock.
+6. The first queued song starts after the 13-second countdown. Playback controls appear on hover/tap and auto-hide; fullscreen is available from the waiting screen and playback controls.
 
-Rooms are in-memory. A server restart, deploy, or Render free-tier spin-down clears rooms; the UI handles this by showing room-unavailable / returning guests to the join screen.
+### Good to know
 
-## Playback and search notes
+- **Leaving the TV page** (back to home) pauses the current song and updates remotes to **Paused**. Use **Resume TV room** on home to return; Play is available when paused.
+- **Ending a room** is available from the home active-session card or the host panel. Guests and the TV are disconnected and sent back to join/home.
+- **Kicking a guest** from the host Guests tab removes their session and queued songs and disconnects their phone.
+- **Rooms are in-memory** — a server restart, deploy, or Render free-tier spin-down clears rooms. The UI handles this by showing room-unavailable / returning guests to join.
+- **Playback** tries a local ad-free resolver, then public Invidious/Piped browser resolvers in parallel, then the official YouTube IFrame fallback. Ads may appear on the IFrame fallback.
 
-### Playback and resolver chain
+## Troubleshooting
 
-The TV tries these sources in order for each song:
-
-1. **Local server resolver** — `GET /api/rooms/{code}/resolve/{video_id}` (TV-token auth). Uses `yt-dlp` from the CroonQueue host's network (your residential IP) and returns direct video/audio `googlevideo` URLs. Enabled when `PLAYBACK_MODE=auto` (local default); disabled when `PLAYBACK_MODE=iframe` (Render default).
-2. **Public Invidious browser resolver** — the TV browser fetches `/api/v1/videos/{id}` directly from public Invidious instances that advertise API+CORS support (from `api.invidious.io/instances.json`, plus `yt.chocolatemoo53.com` / `eu.yt.chocolatemoo53.com` fallbacks). It picks H.264 MP4 ≤720p + M4A audio and plays them via the same split-stream browser player. Responses are cached in memory for 5 minutes; failed instances cool down for 30 seconds; after 2 consecutive browser-resolver failures it is disabled for that TV session. Disable entirely with `BROWSER_RESOLVER=0`.
-3. **Official YouTube IFrame fallback** — if both resolvers fail, the TV uses the IFrame API. Ads are shown and embed-disabled videos (errors 101/150) are skipped with a notice.
-
-All direct streams are played client-side by `<video>`/`<audio>`; media bytes never pass through the server. `PLAYBACK_MODE=iframe` only disables the server-side local resolver — the public Invidious browser resolver still runs on Render. On Render's datacenter IP, `yt-dlp` extraction is blocked, so `render.yaml` sets `PLAYBACK_MODE=iframe`; the browser resolver can still deliver ad-free playback when a public Invidious instance is healthy. If you want pure IFrame playback, set both `PLAYBACK_MODE=iframe` and `BROWSER_RESOLVER=0`.
-
-Notes:
-
-- Direct browser `fetch` to YouTube's InnerTube endpoints is blocked by CORS/Origin checks; `youtubei.js`'s own browser example uses a local proxy for this reason. Invidious works because its API returns CORS headers and resolves streams server-side, but it is a third-party dependency: instances can rate-limit, disable their API, or disappear, and they see the requested video IDs. The player always falls back to IFrame.
-
-### Search
-
-- **Search is server-side** via raw InnerTube WEB requests in `api/app/search.py` and a strict karaoke filter. Plain song/artist queries without a karaoke term are automatically augmented with `karaoke` (e.g. `Tattoo` → `Tattoo karaoke`) before querying YouTube, so they aren't filtered down to zero results. It needs to be verified from Render's IP before production use; the provider is isolated so it can be replaced or moved to a small Node helper if Render blocks search. Search cursor tokens are bound to a guest/host and expire after 10 minutes.
+- **Phone can’t reach the TV URL** — ensure both are on the same Wi-Fi/LAN, use the LAN URL printed by `run-lan.ps1`, and allow TCP port 8000 through Windows Firewall. Guest networks with AP/client isolation block phone-to-PC connections.
+- **No sound on TV** — click **Tap to enable sound** once; browsers block autoplay audio before a user gesture.
+- **Video won’t play** — the TV automatically falls back to IFrame; if a video is embed-disabled it is skipped with a notice.
+- **Room disappeared** — the server restarted or the room was ended; start a new room.
 
 ## Deploying to Render
 
-- `render.yaml` defines a Docker web service with health check `/health`.
-- The container builds `web/` with Node, then runs FastAPI/Uvicorn on `$PORT` with ``--workers 1``.
-- **Keep the service single-instance.** Room state is process-local; multiple instances or workers will not share rooms.
-- `render.yaml` sets `PLAYBACK_MODE=iframe` because Render's datacenter IP is blocked by YouTube for extraction. The TV still tries the public Invidious browser resolver and falls back to YouTube IFrame; set `BROWSER_RESOLVER=0` too if you want to force IFrame-only playback.
-- Optional `PUBLIC_BASE_URL` env var overrides the origin used in QR codes/join links. Without it, the app derives the URL from `X-Forwarded-Proto`/`X-Forwarded-Host`.
-- Render free services can spin down when idle, clearing rooms; use an always-on instance for a party if needed.
-- WebSocket reconnect and close codes (`4404` room gone, `4401` expired token/PIN, `4400` bad request) are handled by the Svelte UI.
+`render.yaml` defines a single Docker web service with health check `/health` and `PLAYBACK_MODE=iframe` (Render’s datacenter IP is blocked for server-side yt-dlp extraction). The TV still uses the public Invidious/Piped browser resolvers when available and falls back to YouTube IFrame. Keep the service single-instance and one worker; room state is process-local. Optional `PUBLIC_BASE_URL` overrides the origin used in QR/join links.
 
-## Project structure
+See [`ARCHITECTURE.md`](ARCHITECTURE.md) for resolver details and deployment constraints.
 
-```text
-api/app/main.py          FastAPI app, REST routes, WebSocket hub, static SPA serving, QR SVG
-api/app/room_service.py  In-memory rooms, queue rotation, phase timers, TV outbox
-api/app/search.py        InnerTube WEB search, parsing, karaoke filter
-api/app/playback.py      yt-dlp direct stream resolver (local IP, cached, TV-auth endpoint)
-api/app/models.py        Pydantic API/snapshot models
-api/tests/               pytest suite (FakeSearchProvider + fake resolver)
-web/src/routes/          SvelteKit pages (/, /tv/[code], /join/[code], /room/[code], /host/[code])
-web/src/lib/             API/WebSocket clients, DirectPlayer split-stream player, Invidious browser resolver, favorites storage, Icon/SearchPanel components
-web/vite.config.ts       SvelteKit adapter-static + dev proxy config
-Dockerfile               Multi-stage static web build + Python runtime
-render.yaml              Render Blueprint (Docker, single free instance)
-```
+## Development & documentation
+
+- [`DEVELOPMENT.md`](DEVELOPMENT.md) — local setup, commands, tests, conventions, environment variables
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — runtime design, phases, snapshots, WebSocket/REST APIs, playback/search internals
+- [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — dependency and font license notices
+
+## License
+
+MIT © 2026 kmcalda — see [`LICENSE`](LICENSE).

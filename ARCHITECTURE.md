@@ -1,0 +1,164 @@
+# Architecture
+
+Runtime design and internals for CroonQueue. Developer setup and conventions are in [`DEVELOPMENT.md`](DEVELOPMENT.md); the user guide is in [`README.md`](README.md).
+
+## Overview
+
+```text
+TV browser (/tv/[code])  ──WS/REST──┐
+Guest phone (/room/[code]) ─WS/REST──┼── FastAPI (single Uvicorn worker)
+Host phone (/host/[code])  ─WS/REST──┘        │
+                                              ├── RoomService (in-memory rooms)
+                                              ├── Hub (WebSocket connections/outbox)
+                                              ├── SearchProvider (InnerTube WEB)
+                                              └── PlaybackResolver (yt-dlp, optional)
+Static SvelteKit SPA build served by FastAPI from web/build
+```
+
+- Frontend is a SvelteKit 3 / Svelte 5 static SPA (`adapter-static`, `200.html` fallback), built into `web/build` and served by FastAPI on the same origin as the API/WebSockets.
+- State lives in process memory in `RoomService`; the server is deployed as a single instance/worker. A restart/deploy clears rooms.
+- TV, guests, and host share one room snapshot stream; host/session-specific visibility is computed server-side.
+
+## Room lifecycle and state
+
+- `POST /api/rooms` creates a room with a 6-character code, random 6-digit host PIN, and TV token. The TV token is stored in browser `localStorage` (`croonqueue.tv.<CODE>` + `croonqueue.tv.last`).
+- Guests join with a display name and receive a guest token (`croonqueue.guest.<CODE>` + `croonqueue.guest.last`). Host PIN is stored as `croonqueue.host.<CODE>` + `croonqueue.host.last`.
+- Home validates saved TV/guest/host sessions and offers Resume plus End room / Leave room actions. Ending a room removes it from memory and closes connected clients; stale tokens are cleared on 404/401.
+- Limits: 20 guests, 100 total queue items, 4 queued songs per guest.
+- Duplicate active songs are rejected per owner (`owner_guest_id` / host group) with 409; different guests may queue the same video for their own turn. Queue snapshots expose `owned_by_viewer`, never `owner_guest_id`.
+- Rotation groups songs by owner with up to 2 songs per turn; host-added songs form their own group. Rotation re-sequences on add/remove unless a one-time host shuffle set `rotation_locked`.
+- Kicking a guest removes their session and queued songs; if they own `now_playing`, the next queued singer starts in `INTRO` or the room returns to `IDLE`. Clear guests removes all guest sessions. Stop clears `now_playing` but keeps upcoming songs.
+
+## Phases and timers
+
+`RoomService.tick()` runs every 250ms from the FastAPI lifespan ticker using a monotonic clock.
+
+1. `IDLE` — waiting screen. First queued song auto-starts in `INTRO`.
+2. `INTRO` (13s) — first singer countdown; TV shows requester, audio/image, ticking, progress ring.
+3. `PLAYBACK` — TV plays the song; progress comes from TV player reports.
+4. `SCORE` (5s) — natural song end; random fun weighted 1–100 score, 3 stars ≥85, 2 ≥55, else 1. TV shows count-up, stars, badge, confetti, applause/chime.
+5. `NEXT` (13s) — next-singer countdown, then `PLAYBACK`. Skip skips `SCORE` but still runs `INTRO`; Stop returns to `IDLE`.
+
+Countdown state includes `countdown_seconds` and `countdown_total`; pausing stores remaining time and clears the deadline, resuming sets a new deadline. Leaving the TV page calls `POST /api/rooms/{code}/tv/pause`, which sets `PLAYBACK` to `PAUSED` and broadcasts so remotes do not stay frozen on “Playing”.
+
+## Snapshots
+
+`RoomSnapshot` (Pydantic) includes:
+
+- `code`, `now_playing`, `queue`, `settings` (`qr_visible`, `joins_locked`)
+- `guest_count`, `max_guests`, `tv_connected`
+- `guests` — **host only** (`id`, `name`, `queued`, `singing`); `null` for guest/TV snapshots
+- `can_skip`, `playback`, `playback_position_ms`, `playback_duration_ms`
+- `guest_is_singing`, `guest_songs_ahead`, `guest_name` (viewer's own name for guest snapshots)
+- `phase`, `countdown_seconds`, `countdown_total`, `countdown_paused`
+- `score`, `score_stars`, `playback_error`, `notice`
+
+`Hub.send_client` enriches every WebSocket snapshot with live `tv_connected` computed from active TV connections. When a TV socket disconnects, the hub broadcasts a snapshot so host/guest UIs update immediately.
+
+## Authentication and close codes
+
+- Host: `X-Host-Pin` header (or `?pin=`).
+- Guest: `X-Guest-Token` header or `Authorization: Bearer <token>`.
+- TV: `X-TV-Token` header.
+- Room close (`DELETE /api/rooms/{code}`) accepts either a valid TV token or valid host PIN.
+- WebSocket close codes: `4404` room gone, `4401` expired/invalid token or kicked guest, `4400` bad request/unknown role. Guest fatal `4404` redirects to join missing; kicked guest (`4401`) is sent back to join and their token is cleared.
+
+## REST API
+
+Room/session:
+
+- `POST /api/rooms` — create room (`code`, `tv_token`, `host_pin`, snapshot)
+- `GET /api/rooms/{code}` — snapshot (optional guest token personalizes it)
+- `DELETE /api/rooms/{code}` — close room (TV token or host PIN)
+- `POST /api/rooms/{code}/join` — join as guest
+- `DELETE /api/rooms/{code}/guest` — leave as guest
+- `GET /api/rooms/{code}/qr.svg` — join QR SVG
+
+Guest:
+
+- `GET /api/rooms/{code}/search?q=&cursor=` — search (10/min)
+- `GET /api/rooms/{code}/suggest?q=` — suggestions (60/min)
+- `POST /api/rooms/{code}/queue` — queue video
+- `DELETE /api/rooms/{code}/queue/{item_id}` — remove own song
+- `POST /api/rooms/{code}/skip` — skip own song
+
+Host:
+
+- `GET /api/rooms/{code}/host/state` — `HostState` (snapshot, host PIN, join URL, TV connected, playback mode flags)
+- `GET /api/rooms/{code}/host/search` — host search (60/min)
+- `GET /api/rooms/{code}/host/suggest` — host suggestions (120/min)
+- `POST /api/rooms/{code}/host/queue` — host queue song
+- `POST /api/rooms/{code}/host/command` — play/pause/continue/skip/stop/remove/clear_queue/shuffle/set_qr/set_lock/clear_guests/pause_countdown
+- `DELETE /api/rooms/{code}/host/guests/{guest_id}` — kick guest
+
+TV:
+
+- `GET /api/rooms/{code}/tv/state` — `HostState` for TV
+- `POST /api/rooms/{code}/tv/pause` — pause room when TV leaves playback (idempotent)
+- `GET /api/rooms/{code}/resolve/{video_id}` — direct stream resolution (TV token, local resolver)
+
+## WebSocket protocol
+
+Endpoint: `/ws/rooms/{code}?role=guest|host|tv&token=...`
+
+Server → client:
+
+- `snapshot` — personalized room snapshot
+- `sync` — sent to a reconnecting TV mid-song (`phase`, `playback`, `video_id`, `position_ms`)
+- `command` — TV playback commands (`play`, `pause`, `stop`, etc.; drained from `room.outbox`)
+
+Client → server (TV only):
+
+- `player_state` — `state`, `video_id`, `position_ms`, `duration_ms`
+- `ended` — current video ended
+- `player_error` — playback error (skips with notice)
+- `ping`/`pong`
+
+## Playback resolver chain
+
+The TV tries sources in order:
+
+1. **Local server resolver** — `GET /api/rooms/{code}/resolve/{video_id}` (TV-token auth). `api/app/playback.py` uses `yt-dlp` from the host's residential IP, caches URLs for 10 min, excludes HLS/m3u8/fragmented formats, and selects direct-http H.264 MP4 ≤720p video-only + M4A audio-only. Enabled by `PLAYBACK_MODE=auto`; disabled by `PLAYBACK_MODE=iframe`. After 2 consecutive server-direct failures it is disabled for that TV session.
+2. **Public browser resolvers** — `web/src/lib/publicResolver.ts` races Invidious (`web/src/lib/invidious.ts`) and Piped (`web/src/lib/piped.ts`) concurrently with per-instance timeouts (5s), per-provider stream caches (5 min), and per-instance 30s cooldowns:
+   - Invidious: public instances from `api.invidious.io/instances.json` filtered to HTTPS/API/CORS, plus `yt.chocolatemoo53.com` / `eu.yt.chocolatemoo53.com`; parses `adaptiveFormats` (string `qualityLabel`) into H.264 MP4 ≤480p (fallback ≤720p) + M4A.
+   - Piped: curated public instances (`api.piped.private.coffee`, `pipedapi.ducks.party`) parsed from `videoStreams`/`audioStreams`; supports adaptive MP4 + M4A and muxed MP4 streams (e.g. 360p itag 18). Rejects HLS/LBRY placeholder streams.
+   - All instances within a provider are attempted concurrently; the first playable result wins. The browser resolver is **not** disabled for the whole TV session on failure — failed instances cool down and the next song tries again.
+   - Controlled by `BROWSER_RESOLVER` (default on; `0` forces IFrame-only). Runs on Render as well.
+3. **Official YouTube IFrame API** — loaded lazily; fallback on resolve failure/media error; ads remain. If the IFrame reports an error (including embed-disabled 101/150), the TV clears resolver caches and retries the public browser resolvers once for that video before skipping with a notice. A direct stream error after a resolver result also triggers one forced re-resolve (different provider/candidate) before falling back to IFrame.
+
+Both direct resolvers feed `web/src/lib/directPlayer.ts`: video-only muted in `<video>` + audio in `<audio>` (clocks synced), or a single unmuted `<video>` for muxed streams. Media bytes are never proxied through the server. Browser direct `fetch` to YouTube InnerTube is blocked by CORS/Origin checks; do not add browser InnerTube extraction.
+
+## Search
+
+- Raw InnerTube WEB `httpx` client in `api/app/search.py`, behind `SearchProvider` for tests/replacement.
+- Strict karaoke filter requires karaoke/instrumental/minus-one/backing-track terms and rejects reaction/tutorial/concert terms. Plain queries lacking a karaoke term are augmented with `karaoke` (`build_search_query`) before searching.
+- A video must have appeared in search (`known_videos`, 10-min TTL) before it can be queued.
+- Search cursors are guest/host-bound and expire after 10 minutes. Initial results live under `contents.twoColumnSearchResultsRenderer…`; continuations under `onResponseReceivedCommands[].appendContinuationItemsAction.continuationItems`.
+- Suggestions use `suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=en&q=...` via `InnerTubeSearchProvider.suggest`; cached 60s server-side.
+- `SearchPanel.svelte` adds client-side genre pills (no “All” pill; hidden while typing; active pill toggles off), recent searches excluding genre labels, 220ms debounced suggestions with keyboard nav, skeleton loading, infinite scroll, and session persistence.
+
+## Frontend architecture
+
+- Routes: `/` landing + active session cards, `/tv/[code]` TV player, `/join/[code]`, `/room/[code]` guest remote, `/host/[code]` host panel.
+- `+layout.svelte` mounts `AmbientBackground` globally. Mobile guest/host views hide the animated ambient layer and use static gradients; home keeps animation.
+- TV player:
+  - Waiting screen with QR/join/PIN, ambient background, fullscreen icon; full-screen APIs include standard + `webkit` fallbacks.
+  - Intro/NEXT countdown card with requester mic image (`requester-mic.svg`), requester name, SVG progress ring driven by `countdown_seconds / countdown_total`, per-second number pop, tick sound.
+  - Playback HUD auto-hides on start/idle and reveals on pointer/key; top-right room code chip; controls Play/Pause, Skip, Stop, Fullscreen (hidden while fullscreen); end panel shows Up next or QR when queue empty and shrinks the video area instead of covering it.
+  - Score page mirrors high-energy score card: count-up (500ms delay, 1.5s eased), sequential faceted star reveal, badge reveal at 2.2s, canvas confetti at 2.3s for 2.5s, applause/chime via `scoreSounds.ts`. Reduced motion skips animations.
+  - Leaving TV sends keepalive pause request; resumed paused room shows controls with Play.
+- Host panel: authenticated header (copy code, Live, TV connected/offline, playback mode, Lock panel), 3-tab bottom nav (`Home`, `Search`, `Guests`), grouped transport/utility controls, Now playing with requester/score icons, Guests list with Kick and clear sessions, invite QR/link/PIN, TV display toggles/End room. Uses native confirm `<dialog>` and no `window.confirm`.
+- Guest remote: header shows `Joined as <name>`; Home/Search/Favorites tabs; favorites stored in `localStorage` under `croonqueue.favorites`; search result and favorite buttons show Playing/Queued with fixed action column; active sessions resumable from home.
+- Shared UI: `ConfirmDialog.svelte` (`showModal`, `closedby="any"` with fallback, safe action focused), `Icon.svelte` inline SVGs, `Marquee.svelte` (ResizeObserver, overflow-only, pauses on hover, reduced motion), `ConfettiBurst.svelte` canvas.
+- Typography: self-hosted Plus Jakarta Sans variable WOFF2 (OFL) preloaded; FastAPI serves `/fonts/*.woff2` with immutable cache. Browser baseline 2024; `modern-web-guidance` legacy scan is clean.
+- Sounds: `scoreSounds.ts` Web Audio loads `score-applause.mp3`, `score-chime.wav`, `score-tick.wav` lazily on the sound-unlock gesture; volume 0.62/0.32/0.45; applause fades over ~400ms when leaving score; skipped when sound is locked.
+
+## Deployment constraints
+
+- `render.yaml` defines one Docker web service with health check `/health`; `PLAYBACK_MODE=iframe` disables server yt-dlp on Render (datacenter IP blocked) while browser Invidious/Piped resolution remains enabled by default. Set `BROWSER_RESOLVER=0` for pure IFrame.
+- Keep one worker/instance; rooms are process-local and reset on restart/spin-down. Clients handle `4404` (room gone) and `4401` (invalid/expired/kicked session).
+- QR/join URLs use `PUBLIC_BASE_URL` if set, else `X-Forwarded-Proto`/`X-Forwarded-Host`.
+
+## Testing
+
+Backend tests live in `api/tests/` with `FakeSearchProvider` and a fake resolver. See [`DEVELOPMENT.md`](DEVELOPMENT.md) for commands and the opt-in live yt-dlp smoke test.
