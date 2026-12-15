@@ -39,13 +39,7 @@ async function fetchWithTimeout(
 	init: RequestInit,
 	timeoutMs: number
 ): Promise<Response> {
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
-	try {
-		return await fetch(input, { ...init, signal: controller.signal });
-	} finally {
-		clearTimeout(timer);
-	}
+	return fetch(input, { ...init, signal: AbortSignal.timeout(timeoutMs) });
 }
 
 async function discoverInstances(): Promise<string[]> {

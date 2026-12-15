@@ -27,6 +27,7 @@ from .models import (
     JoinResponse,
     RoomSnapshot,
     SearchPageResponse,
+    SuggestResponse,
 )
 from .playback import (
     PlaybackResolveError,
@@ -232,6 +233,21 @@ def create_app(
         await hub.broadcast_room(room.code)
         return Response(status_code=204)
 
+    @app.delete("/api/rooms/{code}", status_code=204)
+    async def close_room(code: str, request: Request) -> Response:
+        room = service.require_room(code)
+        tv_token = _tv_token(request)
+        host_pin = _host_pin(request)
+        if tv_token is not None:
+            service.require_tv(room, tv_token)
+        elif host_pin is not None:
+            service.require_host(room, host_pin)
+        else:
+            raise RoomError("TV session or host PIN required", 401)
+        service.close_room(room.code)
+        await hub.broadcast_room(room.code)
+        return Response(status_code=204)
+
     @app.get("/api/rooms/{code}/search", response_model=SearchPageResponse)
     async def guest_search(
         code: str,
@@ -242,6 +258,16 @@ def create_app(
         room = service.require_room(code)
         guest = service.require_guest(room, _guest_token(request))
         return await service.guest_search(room, guest, q, cursor)
+
+    @app.get("/api/rooms/{code}/suggest", response_model=SuggestResponse)
+    async def guest_suggest(
+        code: str,
+        request: Request,
+        q: str = Query(default=""),
+    ) -> SuggestResponse:
+        room = service.require_room(code)
+        guest = service.require_guest(room, _guest_token(request))
+        return SuggestResponse(suggestions=await service.guest_suggest(room, guest, q))
 
     @app.post("/api/rooms/{code}/queue", response_model=RoomSnapshot)
     async def add_guest_song(
@@ -302,6 +328,16 @@ def create_app(
         room = service.require_room(code)
         service.require_host(room, _host_pin(request))
         return await service.host_search(room, q, cursor)
+
+    @app.get("/api/rooms/{code}/host/suggest", response_model=SuggestResponse)
+    async def host_suggest(
+        code: str,
+        request: Request,
+        q: str = Query(default=""),
+    ) -> SuggestResponse:
+        room = service.require_room(code)
+        service.require_host(room, _host_pin(request))
+        return SuggestResponse(suggestions=await service.host_suggest(room, q))
 
     @app.post("/api/rooms/{code}/host/queue", response_model=RoomSnapshot)
     async def host_add_song(
@@ -447,11 +483,14 @@ def create_app(
             except ValueError:
                 inside = False
             if inside and candidate.is_file():
-                if full_path.startswith("_app/immutable/"):
+                if full_path.startswith("_app/immutable/") or (
+                    full_path.startswith("fonts/") and full_path.endswith(".woff2")
+                ):
                     headers = {"Cache-Control": "public, max-age=31536000, immutable"}
                 else:
                     headers = {"Cache-Control": "no-cache"}
-                return FileResponse(candidate, headers=headers)
+                media_type = "font/woff2" if candidate.suffix.lower() == ".woff2" else None
+                return FileResponse(candidate, headers=headers, media_type=media_type)
             if full_path.startswith("_app/") or (
                 full_path and "." in Path(full_path).name
             ):

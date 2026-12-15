@@ -8,7 +8,11 @@ Built with **SvelteKit** (static SPA, minimal browser bundle) and **FastAPI** (R
 
 - TV room creation with QR code, 6-character room code, and host PIN
 - Guest join/leave, 20-guest limit, 6-char code join page, guest tokens stored locally
-- Karaoke-only YouTube search (InnerTube WEB) with pagination, add/remove queued songs, 4-song queue quota per guest
+- Karaoke-only YouTube search (InnerTube WEB) with genre pills, YouTube autocomplete suggestions, recent searches, skeleton loading, infinite scroll, persisted results per room/tab, add/remove queued songs, per-owner duplicate prevention (different guests can each queue the same song), 4-song queue quota per guest
+- Search result states distinguish **Playing** (your currently playing song) from **Queued** (your upcoming songs), with non-blocking hints when someone else has queued/playing the song
+- Long song titles scroll smoothly on TV, guest, and host title surfaces via a lightweight measurable marquee (only animates on overflow, pauses on hover, respects reduced motion)
+- Device-local guest Favorites tab (stars on search/queue/now-playing, one-tap re-add, Clear all) stored in `localStorage` under `croonqueue.favorites`
+- Playful animated party styling with layered aurora glows, sweeping light beams, floating music-note tiles, bokeh orbs, twinkling specks, and subtle equalizer bars; inline SVG icon set, responsive mobile/desktop/TV layouts, accessible focus states, and reduced-motion support
 - Rotation queue (up to 2 songs per singer per turn, host-added songs get their own turn, one-time host shuffle)
 - TV phases: waiting screen, 13s intro/countdown, ad-free direct playback when available (split video/audio streams), 5s score card with stars, 13s next-singer intro, final-15s up-next panel
 - Playback resolver chain: local `yt-dlp` resolver → public Invidious browser resolver → official YouTube IFrame fallback
@@ -18,7 +22,8 @@ Built with **SvelteKit** (static SPA, minimal browser bundle) and **FastAPI** (R
 
 ### Deferred / non-goals for now
 
-- Favorites, genre pills, autocomplete, sound effects, confetti/particles, scrolling marquees, in-app updates
+- TV show effects: sound effects, confetti/particles, score count-up
+- In-app updates
 - Room persistence across restarts (in-memory only)
 
 ## Local development
@@ -149,7 +154,7 @@ api/app/playback.py      yt-dlp direct stream resolver (local IP, cached, TV-aut
 api/app/models.py        Pydantic API/snapshot models
 api/tests/               pytest suite (FakeSearchProvider + fake resolver)
 web/src/routes/          SvelteKit pages (/, /tv/[code], /join/[code], /room/[code], /host/[code])
-web/src/lib/             API/WebSocket clients, DirectPlayer split-stream player, Invidious browser resolver, YouTube loader, SearchPanel
+web/src/lib/             API/WebSocket clients, DirectPlayer split-stream player, Invidious browser resolver, favorites storage, Icon/SearchPanel components
 web/vite.config.ts       SvelteKit adapter-static + dev proxy config
 Dockerfile               Multi-stage static web build + Python runtime
 render.yaml              Render Blueprint (Docker, single free instance)

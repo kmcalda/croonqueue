@@ -1,12 +1,230 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { createRoom } from '#lib/api';
+	import {
+		ApiError,
+		closeRoom,
+		closeRoomWithHostPin,
+		createRoom,
+		getHostState,
+		getRoom,
+		getTvState,
+		leaveRoom
+	} from '#lib/api';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 	import { formatRoomCodeInput } from '#lib/format';
-	import { setTvToken } from '#lib/session';
+	import {
+		clearGuestToken,
+		clearHostPin,
+		clearRoomSessions,
+		clearTvToken,
+		listGuestSessions,
+		listHostSessions,
+		listTvSessions,
+		setGuestToken,
+		setHostPin,
+		setTvToken
+	} from '#lib/session';
+	import type { RoomSnapshot } from '#lib/types';
+
+	interface TvSession {
+		code: string;
+		token: string;
+		room: RoomSnapshot;
+	}
+	interface GuestSession {
+		code: string;
+		token: string;
+		room: RoomSnapshot;
+	}
+	interface HostSession {
+		code: string;
+		pin: string;
+		room: RoomSnapshot;
+	}
+	interface PendingConfirm {
+		title: string;
+		message: string;
+		confirmLabel: string;
+		cancelLabel: string;
+		action: () => void | Promise<void>;
+	}
 
 	let code = $state('');
 	let creating = $state(false);
 	let error = $state('');
+	let notice = $state('');
+	let activeTv = $state<TvSession | null>(null);
+	let activeGuest = $state<GuestSession | null>(null);
+	let activeHost = $state<HostSession | null>(null);
+	let checkingSession = $state(false);
+	let sessionBusy = $state(false);
+	let confirmOpen = $state(false);
+	let pendingConfirm = $state<PendingConfirm | null>(null);
+
+	onMount(() => {
+		let cancelled = false;
+		const tvSessions = listTvSessions();
+		const guestSessions = listGuestSessions();
+		const hostSessions = listHostSessions();
+		if (!tvSessions.length && !guestSessions.length && !hostSessions.length) return;
+
+		checkingSession = true;
+
+		const validateTv = async () => {
+			for (const session of tvSessions) {
+				try {
+					const state = await getTvState(session.code, session.token);
+					if (!cancelled) activeTv = { code: session.code, token: session.token, room: state.room };
+					return;
+				} catch (err) {
+					if (err instanceof ApiError && (err.status === 404 || err.status === 401)) {
+						clearTvToken(session.code);
+					}
+				}
+			}
+		};
+
+		const validateGuest = async () => {
+			for (const session of guestSessions) {
+				try {
+					const room = await getRoom(session.code, session.token);
+					if (cancelled) return;
+					activeGuest = { code: session.code, token: session.token, room };
+					return;
+				} catch (err) {
+					if (err instanceof ApiError && (err.status === 404 || err.status === 401)) {
+						clearGuestToken(session.code);
+					}
+				}
+			}
+		};
+
+		const validateHost = async () => {
+			for (const session of hostSessions) {
+				try {
+					const state = await getHostState(session.code, session.pin);
+					if (cancelled) return;
+					activeHost = { code: session.code, pin: session.pin, room: state.room };
+					return;
+				} catch (err) {
+					if (err instanceof ApiError && (err.status === 404 || err.status === 401)) {
+						clearHostPin(session.code);
+					}
+				}
+			}
+		};
+
+		void Promise.all([validateTv(), validateGuest(), validateHost()]).finally(() => {
+			if (!cancelled) checkingSession = false;
+		});
+
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	function askConfirm(
+		title: string,
+		message: string,
+		confirmLabel: string,
+		cancelLabel: string,
+		action: () => void | Promise<void>
+	) {
+		pendingConfirm = { title, message, confirmLabel, cancelLabel, action };
+		confirmOpen = true;
+	}
+
+	function forgetClosedRoom(closedCode: string) {
+		clearRoomSessions(closedCode);
+		if (activeTv?.code === closedCode) activeTv = null;
+		if (activeGuest?.code === closedCode) activeGuest = null;
+		if (activeHost?.code === closedCode) activeHost = null;
+	}
+
+	function resumeTvRoom() {
+		if (!activeTv) return;
+		setTvToken(activeTv.code, activeTv.token);
+		void goto(`/tv/${activeTv.code}`);
+	}
+
+	function resumeGuestRoom() {
+		if (!activeGuest) return;
+		setGuestToken(activeGuest.code, activeGuest.token);
+		void goto(`/room/${activeGuest.code}`);
+	}
+
+	function resumeHostPanel() {
+		if (!activeHost) return;
+		setHostPin(activeHost.code, activeHost.pin);
+		void goto(`/host/${activeHost.code}`);
+	}
+
+	async function endTvRoom() {
+		if (!activeTv || sessionBusy) return;
+		const target = activeTv;
+		sessionBusy = true;
+		error = '';
+		try {
+			await closeRoom(target.code, target.token);
+			forgetClosedRoom(target.code);
+			notice = `Room ${target.code} ended. Guests were disconnected.`;
+		} catch (err) {
+			if (err instanceof ApiError && (err.status === 404 || err.status === 401)) {
+				forgetClosedRoom(target.code);
+				notice = `Room ${target.code} was already closed.`;
+			} else {
+				error = err instanceof Error ? err.message : 'Could not end room';
+			}
+		} finally {
+			sessionBusy = false;
+		}
+	}
+
+	async function endHostRoom() {
+		if (!activeHost || sessionBusy) return;
+		const target = activeHost;
+		sessionBusy = true;
+		error = '';
+		try {
+			await closeRoomWithHostPin(target.code, target.pin);
+			forgetClosedRoom(target.code);
+			notice = `Room ${target.code} ended. Guests were disconnected.`;
+		} catch (err) {
+			if (err instanceof ApiError && (err.status === 404 || err.status === 401)) {
+				forgetClosedRoom(target.code);
+				notice = `Room ${target.code} was already closed.`;
+			} else {
+				error = err instanceof Error ? err.message : 'Could not end room';
+			}
+		} finally {
+			sessionBusy = false;
+		}
+	}
+
+	async function leaveGuestRoom() {
+		if (!activeGuest || sessionBusy) return;
+		const target = activeGuest;
+		sessionBusy = true;
+		error = '';
+		try {
+			await leaveRoom(target.code, target.token);
+			clearGuestToken(target.code);
+			activeGuest = null;
+			notice = `You left room ${target.code}.`;
+		} catch (err) {
+			if (err instanceof ApiError && (err.status === 404 || err.status === 401)) {
+				clearGuestToken(target.code);
+				activeGuest = null;
+				notice = `Room ${target.code} is no longer active.`;
+			} else {
+				error = err instanceof Error ? err.message : 'Could not leave room';
+			}
+		} finally {
+			sessionBusy = false;
+		}
+	}
 
 	async function startRoom() {
 		if (creating) return;
@@ -56,49 +274,199 @@
 <svelte:head><title>CroonQueue — Karaoke from any screen</title></svelte:head>
 
 <main class="landing">
-	<div class="landing-card">
-		<div class="landing-hero">
-			<img class="logo" src="/app-logo.jpeg" alt="CroonQueue" />
-			<h1>CroonQueue</h1>
-			<p>Turn any browser into a karaoke room. Queue songs from your phone, sing along on the big screen.</p>
-		</div>
-
-		<div class="card stack">
-			<div class="eyebrow">Big screen / TV</div>
-			<button class="btn btn-primary btn-block" onclick={startRoom} disabled={creating}>
-				{#if creating}<span class="spinner"></span> Starting room…{:else}Start a karaoke room{/if}
-			</button>
-			<div class="small muted">
-				Creates a room on this browser, shows a QR code for guests, and plays videos with the
-				YouTube player.
+	<div class="landing-layout">
+		<section class="landing-hero">
+			<div class="logo-halo">
+				<img class="logo" src="/app-logo-light.png" alt="" />
 			</div>
-		</div>
-
-		<div class="divider">or use a room code</div>
-
-		<div class="card stack">
-			<input
-				class="input code-input"
-				value={code}
-				oninput={onCodeInput}
-				placeholder="ABC123"
-				maxlength="6"
-				autocapitalize="characters"
-				autocomplete="off"
-				aria-label="Room code"
-			/>
-			<div class="row">
-				<button class="btn btn-primary grow" onclick={joinAsGuest} disabled={code.length !== 6}>
-					Join as guest
-				</button>
-				<button class="btn grow" onclick={openHost} disabled={code.length !== 6}>
-					Host panel
-				</button>
+			<h1 class="sr-only">CroonQueue — Karaoke from any screen</h1>
+			<p>Turn any screen into a karaoke party. Queue songs from your phone, sing along on the big screen.</p>
+			<div class="landing-badges">
+				<span class="feature-chip"><Icon name="tv" size={14} /> Big-screen player</span>
+				<span class="feature-chip"><Icon name="mic" size={14} /> Phone remote</span>
+				<span class="feature-chip"><Icon name="sparkles" size={14} /> Ad-free when available</span>
 			</div>
-		</div>
+		</section>
 
-		{#if error}
-			<div class="error-box" role="alert">{error}</div>
-		{/if}
+		<section class="landing-actions" aria-label="Start or join a room">
+			{#if notice}
+				<div class="notice-box small" role="status">{notice}</div>
+			{/if}
+
+			{#if activeTv}
+				<div class="card landing-resume-card stack">
+					<div class="row spread">
+						<span class="eyebrow">Big screen / TV</span>
+						<span class="pill green"><span class="pulse-dot"></span> Active</span>
+					</div>
+					<div>
+						<h2>Room <span class="code-text">{activeTv.code}</span></h2>
+						<div class="small muted">
+							{activeTv.room.guest_count}/{activeTv.room.max_guests} guests connected · TV session saved on
+							this browser
+						</div>
+					</div>
+					<button class="btn btn-primary btn-block btn-large icon-label" onclick={resumeTvRoom}>
+						<Icon name="tv" size={18} /> Resume TV room
+					</button>
+					<button
+						class="btn btn-danger btn-block icon-label"
+						onclick={() =>
+							askConfirm(
+								'End this room?',
+								`End room ${activeTv?.code ?? ''}? Guests on their phones will be disconnected.`,
+								'End room',
+								'Keep room',
+								endTvRoom
+							)}
+						disabled={sessionBusy}
+					>
+						<Icon name="trash" size={15} /> End room
+					</button>
+				</div>
+			{/if}
+
+			{#if activeHost}
+				<div class="card landing-resume-card host-card stack">
+					<div class="row spread">
+						<span class="eyebrow">Host panel</span>
+						<span class="pill green"><span class="pulse-dot"></span> Active</span>
+					</div>
+					<div>
+						<h2>Room <span class="code-text">{activeHost.code}</span></h2>
+						<div class="small muted">
+							{activeHost.room.guest_count}/{activeHost.room.max_guests} guests connected · Host PIN saved on
+							this browser
+						</div>
+					</div>
+					<button class="btn btn-primary btn-block btn-large icon-label" onclick={resumeHostPanel}>
+						<Icon name="settings" size={17} /> Resume host panel
+					</button>
+					<button
+						class="btn btn-danger btn-block icon-label"
+						onclick={() =>
+							askConfirm(
+								'End this room?',
+								`End room ${activeHost?.code ?? ''}? Guests on their phones and the TV will be disconnected.`,
+								'End room',
+								'Keep room',
+								endHostRoom
+							)}
+						disabled={sessionBusy}
+					>
+						<Icon name="trash" size={15} /> End room
+					</button>
+				</div>
+			{/if}
+
+			{#if activeGuest}
+				<div class="card landing-resume-card guest-card stack">
+					<div class="row spread">
+						<span class="eyebrow">Guest remote</span>
+						<span class="pill green"><span class="pulse-dot"></span> Active</span>
+					</div>
+					<div>
+						<h2>Room <span class="code-text">{activeGuest.code}</span></h2>
+						<div class="small muted">
+							{activeGuest.room.guest_count}/{activeGuest.room.max_guests} guests connected · Joined as guest on
+							this browser
+						</div>
+					</div>
+					<button class="btn btn-primary btn-block btn-large icon-label" onclick={resumeGuestRoom}>
+						<Icon name="mic" size={17} /> Resume guest remote
+					</button>
+					<button
+						class="btn btn-danger btn-block icon-label"
+						onclick={() =>
+							askConfirm(
+								'Leave this room?',
+								`Leave room ${activeGuest?.code ?? ''}? You will need the room code to rejoin.`,
+								'Leave room',
+								'Stay',
+								leaveGuestRoom
+							)}
+						disabled={sessionBusy}
+					>
+						<Icon name="logout" size={15} /> Leave room
+					</button>
+				</div>
+			{/if}
+
+			{#if !activeTv && !activeHost}
+				{#if checkingSession}
+					<div class="card landing-start-card empty">
+						<span class="spinner"></span> Checking active sessions…
+					</div>
+				{:else}
+					<div class="card landing-start-card stack">
+						<div>
+							<div class="eyebrow">Big screen / TV</div>
+							<h2>Host the party</h2>
+						</div>
+						<button class="btn btn-primary btn-block btn-large" onclick={startRoom} disabled={creating}>
+							{#if creating}<span class="spinner"></span> Starting room…{:else}
+								<Icon name="tv" size={18} /> Start a karaoke room
+							{/if}
+						</button>
+						<div class="small muted">
+							Creates a room on this browser, shows a QR code for guests, and plays karaoke videos
+							directly on the big screen.
+						</div>
+					</div>
+				{/if}
+			{/if}
+
+			<div class="divider">or use a room code</div>
+
+			<div class="card stack">
+				<div class="row spread">
+					<span class="eyebrow">Join a room</span>
+					<span class="tiny muted">6-character code</span>
+				</div>
+				<input
+					class="input code-input"
+					value={code}
+					oninput={onCodeInput}
+					placeholder="ABC123"
+					maxlength="6"
+					autocapitalize="characters"
+					autocomplete="off"
+					enterkeyhint="go"
+					spellcheck="false"
+					aria-label="Room code"
+				/>
+				<div class="row">
+					<button class="btn btn-primary grow icon-label" onclick={joinAsGuest} disabled={code.length !== 6}>
+						<Icon name="mic" size={16} /> Join as guest
+					</button>
+					<button class="btn grow icon-label" onclick={openHost} disabled={code.length !== 6}>
+						<Icon name="settings" size={16} /> Host panel
+					</button>
+				</div>
+			</div>
+
+			{#if error}
+				<div class="error-box" role="alert">{error}</div>
+			{/if}
+		</section>
 	</div>
+
+	<div class="landing-footer tiny muted">
+		No app install · Works on phones, tablets, laptops &amp; TV browsers
+	</div>
+
+	<ConfirmDialog
+		bind:open={confirmOpen}
+		title={pendingConfirm?.title ?? ''}
+		message={pendingConfirm?.message ?? ''}
+		confirmLabel={pendingConfirm?.confirmLabel ?? 'Confirm'}
+		cancelLabel={pendingConfirm?.cancelLabel ?? 'Cancel'}
+		danger={true}
+		onconfirm={() => {
+			const action = pendingConfirm?.action;
+			pendingConfirm = null;
+			if (action) void action();
+		}}
+		oncancel={() => (pendingConfirm = null)}
+	/>
 </main>

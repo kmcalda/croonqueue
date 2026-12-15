@@ -2,6 +2,8 @@
 	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import * as api from '#lib/api';
+	import Icon from '#lib/components/Icon.svelte';
+	import Marquee from '#lib/components/Marquee.svelte';
 	import { DirectPlayer, type DirectPlaybackState } from '#lib/directPlayer';
 	import { copyText, formatMs } from '#lib/format';
 	import { resolveInvidiousStreams } from '#lib/invidious';
@@ -24,6 +26,10 @@
 	let engine = $state<'iframe' | 'direct' | null>(null);
 	let directPlaybackEnabled = $state(true);
 	let browserResolverEnabled = $state(true);
+	let hudVisible = $state(true);
+	let hudTimer: ReturnType<typeof setTimeout> | null = null;
+	let tvBusy = $state(false);
+	let isFullscreen = $state(false);
 
 	let tvToken = '';
 	let socket: RoomSocket | null = null;
@@ -70,14 +76,23 @@
 	const remainingMs = $derived(
 		room ? Math.max(0, room.playback_duration_ms - room.playback_position_ms) : 0
 	);
-	const showUpNext = $derived(
+	const showEndPanel = $derived(
 		!!room &&
 			room.phase === 'PLAYBACK' &&
-			room.queue.length > 0 &&
 			remainingMs > 0 &&
 			remainingMs <= 15000
 	);
 	const visibleNotice = $derived(room?.notice || localNotice);
+
+	$effect(() => {
+		if (showPlayback) {
+			hudVisible = false;
+			clearHudTimer();
+		} else {
+			hudVisible = true;
+			clearHudTimer();
+		}
+	});
 
 	onMount(() => {
 		const token = getTvToken(code);
@@ -126,10 +141,20 @@
 		);
 		socket.connect();
 
+		window.addEventListener('pointermove', revealHud);
+		window.addEventListener('pointerdown', revealHud);
+		window.addEventListener('keydown', revealHud);
+		document.addEventListener('fullscreenchange', syncFullscreen);
+
 		return () => {
 			cancelled = true;
 			socket?.close();
 			stopProgress();
+			clearHudTimer();
+			window.removeEventListener('pointermove', revealHud);
+			window.removeEventListener('pointerdown', revealHud);
+			window.removeEventListener('keydown', revealHud);
+			document.removeEventListener('fullscreenchange', syncFullscreen);
 			if (localNoticeTimer) clearTimeout(localNoticeTimer);
 			if (directPlayer) {
 				directPlayer.destroy();
@@ -145,6 +170,58 @@
 			player = null;
 		};
 	});
+
+	function clearHudTimer() {
+		if (hudTimer) {
+			clearTimeout(hudTimer);
+			hudTimer = null;
+		}
+	}
+
+	function scheduleHudHide() {
+		clearHudTimer();
+		if (!showPlayback) return;
+		hudTimer = setTimeout(() => {
+			hudTimer = null;
+			hudVisible = false;
+		}, 3200);
+	}
+
+	function revealHud() {
+		if (!showPlayback) return;
+		hudVisible = true;
+		scheduleHudHide();
+	}
+
+	async function runPlayerCommand(command: 'play' | 'pause' | 'skip' | 'stop') {
+		if (tvBusy || !hostPin) return;
+		tvBusy = true;
+		try {
+			await api.hostCommand(code, hostPin, { command });
+		} catch (err) {
+			showLocalNotice(err instanceof Error ? err.message : 'Could not send player command');
+		} finally {
+			tvBusy = false;
+		}
+	}
+
+	function syncFullscreen() {
+		isFullscreen = Boolean(document.fullscreenElement);
+	}
+
+	async function toggleFullscreen() {
+		try {
+			if (document.fullscreenElement) {
+				await document.exitFullscreen();
+			} else if (document.documentElement.requestFullscreen) {
+				await document.documentElement.requestFullscreen();
+			} else {
+				showLocalNotice('Full screen is not supported in this browser.');
+			}
+		} catch {
+			showLocalNotice('Could not toggle full screen.');
+		}
+	}
 
 	function initDirectPlayer() {
 		if (directPlayer) return;
@@ -605,62 +682,90 @@
 
 <svelte:head><title>{code} · CroonQueue TV</title></svelte:head>
 
-<div class="tv-page">
-	<div class="tv-player-layer" class:engine-hidden={engine === 'direct'}>
+<div class="tv-page" class:idle={!room || showWaiting}>
+	<div class="tv-player-layer" class:engine-hidden={engine === 'direct' || !room || showWaiting}>
 		<div id="yt-player"></div>
 	</div>
-	<div class="tv-direct-layer" class:active={engine === 'direct'}>
+	<div class="tv-direct-layer" class:active={engine === 'direct' && !showWaiting && !!room}>
 		<div id="direct-player"></div>
 	</div>
 
 	{#if room && (showIntro || showScore)}
-		<div
-			class="tv-overlay"
-			style={`--overlay-image: url("${room.now_playing?.thumbnail_url ?? ''}")`}
-		>
+		<div class="tv-overlay">
 			<div class="tv-overlay-content">
-				{#if showScore}
-					<span class="eyebrow">Song complete</span>
-					<div class="tv-thumb-big-wrap">
-						{#if room.now_playing?.thumbnail_url}
-							<img class="tv-thumb-big" src={room.now_playing.thumbnail_url} alt="" />
-						{/if}
-					</div>
-					<div class="tv-score">{room.score ?? 0}</div>
-					<div class="tv-stars">{starText(room.score_stars ?? 0)}</div>
-					<div class="pill pink">{scoreBadge(room.score_stars ?? 0)}</div>
-					<div class="tv-song-title">{room.now_playing?.title ?? ''}</div>
-					<div class="small muted">Next singer in {room.countdown_seconds}s</div>
-				{:else}
-					<span class="eyebrow">{room.phase === 'INTRO' ? 'Up first' : 'Next singer'}</span>
-					<div class="tv-countdown-number">{room.countdown_seconds}</div>
-					{#if room.now_playing?.thumbnail_url}
-						<img class="tv-thumb-big" src={room.now_playing.thumbnail_url} alt="" />
+				<div class="tv-stage-card">
+					{#if showScore}
+						<div class="tv-stage-head">
+							<span class="eyebrow">Song complete</span>
+							<span class="pill pink">{scoreBadge(room.score_stars ?? 0)}</span>
+						</div>
+						<div class="tv-stage-grid">
+							<div class="tv-stage-media">
+								{#if room.now_playing?.thumbnail_url}
+									<img class="tv-thumb-big" src={room.now_playing.thumbnail_url} alt="" />
+								{/if}
+							</div>
+							<div class="tv-stage-info">
+								<div class="tv-score">{room.score ?? 0}</div>
+								<div class="tv-stars">{starText(room.score_stars ?? 0)}</div>
+								<div class="tv-song-title">
+									<Marquee text={room.now_playing?.title ?? ''} speed={65} />
+								</div>
+								<div class="small muted">Next singer in {room.countdown_seconds}s</div>
+							</div>
+						</div>
+					{:else}
+						<div class="tv-stage-head">
+							<span class="eyebrow">{room.phase === 'INTRO' ? 'Up first' : 'Next singer'}</span>
+							{#if room.countdown_paused}
+								<span class="pill yellow">Countdown paused</span>
+							{/if}
+						</div>
+						<div class="tv-stage-grid">
+							<div class="tv-stage-media">
+								{#if room.now_playing?.thumbnail_url}
+									<img class="tv-thumb-big" src={room.now_playing.thumbnail_url} alt="" />
+								{/if}
+							</div>
+							<div class="tv-stage-info">
+								<div class="tv-countdown-wrap">
+									<span class="tv-countdown-ring" aria-hidden="true"></span>
+									<span class="tv-countdown-number">{room.countdown_seconds}</span>
+									<span class="tv-countdown-label">seconds</span>
+								</div>
+								<div class="tv-song-title">
+									<Marquee text={room.now_playing?.title ?? ''} speed={65} />
+								</div>
+								<div class="small muted">
+									{room.now_playing?.channel ?? ''}
+									{#if room.now_playing?.added_by} · queued by {room.now_playing.added_by}{/if}
+								</div>
+							</div>
+						</div>
 					{/if}
-					<div class="tv-song-title">{room.now_playing?.title ?? ''}</div>
-					<div class="small muted">
-						{room.now_playing?.channel ?? ''}
-						{#if room.now_playing?.added_by} · queued by {room.now_playing.added_by}{/if}
-					</div>
-					{#if room.countdown_paused}
-						<div class="pill yellow">Countdown paused</div>
-					{/if}
-				{/if}
+				</div>
 			</div>
 		</div>
 	{/if}
 
 	{#if showPlayback && room}
-		<div class="tv-topbar">
-			<div>
-				<div class="song-name">{room.now_playing?.title ?? ''}</div>
+		<div class="tv-room-chip" aria-label={`Room ${room.code}`}>
+			<span class="tv-room-label">Room</span>
+			<span class="tv-room-code">{room.code}</span>
+		</div>
+		<div class="tv-topbar" class:hud-hidden={!hudVisible}>
+			<div class="tv-now-meta">
+				<div class="song-name">
+					<Marquee text={room.now_playing?.title ?? ''} speed={55} />
+				</div>
 				<div class="tiny muted">
 					{room.now_playing?.added_by ? `Queued by ${room.now_playing.added_by}` : ''}
 				</div>
 			</div>
 			<div class="tv-progress-wrap">
-				<div class="small muted">
-					{formatMs(room.playback_position_ms)} / {formatMs(room.playback_duration_ms)}
+				<div class="tv-progress-times">
+					<span>{formatMs(room.playback_position_ms)}</span>
+					<span class="muted">/ {formatMs(room.playback_duration_ms)}</span>
 				</div>
 				<div class="progress tv-progress">
 					<div class="progress-bar" style={`width: ${progressPercent}%`}></div>
@@ -668,22 +773,106 @@
 			</div>
 		</div>
 
-		{#if showUpNext}
-			<aside class="tv-upnext">
-				<div class="eyebrow">Up next</div>
-				<div class="tv-upnext-list">
-					{#each room.queue.slice(0, 8) as item (item.id)}
-						<div class="tv-upnext-item">
-							<img src={item.thumbnail_url} alt="" />
-							<div class="name">{item.title}</div>
+		{#if showEndPanel}
+			<aside class="tv-upnext" class:join-panel={room.queue.length === 0}>
+				{#if room.queue.length > 0}
+					<div class="eyebrow">Up next</div>
+					<div class="tv-upnext-list">
+						{#each room.queue.slice(0, 8) as item (item.id)}
+							<div class="tv-upnext-item">
+								<img src={item.thumbnail_url} alt="" />
+								<div class="name"><Marquee text={item.title} speed={30} /></div>
+							</div>
+						{/each}
+					</div>
+					{#if room.queue.length > 8}
+						<div class="tiny muted">+{room.queue.length - 8} more in the queue</div>
+					{/if}
+				{:else}
+					<div class="eyebrow">Keep the party going</div>
+					{#if room.settings.qr_visible}
+						<div class="qr-frame">
+							<img src={`/api/rooms/${code}/qr.svg`} alt={`QR code to join room ${code}`} />
 						</div>
-					{/each}
-				</div>
-				{#if room.queue.length > 8}
-					<div class="tiny muted">+{room.queue.length - 8} more in the queue</div>
+						<div class="tv-upnext-scan">
+							<div class="strong">Scan to join</div>
+							<div class="tiny muted">Add the next song before this one ends</div>
+						</div>
+					{:else}
+						<div class="tv-upnext-scan">
+							<div class="eyebrow">Room code</div>
+							<div class="tv-upnext-code">{room.code}</div>
+							<div class="tiny muted">{joinLink}</div>
+							<div class="strong">Join before this song ends</div>
+						</div>
+					{/if}
 				{/if}
 			</aside>
 		{/if}
+
+		<div
+			class="tv-controls"
+			class:hud-hidden={!hudVisible}
+			role="group"
+			aria-label="Player controls"
+			onpointerenter={clearHudTimer}
+			onpointerleave={scheduleHudHide}
+		>
+			{#if room.playback === 'PAUSED'}
+				<button
+					type="button"
+					class="tv-control-btn primary"
+					onclick={() => runPlayerCommand('play')}
+					disabled={tvBusy}
+					aria-label="Play"
+				>
+					<Icon name="play" size={17} />
+					<span>Play</span>
+				</button>
+			{:else}
+				<button
+					type="button"
+					class="tv-control-btn primary"
+					onclick={() => runPlayerCommand('pause')}
+					disabled={tvBusy}
+					aria-label="Pause"
+				>
+					<Icon name="pause" size={17} />
+					<span>Pause</span>
+				</button>
+			{/if}
+			<button
+				type="button"
+				class="tv-control-btn"
+				onclick={() => runPlayerCommand('skip')}
+				disabled={tvBusy}
+				aria-label="Skip song"
+			>
+				<Icon name="skip" size={17} />
+				<span>Skip</span>
+			</button>
+			<button
+				type="button"
+				class="tv-control-btn danger"
+				onclick={() => runPlayerCommand('stop')}
+				disabled={tvBusy}
+				aria-label="Stop"
+			>
+				<Icon name="stop" size={15} />
+				<span>Stop</span>
+			</button>
+			{#if !isFullscreen}
+				<button
+					type="button"
+					class="tv-control-btn"
+					onclick={toggleFullscreen}
+					aria-label="Enter full screen"
+				>
+					<Icon name="fullscreen" size={16} />
+					<span>Full screen</span>
+				</button>
+			{/if}
+		</div>
 	{/if}
 
 	{#if !fatal && (!room || showWaiting)}
@@ -699,7 +888,7 @@
 					<div class="stack">
 						<div class="row">
 							<div class="brand" style="font-size: 1.15rem">
-								<img src="/app-icon.jpeg" alt="" />
+								<img src="/app-mark.png" alt="" />
 								<span>CroonQueue</span>
 							</div>
 							<span class="pill pink">Karaoke room</span>
@@ -713,10 +902,10 @@
 						</div>
 						<div class="small muted" style="word-break: break-all">{joinLink}</div>
 						<div class="row-wrap">
-							<span class="pill">👤 {room.guest_count}/{room.max_guests} guests</span>
-							<span class="pill">Host PIN <strong style="letter-spacing: 0.12em">{hostPin}</strong></span>
+							<span class="pill"><Icon name="users" size={14} /> {room.guest_count}/{room.max_guests} guests</span>
+							<span class="pill"><Icon name="lock" size={14} /> Host PIN <strong style="letter-spacing: 0.12em">{hostPin}</strong></span>
 							{#if room.settings.joins_locked}
-								<span class="pill red">Joins locked</span>
+								<span class="pill red"><Icon name="lock" size={13} /> Joins locked</span>
 							{/if}
 							{#if status !== 'open'}
 								<span class="pill yellow">Reconnecting…</span>
@@ -734,7 +923,7 @@
 								{#each room.queue.slice(0, 4) as item (item.id)}
 									<div class="tv-upnext-item" style="margin-top: 0.35rem">
 										<img src={item.thumbnail_url} alt="" />
-										<div class="name">{item.title}</div>
+										<div class="name"><Marquee text={item.title} speed={30} /></div>
 									</div>
 								{/each}
 							</div>
@@ -770,10 +959,27 @@
 		<div class="tv-toast" role="status">{visibleNotice}</div>
 	{/if}
 
-	{#if !soundUnlocked && !fatal}
-		<button class="btn btn-primary sound-unlock" onclick={unlockSound}>
-			🔊 Tap to enable sound
-		</button>
+	{#if !fatal && (!room || showWaiting || !soundUnlocked)}
+		<div class="tv-corner-actions">
+			{#if !room || showWaiting}
+				{#if !isFullscreen}
+					<button
+						type="button"
+						class="tv-icon-btn"
+						onclick={toggleFullscreen}
+						aria-label="Enter full screen"
+						title="Enter full screen"
+					>
+						<Icon name="fullscreen" size={18} />
+					</button>
+				{/if}
+			{/if}
+			{#if !soundUnlocked}
+				<button class="btn btn-primary sound-unlock icon-label" onclick={unlockSound}>
+					<Icon name="volume" size={17} /> Tap to enable sound
+				</button>
+			{/if}
+		</div>
 	{/if}
 
 	{#if fatal}
@@ -797,18 +1003,14 @@
 		cursor: pointer;
 	}
 
-	.tv-thumb-big-wrap {
-		display: flex;
-		justify-content: center;
-	}
-
 	.tv-progress-wrap {
-		width: min(280px, 34vw);
+		width: min(340px, 36vw);
 		text-align: right;
 	}
 
 	.tv-progress {
-		margin-top: 0.25rem;
+		margin-top: 0.4rem;
+		height: 8px;
 	}
 
 	.qr-hidden-box {

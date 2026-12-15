@@ -338,6 +338,55 @@ def test_search_cursor_is_guest_bound_and_expires():
     assert next_page.results[0].video_id != page.results[0].video_id
 
 
+def test_duplicate_song_is_rejected_per_owner_only():
+    service, _ = make_service()
+    room = service.create_room()
+    a = join(service, room, "A")
+    b = join(service, room, "B")
+    page = asyncio.run(service.guest_search(room, a, "tattoo", None))
+    video_id = page.results[0].video_id
+
+    service.add_song(room, a, video_id)
+    assert room.now_playing is not None and room.now_playing.video_id == video_id
+
+    # The same owner cannot add their own active song again.
+    with pytest.raises(RoomError) as exc:
+        service.add_song(room, a, video_id)
+    assert exc.value.code == 409
+    assert "playing" in exc.value.message
+
+    # Another guest may queue the same song for their own turn.
+    service.add_song(room, b, video_id)
+    assert any(
+        song.video_id == video_id and song.owner_guest_id == b.id for song in room.queue
+    )
+    with pytest.raises(RoomError) as exc:
+        service.add_song(room, b, video_id)
+    assert exc.value.code == 409
+    assert "queued" in exc.value.message
+
+    # Host songs are their own owner group: allowed once alongside a guest.
+    service.host_add_song(room, video_id)
+    assert any(
+        song.video_id == video_id and song.owner_guest_id == HOST_OWNER_ID
+        for song in room.queue
+    )
+    with pytest.raises(RoomError) as exc:
+        service.host_add_song(room, video_id)
+    assert exc.value.code == 409
+
+    # Snapshot ownership flags are personalized per viewer.
+    a_view = service.snapshot_for(room, a)
+    b_view = service.snapshot_for(room, b)
+    host_view = service.snapshot_for(room, host=True)
+    assert a_view.now_playing is not None and a_view.now_playing.owned_by_viewer is True
+    assert b_view.now_playing is not None and b_view.now_playing.owned_by_viewer is False
+    assert host_view.now_playing is not None and host_view.now_playing.owned_by_viewer is False
+    assert all(item.owned_by_viewer is False for item in a_view.queue)
+    assert any(item.owned_by_viewer for item in b_view.queue)
+    assert sum(item.owned_by_viewer for item in host_view.queue) == 1
+
+
 def test_player_error_skips_with_notice():
     service, clock = make_service()
     room = service.create_room()

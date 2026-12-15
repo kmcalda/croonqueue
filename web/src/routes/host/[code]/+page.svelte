@@ -3,6 +3,9 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import * as api from '#lib/api';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import Marquee from '#lib/components/Marquee.svelte';
 	import SearchPanel from '#lib/components/SearchPanel.svelte';
 	import { copyText, formatMs } from '#lib/format';
 	import {
@@ -27,8 +30,18 @@
 	let error = $state('');
 	let toast = $state('');
 	let copied = $state(false);
+	let copiedPin = $state(false);
 	let submitting = $state(false);
 	let busy = $state(false);
+	let directPlaybackEnabled = $state(true);
+	let browserResolverEnabled = $state(true);
+	let confirmOpen = $state(false);
+	let pendingConfirm = $state<{
+		title: string;
+		message: string;
+		confirmLabel: string;
+		action: () => void | Promise<void>;
+	} | null>(null);
 	let socket: RoomSocket | null = null;
 	let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -41,6 +54,45 @@
 	const isCountdown = $derived(
 		!!room && (room.phase === 'INTRO' || room.phase === 'NEXT' || room.phase === 'SCORE')
 	);
+
+	const activeOwnedSongIds = $derived(
+		room
+			? [
+					...(room.now_playing?.owned_by_viewer ? [room.now_playing.video_id] : []),
+					...room.queue.filter((item) => item.owned_by_viewer).map((item) => item.video_id)
+				]
+			: []
+	);
+
+	const nowPlayingOwnedId = $derived(
+		room?.now_playing?.owned_by_viewer ? room.now_playing.video_id : null
+	);
+
+	const playingByOthers = $derived.by(() => {
+		const map: Record<string, string> = {};
+		if (room?.now_playing && !room.now_playing.owned_by_viewer) {
+			map[room.now_playing.video_id] = room.now_playing.added_by;
+		}
+		return map;
+	});
+
+	const queuedByOthers = $derived.by(() => {
+		const map: Record<string, string> = {};
+		if (!room) return map;
+		for (const item of room.queue) {
+			if (!item.owned_by_viewer && !(item.video_id in map)) {
+				map[item.video_id] = item.added_by;
+			}
+		}
+		return map;
+	});
+
+	const playbackModeLabel = $derived.by(() => {
+		if (directPlaybackEnabled && browserResolverEnabled) return 'Direct + public fallback';
+		if (browserResolverEnabled) return 'Public resolver → IFrame';
+		if (directPlaybackEnabled) return 'Direct → IFrame';
+		return 'YouTube IFrame';
+	});
 
 	const phaseLabel = $derived.by(() => {
 		if (!room) return '';
@@ -81,6 +133,8 @@
 			hostPinDisplay = state.host_pin;
 			joinUrl = state.join_url;
 			tvConnected = state.tv_connected;
+			directPlaybackEnabled = state.direct_playback !== false;
+			browserResolverEnabled = state.browser_resolver !== false;
 			room = state.room;
 			authed = true;
 			setHostPin(code, candidate);
@@ -175,14 +229,40 @@
 		await runCommand({ command: 'set_lock', locked: !room.settings.joins_locked });
 	}
 
-	async function clearGuests() {
-		if (!window.confirm('Clear all guest sessions? Guests will need to rejoin.')) return;
+	function askConfirm(
+		title: string,
+		message: string,
+		confirmLabel: string,
+		action: () => void | Promise<void>
+	) {
+		pendingConfirm = { title, message, confirmLabel, action };
+		confirmOpen = true;
+	}
+
+	function clearGuests() {
+		askConfirm(
+			'Clear guest sessions?',
+			'Clear all guest sessions? Guests will need to rejoin the room.',
+			'Clear sessions',
+			doClearGuests
+		);
+	}
+
+	async function doClearGuests() {
 		await runCommand({ command: 'clear_guests' });
 		showToast('Guest sessions cleared');
 	}
 
-	async function clearQueue() {
-		if (!window.confirm('Clear all upcoming songs? The current song keeps playing.')) return;
+	function clearQueue() {
+		askConfirm(
+			'Clear the queue?',
+			'Clear all upcoming songs? The current song keeps playing.',
+			'Clear queue',
+			doClearQueue
+		);
+	}
+
+	async function doClearQueue() {
 		await runCommand({ command: 'clear_queue' });
 	}
 
@@ -195,6 +275,14 @@
 		if (await copyText(joinUrl)) {
 			copied = true;
 			setTimeout(() => (copied = false), 1500);
+		}
+	}
+
+	async function copyHostPin() {
+		if (!hostPinDisplay) return;
+		if (await copyText(hostPinDisplay)) {
+			copiedPin = true;
+			setTimeout(() => (copiedPin = false), 1500);
 		}
 	}
 
@@ -221,7 +309,7 @@
 	<main class="center-screen">
 		<div class="compact-card stack">
 			<div class="landing-hero">
-				<img class="logo" src="/app-logo.jpeg" alt="CroonQueue" />
+				<img class="logo" src="/app-logo-light.png" alt="CroonQueue" />
 				<h1>Host panel</h1>
 				<p>Room <strong class="code-text">{code}</strong></p>
 			</div>
@@ -244,6 +332,7 @@
 							placeholder="000000"
 							inputmode="numeric"
 							autocomplete="one-time-code"
+							enterkeyhint="done"
 							maxlength="6"
 							aria-label="Host PIN"
 						/>
@@ -263,16 +352,20 @@
 	<main class="host-shell">
 		<header class="host-header">
 			<div class="brand">
-				<img src="/app-icon.jpeg" alt="" />
+				<img src="/app-mark.png" alt="" />
 				<span>CroonQueue</span>
 				<span class="pill">Host</span>
 			</div>
 			<div class="row-wrap">
 				<span class="room-code-chip">{code}</span>
 				<span class="pill" class:green={status === 'open'}>
+					<span class="pulse-dot"></span>
 					{status === 'open' ? 'Live' : status === 'connecting' ? 'Connecting…' : 'Offline'}
 				</span>
-				<button class="btn btn-ghost btn-small" onclick={signOut}>Lock panel</button>
+				<span class="pill hide-sm">{playbackModeLabel}</span>
+				<button class="btn btn-ghost btn-small icon-label" onclick={signOut}>
+					<Icon name="lock" size={15} /> Lock panel
+				</button>
 			</div>
 		</header>
 
@@ -285,9 +378,9 @@
 
 		<div class="host-grid">
 			<div class="stack">
-				<section class="card stack">
+				<section class="card stack now-playing-card">
 					<div class="card-title">
-						<span>Now playing</span>
+						<span class="row"><Icon name="mic" size={16} /> Now playing</span>
 						<span class="pill" class:pink={room?.phase === 'PLAYBACK'}>
 							{phaseLabel}
 						</span>
@@ -303,7 +396,7 @@
 								}}
 							/>
 							<div class="grow">
-								<div class="now-title">{room.now_playing.title}</div>
+								<div class="now-title"><Marquee text={room.now_playing.title} speed={42} /></div>
 								<div class="muted small">
 									{room.now_playing.channel} · queued by {room.now_playing.added_by}
 								</div>
@@ -337,6 +430,7 @@
 						{/if}
 					{:else}
 						<div class="empty">
+							<div class="empty-icon"><Icon name="music" size={24} /></div>
 							{room?.queue.length ? 'Queue is ready. Press Play to start.' : 'Waiting for guests to add songs.'}
 						</div>
 					{/if}
@@ -348,7 +442,7 @@
 								onclick={() => runCommand({ command: 'pause' })}
 								disabled={busy}
 							>
-								Pause
+								<Icon name="pause" size={16} /> Pause
 							</button>
 						{:else if showPlay}
 							<button
@@ -356,16 +450,17 @@
 								onclick={() => runCommand({ command: 'play' })}
 								disabled={busy}
 							>
-								Play
+								<Icon name="play" size={16} /> Play
 							</button>
 						{:else}
-							<button class="btn btn-primary" disabled>Play</button>
+							<button class="btn btn-primary" disabled><Icon name="play" size={16} /> Play</button>
 						{/if}
 						<button
 							class="btn btn-success"
 							onclick={() => runCommand({ command: 'continue' })}
 							disabled={busy || !isCountdown}
 						>
+							<Icon name="next" size={16} />
 							{room?.phase === 'SCORE' ? 'Next song' : 'Start now'}
 						</button>
 						<button
@@ -373,14 +468,14 @@
 							onclick={() => runCommand({ command: 'skip' })}
 							disabled={busy || !room?.now_playing || room?.phase === 'IDLE'}
 						>
-							Skip
+							<Icon name="skip" size={16} /> Skip
 						</button>
 						<button
 							class="btn btn-danger"
 							onclick={() => runCommand({ command: 'stop' })}
 							disabled={busy || !room?.now_playing}
 						>
-							Stop
+							<Icon name="stop" size={15} /> Stop
 						</button>
 						<button
 							class="btn"
@@ -388,6 +483,7 @@
 								runCommand({ command: 'pause_countdown', paused: !room?.countdown_paused })}
 							disabled={busy || !isCountdown}
 						>
+							<Icon name={room?.countdown_paused ? 'play' : 'pause'} size={15} />
 							{room?.countdown_paused ? 'Resume countdown' : 'Pause countdown'}
 						</button>
 						<button
@@ -395,30 +491,33 @@
 							onclick={() => runCommand({ command: 'shuffle' })}
 							disabled={busy || (room?.queue.length ?? 0) < 2}
 						>
-							Shuffle queue
+							<Icon name="shuffle" size={16} /> Shuffle queue
 						</button>
 						<button
 							class="btn btn-danger"
 							onclick={clearQueue}
 							disabled={busy || !room?.queue.length}
 						>
-							Clear queue
+							<Icon name="trash" size={15} /> Clear queue
 						</button>
 					</div>
 				</section>
 
 				<section class="card">
 					<div class="card-title">
-						<span>Up next</span>
+						<span class="row"><Icon name="music" size={16} /> Up next</span>
 						<span class="pill">{room?.queue.length ?? 0} queued</span>
 					</div>
 					{#if !room?.queue.length}
-						<div class="empty">No upcoming songs. Add one from search.</div>
+						<div class="empty">
+							<div class="empty-icon"><Icon name="sparkles" size={24} /></div>
+							No upcoming songs. Add one from search.
+						</div>
 					{:else}
 						<div>
 							{#each room.queue as item, index (item.id)}
 								<div class="queue-item">
-									<span class="muted tiny" style="width: 1.2rem; text-align: right">{index + 1}</span>
+									<span class="queue-index">{index + 1}</span>
 									<img
 										class="thumbnail"
 										src={item.thumbnail_url}
@@ -429,16 +528,17 @@
 										}}
 									/>
 									<div class="grow">
-										<div class="title">{item.title}</div>
+										<div class="title"><Marquee text={item.title} speed={32} /></div>
 										<div class="meta">{item.channel} · by {item.added_by}</div>
 									</div>
 									<button
-										class="btn btn-ghost btn-small"
+										class="icon-btn btn btn-ghost btn-small"
 										onclick={() => removeSong(item.id)}
 										disabled={busy}
 										title="Remove song"
+										aria-label="Remove song"
 									>
-										✕
+										<Icon name="x" size={15} />
 									</button>
 								</div>
 							{/each}
@@ -450,7 +550,7 @@
 			<div class="stack">
 				<section class="card stack">
 					<div class="card-title">
-						<span>Guests</span>
+						<span class="row"><Icon name="users" size={16} /> Guests</span>
 						<span class="pill">{room?.guest_count ?? 0}/{room?.max_guests ?? 20}</span>
 					</div>
 					<div class="qr-frame" class:hidden-qr={room && !room.settings.qr_visible}>
@@ -463,18 +563,22 @@
 							TV QR is hidden. Joins are {room?.settings.joins_locked ? 'locked' : 'still open'}.
 						{/if}
 					</div>
-					<button class="btn btn-small" onclick={copyJoinUrl} title={joinUrl}>
+					<button class="btn btn-small icon-label" onclick={copyJoinUrl} title={joinUrl}>
+						<Icon name={copied ? 'check' : 'copy'} size={14} />
 						{#if copied}Copied!{:else}Copy join link{/if}
 					</button>
 					<div class="join-url small">{joinUrl}</div>
-					<div class="row spread">
-						<span class="small muted">Host PIN</span>
-						<span class="pin-display">{hostPinDisplay}</span>
+					<div class="row spread pin-row">
+						<span class="small muted row"><Icon name="lock" size={14} /> Host PIN</span>
+						<button class="pin-copy" onclick={copyHostPin} title="Copy host PIN">
+							<span class="pin-display">{copiedPin ? 'Copied!' : hostPinDisplay}</span>
+							<Icon name={copiedPin ? 'check' : 'copy'} size={14} />
+						</button>
 					</div>
 				</section>
 
 				<section class="card stack">
-					<div class="card-title"><span>TV display</span></div>
+					<div class="card-title"><span class="row"><Icon name="tv" size={16} /> TV display</span></div>
 					<div class="toggle-row">
 						<div>
 							<div class="strong small">Show TV QR</div>
@@ -503,8 +607,8 @@
 							disabled={busy}
 						></button>
 					</div>
-					<button class="btn btn-danger btn-small" onclick={clearGuests} disabled={busy}>
-						Clear guest sessions
+					<button class="btn btn-danger btn-small icon-label" onclick={clearGuests} disabled={busy}>
+						<Icon name="trash" size={14} /> Clear guest sessions
 					</button>
 					<div class="tiny muted">
 						{status === 'open' ? 'Connected to room updates.' : 'Reconnecting to room updates…'}
@@ -513,12 +617,36 @@
 
 				<section class="card">
 					<div class="card-title" style="margin-bottom: 0.7rem">
-						<span>Add a song</span>
+						<span class="row"><Icon name="search" size={16} /> Add a song</span>
 					</div>
-					<SearchPanel search={searchSongs} add={addSong} placeholder="Search karaoke songs..." />
+					<SearchPanel
+						search={searchSongs}
+						add={addSong}
+						placeholder="Search karaoke songs..."
+						persistKey={`host:${code}`}
+						inQueue={activeOwnedSongIds}
+						queuedByOthers={queuedByOthers}
+						playingByOthers={playingByOthers}
+						nowPlayingOwnedId={nowPlayingOwnedId}
+						suggest={(query) => api.hostSuggest(code, pin, query)}
+					/>
 				</section>
 			</div>
 		</div>
+
+		<ConfirmDialog
+			bind:open={confirmOpen}
+			title={pendingConfirm?.title ?? ''}
+			message={pendingConfirm?.message ?? ''}
+			confirmLabel={pendingConfirm?.confirmLabel ?? 'Confirm'}
+			danger={true}
+			onconfirm={() => {
+				const action = pendingConfirm?.action;
+				pendingConfirm = null;
+				if (action) void action();
+			}}
+			oncancel={() => (pendingConfirm = null)}
+		/>
 	</main>
 {/if}
 
@@ -556,5 +684,31 @@
 		letter-spacing: 0.18em;
 		color: var(--cyan);
 		font-size: 1rem;
+	}
+
+	.pin-row {
+		padding-top: 0.15rem;
+	}
+
+	.pin-copy {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		border: 1px solid rgba(49, 217, 245, 0.25);
+		background: rgba(49, 217, 245, 0.08);
+		color: var(--cyan);
+		border-radius: 999px;
+		padding: 0.25rem 0.6rem;
+		cursor: pointer;
+	}
+
+	.pin-copy:hover {
+		background: rgba(49, 217, 245, 0.14);
+	}
+
+	@media (max-width: 560px) {
+		.hide-sm {
+			display: none;
+		}
 	}
 </style>

@@ -3,10 +3,20 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import * as api from '#lib/api';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import Marquee from '#lib/components/Marquee.svelte';
 	import SearchPanel from '#lib/components/SearchPanel.svelte';
-	import { copyText, formatMs } from '#lib/format';
+	import {
+		addFavorite,
+		clearFavorites,
+		getFavorites,
+		removeFavorite,
+		type FavoriteSong
+	} from '#lib/favorites';
+	import { copyText, formatDuration, formatMs } from '#lib/format';
 	import { clearGuestToken, getGuestToken } from '#lib/session';
-	import type { RoomSnapshot } from '#lib/types';
+	import type { RoomSnapshot, SearchResult } from '#lib/types';
 	import { RoomSocket, type SocketStatus } from '#lib/ws';
 
 	const code = $derived(String(page.params.code || '').toUpperCase());
@@ -14,11 +24,21 @@
 	let token = $state('');
 	let room = $state<RoomSnapshot | null>(null);
 	let status = $state<SocketStatus>('connecting');
-	let tab = $state<'home' | 'search'>('home');
+	let tab = $state<'home' | 'search' | 'favorites'>('home');
 	let error = $state('');
 	let toast = $state('');
 	let copied = $state(false);
 	let busy = $state(false);
+	let favorites = $state<FavoriteSong[]>([]);
+	let addingFavoriteId = $state<string | null>(null);
+	let confirmOpen = $state(false);
+	let pendingConfirm = $state<{
+		title: string;
+		message: string;
+		confirmLabel: string;
+		danger: boolean;
+		action: () => void | Promise<void>;
+	} | null>(null);
 	let socket: RoomSocket | null = null;
 	let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -27,6 +47,40 @@
 			? Math.min(100, (room.playback_position_ms / room.playback_duration_ms) * 100)
 			: 0
 	);
+
+	const favoriteIds = $derived(favorites.map((favorite) => favorite.video_id));
+
+	const activeOwnedSongIds = $derived(
+		room
+			? [
+					...(room.now_playing?.owned_by_viewer ? [room.now_playing.video_id] : []),
+					...room.queue.filter((item) => item.owned_by_viewer).map((item) => item.video_id)
+				]
+			: []
+	);
+
+	const nowPlayingOwnedId = $derived(
+		room?.now_playing?.owned_by_viewer ? room.now_playing.video_id : null
+	);
+
+	const playingByOthers = $derived.by(() => {
+		const map: Record<string, string> = {};
+		if (room?.now_playing && !room.now_playing.owned_by_viewer) {
+			map[room.now_playing.video_id] = room.now_playing.added_by;
+		}
+		return map;
+	});
+
+	const queuedByOthers = $derived.by(() => {
+		const map: Record<string, string> = {};
+		if (!room) return map;
+		for (const item of room.queue) {
+			if (!item.owned_by_viewer && !(item.video_id in map)) {
+				map[item.video_id] = item.added_by;
+			}
+		}
+		return map;
+	});
 
 	const turnText = $derived.by(() => {
 		if (!room) return '';
@@ -39,6 +93,7 @@
 	});
 
 	onMount(() => {
+		favorites = getFavorites();
 		const stored = getGuestToken(code);
 		if (!stored) {
 			goto(`/join/${code}`, { replaceState: true });
@@ -96,8 +151,28 @@
 		}
 	}
 
-	async function leave() {
-		if (!window.confirm('Leave this room and free your guest slot?')) return;
+	function askConfirm(
+		title: string,
+		message: string,
+		confirmLabel: string,
+		action: () => void | Promise<void>,
+		danger = false
+	) {
+		pendingConfirm = { title, message, confirmLabel, danger, action };
+		confirmOpen = true;
+	}
+
+	function leave() {
+		askConfirm(
+			'Leave this room?',
+			'Leave this room and free your guest slot?',
+			'Leave',
+			doLeave,
+			true
+		);
+	}
+
+	async function doLeave() {
 		try {
 			if (token) await api.leaveRoom(code, token);
 		} catch {
@@ -127,6 +202,7 @@
 		error = '';
 		try {
 			room = await api.guestRemoveSong(code, token, itemId);
+			showToast('Removed from the queue');
 		} catch (err) {
 			fail(err, 'Could not remove song');
 		} finally {
@@ -144,7 +220,64 @@
 		showToast('Added to the queue');
 	}
 
-	function switchTab(next: 'home' | 'search') {
+	function isFavorite(videoId: string): boolean {
+		return favoriteIds.includes(videoId);
+	}
+
+	function toggleFavorite(song: SearchResult) {
+		const exists = isFavorite(song.video_id);
+		if (exists) {
+			favorites = removeFavorite(song.video_id, favorites);
+		} else {
+			favorites = addFavorite(
+				{
+					video_id: song.video_id,
+					title: song.title,
+					channel: song.channel,
+					thumbnail_url: song.thumbnail_url,
+					duration_seconds: song.duration_seconds
+				},
+				favorites
+			);
+		}
+		error = '';
+		showToast(exists ? 'Removed from favorites' : 'Saved to favorites');
+	}
+
+	async function readdFavorite(favorite: FavoriteSong) {
+		if (!token || addingFavoriteId) return;
+		addingFavoriteId = favorite.video_id;
+		error = '';
+		try {
+			const page = await api.guestSearch(code, token, favorite.title, null);
+			const match =
+				page.results.find((result) => result.video_id === favorite.video_id) ?? page.results[0];
+			if (!match) throw new Error('Could not find that song anymore');
+			room = await api.guestAddSong(code, token, match.video_id);
+			showToast('Favorite added to the queue');
+		} catch (err) {
+			fail(err, 'Could not add favorite');
+		} finally {
+			addingFavoriteId = null;
+		}
+	}
+
+	function clearAllFavorites() {
+		askConfirm(
+			'Clear all favorites?',
+			'Clear all saved favorites from this browser?',
+			'Clear all',
+			doClearFavorites,
+			true
+		);
+	}
+
+	function doClearFavorites() {
+		favorites = clearFavorites();
+		showToast('Favorites cleared');
+	}
+
+	function switchTab(next: 'home' | 'search' | 'favorites') {
 		tab = next;
 		error = '';
 	}
@@ -155,19 +288,25 @@
 <main class="guest-shell">
 	<header class="guest-header">
 		<div class="brand">
-			<img src="/app-icon.jpeg" alt="" />
+			<img src="/app-mark.png" alt="" />
 			<span>CroonQueue</span>
 		</div>
 		<div class="row">
 			<button class="room-code-chip" onclick={copyCode} title="Copy room code">
+				<Icon name={copied ? 'check' : 'copy'} size={13} />
 				{#if copied}Copied!{:else}{code}{/if}
 			</button>
-			<button class="btn btn-ghost btn-small" onclick={leave}>Leave</button>
+			<button class="btn btn-ghost btn-small icon-label" onclick={leave}>
+				<Icon name="logout" size={15} /> Leave
+			</button>
 		</div>
 	</header>
 
 	{#if toast}
 		<div class="notice-box toast" role="status">{toast}</div>
+	{/if}
+	{#if error}
+		<div class="error-box toast" role="alert">{error}</div>
 	{/if}
 
 	{#if !room}
@@ -182,7 +321,7 @@
 				{#if room.guest_is_singing}
 					<span class="pulse-dot"></span>{turnText}
 				{:else}
-					🎤 {turnText}
+					<Icon name="mic" size={17} /> {turnText}
 				{/if}
 			</div>
 		{/if}
@@ -191,15 +330,32 @@
 			{#if room.now_playing}
 				<div class="row spread">
 					<span class="eyebrow">Now playing</span>
-					{#if room.phase === 'INTRO' || room.phase === 'NEXT'}
-						<span class="pill pink">Starts in {room.countdown_seconds}s</span>
-					{:else if room.phase === 'SCORE'}
-						<span class="pill yellow">Score {room.score ?? '—'} ⭐</span>
-					{:else if room.playback === 'PAUSED'}
-						<span class="pill yellow">Paused</span>
-					{:else}
-						<span class="pill green"><span class="pulse-dot"></span> {room.playback ?? 'Playing'}</span>
-					{/if}
+					<div class="row">
+						<button
+							class="star-btn"
+							class:active={isFavorite(room.now_playing.video_id)}
+							onclick={() => room && room.now_playing && toggleFavorite(room.now_playing as unknown as SearchResult)}
+							aria-label={isFavorite(room.now_playing.video_id)
+								? 'Remove now playing from favorites'
+								: 'Save now playing to favorites'}
+							title={isFavorite(room.now_playing.video_id) ? 'Saved' : 'Save to favorites'}
+						>
+							<Icon
+								name="star"
+								size={16}
+								filled={isFavorite(room.now_playing.video_id)}
+							/>
+						</button>
+						{#if room.phase === 'INTRO' || room.phase === 'NEXT'}
+							<span class="pill pink">Starts in {room.countdown_seconds}s</span>
+						{:else if room.phase === 'SCORE'}
+							<span class="pill yellow">Score {room.score ?? '—'} ⭐</span>
+						{:else if room.playback === 'PAUSED'}
+							<span class="pill yellow">Paused</span>
+						{:else}
+							<span class="pill green"><span class="pulse-dot"></span> {room.playback ?? 'Playing'}</span>
+						{/if}
+					</div>
 				</div>
 				<div class="now-main">
 					<img
@@ -211,7 +367,7 @@
 						}}
 					/>
 					<div class="grow">
-						<div class="now-title">{room.now_playing.title}</div>
+						<div class="now-title"><Marquee text={room.now_playing.title} speed={42} /></div>
 						<div class="meta muted small">
 							{room.now_playing.channel} · queued by {room.now_playing.added_by}
 						</div>
@@ -235,18 +391,21 @@
 				{/if}
 				{#if room.can_skip && room.phase !== 'IDLE'}
 					<button class="btn btn-danger btn-block" onclick={skip} disabled={busy}>
-						Skip this song
+						<Icon name="skip" size={15} /> Skip this song
 					</button>
 				{/if}
 			{:else}
-				<span class="eyebrow">Now playing</span>
-				<div class="empty">Nothing is playing yet. Add the first karaoke song!</div>
+				<div class="row spread">
+					<span class="eyebrow">Now playing</span>
+					<span class="pill"><span class="pulse-dot"></span> Waiting</span>
+				</div>
+				<div class="empty">
+					<div class="empty-icon"><Icon name="music" size={24} /></div>
+					Nothing is playing yet. Add the first karaoke song!
+				</div>
 			{/if}
 			{#if room.notice}
 				<div class="notice-box small">{room.notice}</div>
-			{/if}
-			{#if error}
-				<div class="error-box small" role="alert">{error}</div>
 			{/if}
 		</div>
 
@@ -254,21 +413,22 @@
 			{#if tab === 'home'}
 				<div class="card">
 					<div class="card-title">
-						<span>Up next</span>
+						<span class="row"><Icon name="music" size={16} /> Up next</span>
 						<span class="pill">{room.queue.length} queued</span>
 					</div>
 					{#if room.queue.length === 0}
 						<div class="empty">
-							The queue is empty.
+							<div class="empty-icon"><Icon name="sparkles" size={24} /></div>
+							<p>The queue is empty.</p>
 							<button class="btn btn-small btn-primary" onclick={() => switchTab('search')}>
-								Find a song
+								<Icon name="search" size={14} /> Find a song
 							</button>
 						</div>
 					{:else}
 						<div>
 							{#each room.queue as item, index (item.id)}
-								<div class="queue-item">
-									<span class="muted tiny" style="width: 1.2rem; text-align: right">{index + 1}</span>
+								<div class="queue-item" class:own-song={item.can_remove}>
+									<span class="queue-index">{index + 1}</span>
 									<img
 										class="thumbnail"
 										src={item.thumbnail_url}
@@ -279,43 +439,169 @@
 										}}
 									/>
 									<div class="grow">
-										<div class="title">{item.title}</div>
-										<div class="meta">{item.channel} · by {item.added_by}</div>
+										<div class="title"><Marquee text={item.title} speed={32} /></div>
+										<div class="meta">
+											{item.channel} · by {item.added_by}
+											{#if item.can_remove} · your song{/if}
+										</div>
 									</div>
-									{#if item.can_remove}
+									<div class="queue-actions">
 										<button
-											class="btn btn-ghost btn-small"
-											onclick={() => removeSong(item.id)}
-											disabled={busy}
-											title="Remove your song"
+											class="star-btn"
+											class:active={isFavorite(item.video_id)}
+											onclick={() => toggleFavorite(item)}
+											aria-label={isFavorite(item.video_id)
+												? 'Remove from favorites'
+												: 'Save to favorites'}
 										>
-											✕
+											<Icon name="star" size={15} filled={isFavorite(item.video_id)} />
 										</button>
-									{/if}
+										{#if item.can_remove}
+											<button
+												class="icon-btn btn btn-ghost btn-small"
+												onclick={() => removeSong(item.id)}
+												disabled={busy}
+												title="Remove your song"
+												aria-label="Remove your song"
+											>
+												<Icon name="x" size={15} />
+											</button>
+										{/if}
+									</div>
 								</div>
 							{/each}
 						</div>
 					{/if}
 				</div>
+			{:else if tab === 'search'}
+				<SearchPanel
+					search={searchSongs}
+					add={addSong}
+					favorites={favoriteIds}
+					onToggleFavorite={toggleFavorite}
+					showGenres={true}
+					persistKey={`guest:${code}`}
+					inQueue={activeOwnedSongIds}
+					queuedByOthers={queuedByOthers}
+					playingByOthers={playingByOthers}
+					nowPlayingOwnedId={nowPlayingOwnedId}
+					suggest={(query) => api.guestSuggest(code, token, query)}
+				/>
 			{:else}
-				<SearchPanel search={searchSongs} add={addSong} />
+				<div class="card favorites-card">
+					<div class="card-title">
+						<span class="row"><Icon name="star" size={16} /> Favorites</span>
+						<div class="row">
+							<span class="pill">{favorites.length} saved</span>
+							{#if favorites.length > 0}
+								<button class="btn btn-ghost btn-small" onclick={clearAllFavorites}>
+									Clear all
+								</button>
+							{/if}
+						</div>
+					</div>
+					{#if favorites.length === 0}
+						<div class="empty">
+							<div class="empty-icon"><Icon name="star" size={24} /></div>
+							<p>Tap the star on any song to save it here.</p>
+							<button class="btn btn-small btn-primary" onclick={() => switchTab('search')}>
+								<Icon name="search" size={14} /> Find songs
+							</button>
+						</div>
+					{:else}
+						<div>
+							{#each favorites as favorite (favorite.video_id)}
+								<div class="queue-item fav-item">
+									<img
+										class="thumbnail"
+										src={favorite.thumbnail_url}
+										alt=""
+										loading="lazy"
+										onerror={(event) => {
+											(event.currentTarget as HTMLImageElement).style.visibility = 'hidden';
+										}}
+									/>
+									<div class="grow">
+										<div class="title"><Marquee text={favorite.title} speed={32} /></div>
+										<div class="meta">
+											{favorite.channel}
+											{#if favorite.duration_seconds > 0}
+												· {formatDuration(favorite.duration_seconds)}
+											{/if}
+										</div>
+									</div>
+									<div class="result-actions">
+										<button
+											class="star-btn active"
+											onclick={() => toggleFavorite(favorite)}
+											aria-label="Remove from favorites"
+											title="Remove from favorites"
+										>
+											<Icon name="star" size={16} filled />
+										</button>
+										<button
+											class="btn btn-small"
+											onclick={() => readdFavorite(favorite)}
+											disabled={addingFavoriteId !== null}
+										>
+											{#if addingFavoriteId === favorite.video_id}
+												<span class="spinner"></span>
+											{:else}
+												Add
+											{/if}
+										</button>
+									</div>
+								</div>
+							{/each}
+						</div>
+					{/if}
+				</div>
 			{/if}
 		</div>
 	{/if}
 
+	<ConfirmDialog
+		bind:open={confirmOpen}
+		title={pendingConfirm?.title ?? ''}
+		message={pendingConfirm?.message ?? ''}
+		confirmLabel={pendingConfirm?.confirmLabel ?? 'Confirm'}
+		danger={pendingConfirm?.danger ?? false}
+		onconfirm={() => {
+			const action = pendingConfirm?.action;
+			pendingConfirm = null;
+			if (action) void action();
+		}}
+		oncancel={() => (pendingConfirm = null)}
+	/>
+
 	<nav class="bottom-nav" aria-label="Guest navigation">
-		<button class:active={tab === 'home'} onclick={() => switchTab('home')}>
-			<span aria-hidden="true">🏠</span> Home
+		<button
+			class:active={tab === 'home'}
+			onclick={() => switchTab('home')}
+			aria-current={tab === 'home' ? 'page' : undefined}
+		>
+			<Icon name="home" size={19} /> Home
 		</button>
-		<button class:active={tab === 'search'} onclick={() => switchTab('search')}>
-			<span aria-hidden="true">🔎</span> Search
+		<button
+			class:active={tab === 'search'}
+			onclick={() => switchTab('search')}
+			aria-current={tab === 'search' ? 'page' : undefined}
+		>
+			<Icon name="search" size={19} /> Search
+		</button>
+		<button
+			class:active={tab === 'favorites'}
+			onclick={() => switchTab('favorites')}
+			aria-current={tab === 'favorites' ? 'page' : undefined}
+		>
+			<Icon name="star" size={19} filled={tab === 'favorites'} /> Favorites
 		</button>
 	</nav>
 </main>
 
 <style>
 	.toast {
-		margin-bottom: 0.85rem;
+		margin-bottom: 0.7rem;
 	}
 
 	.now-card .meta {
@@ -324,5 +610,23 @@
 
 	.now-card .btn-block {
 		margin-top: 0.1rem;
+	}
+
+	.favorites-card {
+		padding-bottom: 0.75rem;
+	}
+
+	.fav-item {
+		align-items: center;
+	}
+
+	.fav-item .result-actions {
+		width: 4.9rem;
+		align-items: center;
+		flex: 0 0 auto;
+	}
+
+	.fav-item .result-actions .btn {
+		width: 100%;
 	}
 </style>

@@ -13,6 +13,9 @@ def client(tmp_path):
     app_dir = tmp_path / "_app"
     app_dir.mkdir()
     (app_dir / "app.js").write_text("console.log('ok')", encoding="utf-8")
+    fonts_dir = tmp_path / "fonts"
+    fonts_dir.mkdir()
+    (fonts_dir / "test.woff2").write_bytes(b"wOF2test")
     app = create_app(FakeSearchProvider(), static_dir=tmp_path)
     with TestClient(app) as test_client:
         yield test_client
@@ -131,6 +134,80 @@ def test_health_and_room_lifecycle(client: TestClient):
     )
 
 
+def test_close_room_auth(client: TestClient):
+    created, joined = create_and_join(client)
+    code = created["code"]
+    tv_token = created["tv_token"]
+
+    assert client.delete(f"/api/rooms/{code}").status_code == 401
+    assert (
+        client.delete(f"/api/rooms/{code}", headers={"X-TV-Token": "wrong"}).status_code
+        == 401
+    )
+    assert (
+        client.delete(f"/api/rooms/{code}", headers={"X-Host-Pin": "wrong"}).status_code
+        == 401
+    )
+
+    closed = client.delete(f"/api/rooms/{code}", headers={"X-TV-Token": tv_token})
+    assert closed.status_code == 204
+
+    assert client.get(f"/api/rooms/{code}").status_code == 404
+    assert (
+        client.get(
+            f"/api/rooms/{code}/search?q=test",
+            headers={"X-Guest-Token": joined["token"]},
+        ).status_code
+        == 404
+    )
+
+    # Host PIN can also close a room.
+    host_created, host_joined = create_and_join(client)
+    host_code = host_created["code"]
+    host_pin = host_created["host_pin"]
+    assert (
+        client.delete(
+            f"/api/rooms/{host_code}", headers={"X-Host-Pin": host_pin}
+        ).status_code
+        == 204
+    )
+    assert client.get(f"/api/rooms/{host_code}").status_code == 404
+    assert (
+        client.get(
+            f"/api/rooms/{host_code}/search?q=test",
+            headers={"X-Guest-Token": host_joined["token"]},
+        ).status_code
+        == 404
+    )
+
+
+def test_suggest_endpoints(client: TestClient):
+    created, joined = create_and_join(client)
+    code = created["code"]
+    pin = created["host_pin"]
+    token = joined["token"]
+
+    assert client.get(f"/api/rooms/{code}/suggest?q=tattoo").status_code == 401
+    guest = client.get(
+        f"/api/rooms/{code}/suggest?q=tattoo", headers={"X-Guest-Token": token}
+    )
+    assert guest.status_code == 200
+    assert guest.json()["suggestions"][0] == "tattoo karaoke"
+
+    short = client.get(
+        f"/api/rooms/{code}/suggest?q=t", headers={"X-Guest-Token": token}
+    )
+    assert short.status_code == 200
+    assert short.json()["suggestions"] == []
+
+    assert client.get(f"/api/rooms/{code}/host/suggest?q=tattoo").status_code == 401
+    host = client.get(
+        f"/api/rooms/{code}/host/suggest?q=tattoo", headers={"X-Host-Pin": pin}
+    )
+    assert host.status_code == 200
+    assert "tattoo karaoke" in host.json()["suggestions"]
+
+
 def test_unknown_room_and_static_fallback(client: TestClient):
     assert client.get("/api/rooms/ZZZZZZ").status_code == 404
     assert client.post("/api/rooms/ZZZZZZ/join", json={"name": "A"}).status_code == 404
@@ -142,6 +219,10 @@ def test_unknown_room_and_static_fallback(client: TestClient):
     assert asset.status_code == 200
     assert "console.log" in asset.text
     assert asset.headers["cache-control"] == "no-cache"
+    font = client.get("/fonts/test.woff2")
+    assert font.status_code == 200
+    assert font.headers["content-type"] == "font/woff2"
+    assert font.headers["cache-control"] == "public, max-age=31536000, immutable"
     assert client.get("/_app/missing.js").status_code == 404
     assert client.get("/api/not-a-route").status_code == 404
 

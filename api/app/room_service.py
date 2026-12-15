@@ -58,7 +58,7 @@ class Song:
     owner_guest_id: str
     added_order: int
 
-    def to_item(self, can_remove: bool = False) -> QueueItem:
+    def to_item(self, can_remove: bool = False, owned_by_viewer: bool = False) -> QueueItem:
         return QueueItem(
             id=self.id,
             video_id=self.video_id,
@@ -68,6 +68,7 @@ class Song:
             duration_seconds=self.duration_seconds,
             added_by=self.added_by,
             can_remove=can_remove,
+            owned_by_viewer=owned_by_viewer,
         )
 
 
@@ -128,6 +129,7 @@ class RoomService:
         self.known_videos: dict[str, KnownVideo] = {}
         self.search_cursors: dict[str, SearchCursor] = {}
         self._search_cache: dict[str, tuple[float, SearchPage]] = {}
+        self._suggest_cache: dict[str, tuple[float, list[str]]] = {}
         self._rate_hits: dict[str, deque[float]] = defaultdict(deque)
 
     # ------------------------------------------------------------------ rooms
@@ -155,6 +157,11 @@ class RoomService:
             raise RoomError("Room not found", 404)
         return room
 
+    def close_room(self, code: str) -> Room:
+        room = self.require_room(code)
+        self.rooms.pop(room.code, None)
+        return room
+
     def require_guest(self, room: Room, token: str | None) -> Guest:
         if not token:
             raise RoomError("Join the room first", 401)
@@ -178,10 +185,22 @@ class RoomService:
         now_playing = None
         if room.now_playing is not None:
             can_remove_now = host
-            now_playing = room.now_playing.to_item(can_remove=can_remove_now)
+            now_owned = (
+                (host and room.now_playing.owner_guest_id == HOST_OWNER_ID)
+                or (guest is not None and room.now_playing.owner_guest_id == guest.id)
+            )
+            now_playing = room.now_playing.to_item(
+                can_remove=can_remove_now, owned_by_viewer=now_owned
+            )
 
         queue_items = [
-            song.to_item(can_remove=host or (guest is not None and song.owner_guest_id == guest.id))
+            song.to_item(
+                can_remove=host or (guest is not None and song.owner_guest_id == guest.id),
+                owned_by_viewer=(
+                    (host and song.owner_guest_id == HOST_OWNER_ID)
+                    or (guest is not None and song.owner_guest_id == guest.id)
+                ),
+            )
             for song in room.queue
         ]
 
@@ -341,6 +360,47 @@ class RoomService:
             limit=HOST_SEARCH_LIMIT,
         )
 
+    async def _suggest(
+        self, query: str | None, owner_key: str, *, limit: int
+    ) -> list[str]:
+        cleaned = (query or "").strip()[:60]
+        if len(cleaned) < 2:
+            return []
+        self._check_rate(owner_key, limit)
+        key = cleaned.lower()
+        now = time.time()
+        cached = self._suggest_cache.get(key)
+        if cached and cached[0] > now:
+            return cached[1]
+        try:
+            raw = await self.search_provider.suggest(cleaned)
+        except SearchUnavailable:
+            return []
+        suggestions: list[str] = []
+        seen: set[str] = set()
+        for item in raw:
+            text = str(item).strip()
+            lowered = text.lower()
+            if text and lowered not in seen:
+                seen.add(lowered)
+                suggestions.append(text)
+            if len(suggestions) >= 10:
+                break
+        self._suggest_cache[key] = (now + 60.0, suggestions)
+        return suggestions
+
+    async def guest_suggest(
+        self, room: Room, guest: Guest, query: str | None
+    ) -> list[str]:
+        return await self._suggest(
+            query, f"guest:{guest.id}:suggest", limit=60
+        )
+
+    async def host_suggest(self, room: Room, query: str | None) -> list[str]:
+        return await self._suggest(
+            query, f"host:{room.code}:suggest", limit=120
+        )
+
     def _cleanup_cursors(self) -> None:
         now = time.time()
         expired = [key for key, cursor in self.search_cursors.items() if cursor.expires_at <= now]
@@ -369,6 +429,17 @@ class RoomService:
             raise RoomError("Invalid video", 400)
         if len(room.queue) >= MAX_QUEUE:
             raise RoomError("Queue is full", 409)
+        if (
+            room.now_playing is not None
+            and room.now_playing.video_id == video_id
+            and room.now_playing.owner_guest_id == owner_guest_id
+        ):
+            raise RoomError("You already have that song playing", 409)
+        if any(
+            song.video_id == video_id and song.owner_guest_id == owner_guest_id
+            for song in room.queue
+        ):
+            raise RoomError("You already have that song queued", 409)
         known = self.known_videos.get(video_id)
         if known is None or known.expires_at <= time.time():
             raise RoomError("Search for that song again before adding it", 400)

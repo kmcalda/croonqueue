@@ -5,7 +5,8 @@ import type {
 	HostState,
 	JoinResponse,
 	RoomSnapshot,
-	SearchPageResponse
+	SearchPageResponse,
+	SuggestResponse
 } from './types';
 
 export class ApiError extends Error {
@@ -82,6 +83,22 @@ export function leaveRoom(code: string, token: string): Promise<void> {
 	);
 }
 
+export function closeRoom(code: string, tvToken: string): Promise<void> {
+	return request<void>(
+		`/api/rooms/${encodeURIComponent(code)}`,
+		{ method: 'DELETE' },
+		{ 'X-TV-Token': tvToken }
+	);
+}
+
+export function closeRoomWithHostPin(code: string, pin: string): Promise<void> {
+	return request<void>(
+		`/api/rooms/${encodeURIComponent(code)}`,
+		{ method: 'DELETE' },
+		{ 'X-Host-Pin': pin }
+	);
+}
+
 export function guestSearch(
 	code: string,
 	token: string,
@@ -96,6 +113,20 @@ export function guestSearch(
 		{},
 		{ 'X-Guest-Token': token }
 	);
+}
+
+export async function guestSuggest(
+	code: string,
+	token: string,
+	query: string
+): Promise<string[]> {
+	const params = new URLSearchParams({ q: query });
+	const response = await request<SuggestResponse>(
+		`/api/rooms/${encodeURIComponent(code)}/suggest?${params.toString()}`,
+		{},
+		{ 'X-Guest-Token': token }
+	);
+	return response.suggestions ?? [];
 }
 
 export function guestAddSong(code: string, token: string, videoId: string): Promise<RoomSnapshot> {
@@ -168,6 +199,20 @@ export function hostSearch(
 		{},
 		{ 'X-Host-Pin': pin }
 	);
+}
+
+export async function hostSuggest(
+	code: string,
+	pin: string,
+	query: string
+): Promise<string[]> {
+	const params = new URLSearchParams({ q: query });
+	const response = await request<SuggestResponse>(
+		`/api/rooms/${encodeURIComponent(code)}/host/suggest?${params.toString()}`,
+		{},
+		{ 'X-Host-Pin': pin }
+	);
+	return response.suggestions ?? [];
 }
 
 export function hostAddSong(code: string, pin: string, videoId: string): Promise<RoomSnapshot> {

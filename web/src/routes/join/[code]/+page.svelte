@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { getRoom, joinRoom } from '#lib/api';
+	import Icon from '#lib/components/Icon.svelte';
 	import type { RoomSnapshot } from '#lib/types';
 	import { getGuestToken, setGuestToken } from '#lib/session';
 
@@ -67,10 +68,13 @@
 
 <svelte:head><title>Join {code} — CroonQueue</title></svelte:head>
 
-<main class="center-screen">
+<main class="center-screen join-screen">
 	<div class="compact-card stack">
 		<div class="landing-hero">
-			<img class="logo" src="/app-logo.jpeg" alt="CroonQueue" />
+			<div class="logo-halo">
+				<img class="logo" src="/app-logo-light.png" alt="CroonQueue" />
+			</div>
+			<span class="pill pink"><Icon name="mic" size={13} /> Guest remote</span>
 			<h1>Join the party</h1>
 			<p>Room <strong class="code-text">{code}</strong></p>
 		</div>
@@ -79,17 +83,20 @@
 			<div class="card empty"><span class="spinner"></span> Checking room…</div>
 		{:else if missing}
 			<div class="card stack">
-				<div class="error-box">Room {code} was not found. It may have ended or the server restarted.</div>
-				<a class="btn btn-primary btn-block" href="/">Back to home</a>
+				<div class="error-box missing-room" role="alert">
+					<span class="missing-room-icon"><Icon name="alert" size={20} /></span>
+					<span>Room {code} was not found. It may have ended or the server restarted.</span>
+				</div>
+				<a class="btn btn-primary btn-block icon-label" href="/"><Icon name="home" size={16} /> Back to home</a>
 			</div>
 		{:else if room}
 			<div class="card stack">
 				<div class="row-wrap">
-					<span class="pill">{room.guest_count}/{room.max_guests} guests</span>
+					<span class="pill"><Icon name="users" size={13} /> {room.guest_count}/{room.max_guests} guests</span>
 					{#if room.settings.joins_locked}
-						<span class="pill red">Joins locked</span>
+						<span class="pill red"><Icon name="lock" size={13} /> Joins locked</span>
 					{:else}
-						<span class="pill green">Open</span>
+						<span class="pill green"><span class="pulse-dot"></span> Open</span>
 					{/if}
 				</div>
 				{#if room.settings.joins_locked}
@@ -106,17 +113,20 @@
 						placeholder="Display name"
 						maxlength="24"
 						autocomplete="nickname"
+						enterkeyhint="go"
 						disabled={joining || room.settings.joins_locked || room.guest_count >= room.max_guests}
 					/>
 					{#if error}
 						<div class="error-box" role="alert">{error}</div>
 					{/if}
 					<button
-						class="btn btn-primary btn-block"
+						class="btn btn-primary btn-block btn-large"
 						type="submit"
 						disabled={joining || room.settings.joins_locked || room.guest_count >= room.max_guests}
 					>
-						{#if joining}<span class="spinner"></span> Joining…{:else}Join room{/if}
+						{#if joining}<span class="spinner"></span> Joining…{:else}
+							<Icon name="mic" size={17} /> Join room
+						{/if}
 					</button>
 				</form>
 			</div>
@@ -128,5 +138,18 @@
 	.code-text {
 		letter-spacing: 0.12em;
 		color: var(--cyan);
+	}
+
+	.missing-room {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.55rem;
+	}
+
+	.missing-room-icon {
+		display: inline-flex;
+		flex: 0 0 auto;
+		margin-top: 0.1rem;
+		color: var(--yellow);
 	}
 </style>

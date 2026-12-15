@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from dataclasses import dataclass, field
@@ -14,6 +15,7 @@ logger = logging.getLogger("croonqueue.search")
 INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
 CLIENT_VERSION = "2.20241201.00.00"
 SEARCH_URL = f"https://www.youtube.com/youtubei/v1/search?key={INNERTUBE_KEY}&prettyPrint=false"
+SUGGEST_URL = "https://suggestqueries.google.com/complete/search"
 
 REQUIRED_TERMS = re.compile(
     r"karaoke|instrumental|minus[\s-]?one|backing[\s-]?track|videoke|sing[\s-]?along",
@@ -37,6 +39,8 @@ class SearchProvider(Protocol):
     async def search_page(
         self, query: str, continuation: str | None = None
     ) -> SearchPage: ...
+
+    async def suggest(self, query: str) -> list[str]: ...
 
 
 class SearchUnavailable(Exception):
@@ -326,9 +330,47 @@ class InnerTubeSearchProvider:
             raise SearchUnavailable("YouTube search failed") from exc
         return parse_search_response(payload)
 
+    async def suggest(self, query: str) -> list[str]:
+        try:
+            response = await self._http().get(
+                SUGGEST_URL,
+                params={"client": "firefox", "ds": "yt", "hl": "en", "q": query},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("YouTube suggest failed: %s", exc)
+            raise SearchUnavailable("YouTube suggest failed") from exc
+        return parse_suggest_response(payload)
+
+
+def parse_suggest_response(payload: Any) -> list[str]:
+    if not isinstance(payload, list) or len(payload) < 2:
+        return []
+    raw_suggestions = payload[1]
+    if not isinstance(raw_suggestions, list):
+        return []
+    suggestions: list[str] = []
+    seen: set[str] = set()
+    for item in raw_suggestions:
+        if not isinstance(item, str):
+            continue
+        cleaned = item.strip()
+        key = cleaned.lower()
+        if cleaned and key not in seen:
+            seen.add(key)
+            suggestions.append(cleaned)
+        if len(suggestions) >= 10:
+            break
+    return suggestions
+
 
 class FakeSearchProvider:
     """Deterministic provider for tests and offline UI work."""
+
+    async def suggest(self, query: str) -> list[str]:
+        cleaned = query.strip()
+        return [f"{cleaned} karaoke", f"{cleaned} karaoke version", f"{cleaned} instrumental"]
 
     async def search_page(
         self, query: str, continuation: str | None = None
@@ -336,7 +378,7 @@ class FakeSearchProvider:
         base = 0 if continuation is None else int(continuation)
         items = []
         for index in range(base, base + 15):
-            video_id = f"fake{index:07d}"
+            video_id = hashlib.sha1(f"{query}:{index}".encode()).hexdigest()[:11]
             items.append(
                 SearchResult(
                     video_id=video_id,

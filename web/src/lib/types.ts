@@ -12,6 +12,7 @@ export interface QueueItem {
 	duration_seconds: number;
 	added_by: string;
 	can_remove: boolean;
+	owned_by_viewer: boolean;
 }
 
 export interface RoomSnapshot {
@@ -59,6 +60,10 @@ export interface SearchResult {
 export interface SearchPageResponse {
 	results: SearchResult[];
 	next_cursor: string | null;
+}
+
+export interface SuggestResponse {
+	suggestions: string[];
 }
 
 export interface DirectMedia {

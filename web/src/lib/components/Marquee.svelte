@@ -1,0 +1,142 @@
+<script lang="ts">
+	interface Props {
+		text: string;
+		speed?: number;
+		pauseOnHover?: boolean;
+		class?: string;
+	}
+
+	let { text, speed = 42, pauseOnHover = true, class: className = '' }: Props = $props();
+
+	const GAP_PX = 48;
+	let container: HTMLSpanElement | null = $state(null);
+	let firstText: HTMLSpanElement | null = $state(null);
+	let overflowing = $state(false);
+	let distance = $state(0);
+	let duration = $state(10);
+
+	function measure() {
+		if (!container || !firstText) return;
+		const available = container.clientWidth;
+		const contentWidth = firstText.getBoundingClientRect().width;
+		if (available > 0 && contentWidth > available + 1) {
+			const total = contentWidth + GAP_PX;
+			overflowing = true;
+			distance = total;
+			duration = Math.max(4, total / Math.max(12, speed));
+		} else {
+			overflowing = false;
+			distance = 0;
+		}
+	}
+
+	$effect(() => {
+		const currentText = text;
+		const currentSpeed = speed;
+		void currentText;
+		void currentSpeed;
+		if (!container || !firstText) return;
+		measure();
+		const observer = new ResizeObserver(() => measure());
+		observer.observe(container);
+		observer.observe(firstText);
+		if (typeof document !== 'undefined' && document.fonts?.ready) {
+			void document.fonts.ready.then(() => measure());
+		}
+		return () => observer.disconnect();
+	});
+</script>
+
+<span
+	class="marquee {className}"
+	class:overflowing
+	class:pause-on-hover={pauseOnHover}
+	bind:this={container}
+>
+	<span class="sr-only">{text}</span>
+	<span
+		class="marquee-track"
+		style={`--marquee-duration: ${duration}s; --marquee-distance: -${distance}px`}
+		aria-hidden="true"
+	>
+		<span class="marquee-segment">
+			<span class="marquee-text" bind:this={firstText}>{text}</span>
+		</span>
+		{#if overflowing}
+			<span class="marquee-segment">
+				<span class="marquee-text">{text}</span>
+			</span>
+		{/if}
+	</span>
+</span>
+
+<style>
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip: rect(0, 0, 0, 0);
+		white-space: nowrap;
+		border: 0;
+	}
+
+	.marquee {
+		display: block;
+		width: 100%;
+		min-width: 0;
+		max-width: 100%;
+		overflow: hidden;
+		white-space: nowrap;
+	}
+
+	.marquee-track {
+		display: inline-flex;
+		align-items: center;
+		white-space: nowrap;
+		will-change: transform;
+	}
+
+	.marquee.overflowing .marquee-track {
+		display: flex;
+		width: max-content;
+		animation: marquee-scroll var(--marquee-duration, 10s) linear infinite;
+	}
+
+	.marquee.pause-on-hover:hover .marquee-track,
+	.marquee.pause-on-hover:focus-within .marquee-track {
+		animation-play-state: paused;
+	}
+
+	.marquee-segment {
+		display: inline-block;
+		flex: 0 0 auto;
+	}
+
+	.marquee.overflowing .marquee-segment {
+		padding-right: 48px;
+	}
+
+	.marquee-text {
+		display: inline-block;
+		white-space: nowrap;
+	}
+
+	@keyframes marquee-scroll {
+		from {
+			transform: translateX(0);
+		}
+		to {
+			transform: translateX(var(--marquee-distance, 0px));
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.marquee.overflowing .marquee-track {
+			animation: none;
+			transform: none;
+		}
+	}
+</style>

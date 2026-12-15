@@ -15,6 +15,7 @@ class QueueItem(BaseModel):
     duration_seconds: int
     added_by: str
     can_remove: bool = False
+    owned_by_viewer: bool = False
 
 
 class RoomSnapshot(BaseModel):
@@ -66,6 +67,10 @@ class SearchResult(BaseModel):
 class SearchPageResponse(BaseModel):
     results: list[SearchResult] = Field(default_factory=list)
     next_cursor: str | None = None
+
+
+class SuggestResponse(BaseModel):
+    suggestions: list[str] = Field(default_factory=list)
 
 
 class AddSongRequest(BaseModel):

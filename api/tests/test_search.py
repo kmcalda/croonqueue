@@ -3,6 +3,7 @@ from app.search import (
     is_karaoke,
     parse_duration_seconds,
     parse_search_response,
+    parse_suggest_response,
 )
 
 
@@ -14,6 +15,21 @@ def test_duration_and_karaoke_filter():
     assert is_karaoke("Minus One Love Song", "Backing Tracks")
     assert not is_karaoke("Ikaw (Karaoke Reaction)", "Reaction Guy")
     assert not is_karaoke("Regular music video", "Artist")
+
+
+def test_parse_suggest_response_filters_and_dedupes():
+    payload = [
+        "tattoo",
+        ["tattoo", "tattoo karaoke", "Tattoo Karaoke", "", 123, "tattoo jordin sparks"],
+        [],
+        {}
+    ]
+    assert parse_suggest_response(payload) == [
+        "tattoo",
+        "tattoo karaoke",
+        "tattoo jordin sparks",
+    ]
+    assert parse_suggest_response({"bad": True}) == []
 
 
 def test_build_search_query_adds_karaoke_when_missing():
