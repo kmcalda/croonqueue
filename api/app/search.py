@@ -48,6 +48,21 @@ def is_karaoke(title: str, channel: str) -> bool:
     return bool(REQUIRED_TERMS.search(haystack)) and not REJECTED_TERMS.search(haystack)
 
 
+def build_search_query(query: str) -> str:
+    """Bias plain song/artist searches toward karaoke results.
+
+    The result filter is strict, so a query like "Tattoo" would otherwise be
+    filtered down to zero because generic YouTube results rarely mention
+    karaoke in their title/channel.
+    """
+    cleaned = query.strip()
+    if not cleaned:
+        return cleaned
+    if REQUIRED_TERMS.search(cleaned):
+        return cleaned
+    return f"{cleaned} karaoke"
+
+
 def parse_duration_seconds(text: str | None) -> int:
     if not text:
         return 0
@@ -301,7 +316,7 @@ class InnerTubeSearchProvider:
         if continuation:
             body["continuation"] = continuation
         else:
-            body["query"] = query
+            body["query"] = build_search_query(query)
         try:
             response = await self._http().post(SEARCH_URL, json=body)
             response.raise_for_status()

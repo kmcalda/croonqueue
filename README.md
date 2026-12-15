@@ -127,7 +127,7 @@ Notes:
 
 ### Search
 
-- **Search is server-side** via raw InnerTube WEB requests in `api/app/search.py` and a strict karaoke filter. It needs to be verified from Render's IP before production use; the provider is isolated so it can be replaced or moved to a small Node helper if Render blocks search. Search cursor tokens are bound to a guest/host and expire after 10 minutes.
+- **Search is server-side** via raw InnerTube WEB requests in `api/app/search.py` and a strict karaoke filter. Plain song/artist queries without a karaoke term are automatically augmented with `karaoke` (e.g. `Tattoo` → `Tattoo karaoke`) before querying YouTube, so they aren't filtered down to zero results. It needs to be verified from Render's IP before production use; the provider is isolated so it can be replaced or moved to a small Node helper if Render blocks search. Search cursor tokens are bound to a guest/host and expire after 10 minutes.
 
 ## Deploying to Render
 

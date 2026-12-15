@@ -1,4 +1,9 @@
-from app.search import is_karaoke, parse_duration_seconds, parse_search_response
+from app.search import (
+    build_search_query,
+    is_karaoke,
+    parse_duration_seconds,
+    parse_search_response,
+)
 
 
 def test_duration_and_karaoke_filter():
@@ -9,6 +14,14 @@ def test_duration_and_karaoke_filter():
     assert is_karaoke("Minus One Love Song", "Backing Tracks")
     assert not is_karaoke("Ikaw (Karaoke Reaction)", "Reaction Guy")
     assert not is_karaoke("Regular music video", "Artist")
+
+
+def test_build_search_query_adds_karaoke_when_missing():
+    assert build_search_query("Tattoo") == "Tattoo karaoke"
+    assert build_search_query("tattoo by jordin sparks") == "tattoo by jordin sparks karaoke"
+    assert build_search_query("Tattoo karaoke") == "Tattoo karaoke"
+    assert build_search_query("minus one love song") == "minus one love song"
+    assert build_search_query("  ") == ""
 
 
 def _video_renderer(video_id: str, title: str, channel: str, length: str):
