@@ -1,0 +1,121 @@
+export interface RoomSettings {
+	qr_visible: boolean;
+	joins_locked: boolean;
+}
+
+export interface QueueItem {
+	id: string;
+	video_id: string;
+	title: string;
+	channel: string;
+	thumbnail_url: string;
+	duration_seconds: number;
+	added_by: string;
+	can_remove: boolean;
+}
+
+export interface RoomSnapshot {
+	code: string;
+	now_playing: QueueItem | null;
+	queue: QueueItem[];
+	settings: RoomSettings;
+	guest_count: number;
+	max_guests: number;
+	can_skip: boolean;
+	playback: string | null;
+	playback_position_ms: number;
+	playback_duration_ms: number;
+	guest_is_singing: boolean;
+	guest_songs_ahead: number | null;
+	phase: 'IDLE' | 'INTRO' | 'PLAYBACK' | 'SCORE' | 'NEXT';
+	countdown_seconds: number;
+	countdown_paused: boolean;
+	score: number | null;
+	score_stars: number | null;
+	playback_error: string | null;
+	notice: string | null;
+}
+
+export interface CreateRoomResponse {
+	code: string;
+	tv_token: string;
+	host_pin: string;
+	room: RoomSnapshot;
+}
+
+export interface JoinResponse {
+	token: string;
+	room: RoomSnapshot;
+}
+
+export interface SearchResult {
+	video_id: string;
+	title: string;
+	channel: string;
+	thumbnail_url: string;
+	duration_seconds: number;
+}
+
+export interface SearchPageResponse {
+	results: SearchResult[];
+	next_cursor: string | null;
+}
+
+export interface DirectMedia {
+	url: string;
+	mime_type: string;
+}
+
+export interface DirectStreamsResponse {
+	video_id: string;
+	title: string;
+	duration_ms: number;
+	video: DirectMedia;
+	audio: DirectMedia;
+}
+
+export interface HostState {
+	room: RoomSnapshot;
+	host_pin: string;
+	join_url: string;
+	tv_connected: boolean;
+	direct_playback: boolean;
+	browser_resolver: boolean;
+}
+
+export type HostCommandName =
+	| 'play'
+	| 'pause'
+	| 'continue'
+	| 'skip'
+	| 'stop'
+	| 'remove'
+	| 'clear_queue'
+	| 'shuffle'
+	| 'set_qr'
+	| 'set_lock'
+	| 'clear_guests'
+	| 'pause_countdown';
+
+export interface HostCommand {
+	command: HostCommandName;
+	item_id?: string | null;
+	video_id?: string | null;
+	visible?: boolean | null;
+	locked?: boolean | null;
+	paused?: boolean | null;
+}
+
+export interface WsMessage {
+	type: string;
+	room?: RoomSnapshot;
+	command?: string;
+	video_id?: string | null;
+	position_ms?: number;
+	state?: string;
+	phase?: string;
+	playback?: string;
+	message?: string;
+	error?: string;
+	[key: string]: unknown;
+}

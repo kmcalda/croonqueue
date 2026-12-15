@@ -1,0 +1,220 @@
+import type { DirectMedia, DirectStreamsResponse } from './types';
+
+const DEFAULT_INSTANCES = [
+	'https://yt.chocolatemoo53.com',
+	'https://eu.yt.chocolatemoo53.com'
+];
+const INSTANCES_LIST_URL = 'https://api.invidious.io/instances.json?sort_by=type,users';
+const RESOLVE_TTL_MS = 5 * 60 * 1000;
+const INSTANCES_TTL_MS = 60 * 60 * 1000;
+const INSTANCE_COOLDOWN_MS = 30 * 1000;
+
+interface CachedStreams {
+	expiresAt: number;
+	streams: DirectStreamsResponse;
+}
+
+interface InvidiousFormat {
+	itag?: string | number;
+	type?: string;
+	qualityLabel?: string | null;
+	height?: number | string | null;
+	bitrate?: string | number | null;
+	url?: string;
+}
+
+interface InvidiousVideo {
+	title?: string;
+	lengthSeconds?: number | string;
+	adaptiveFormats?: InvidiousFormat[];
+}
+
+let streamCache = new Map<string, CachedStreams>();
+let instanceListCache: { expiresAt: number; instances: string[] } | null = null;
+let instanceListPromise: Promise<string[]> | null = null;
+const instanceCooldowns = new Map<string, number>();
+
+async function fetchWithTimeout(
+	input: RequestInfo | URL,
+	init: RequestInit,
+	timeoutMs: number
+): Promise<Response> {
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	try {
+		return await fetch(input, { ...init, signal: controller.signal });
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+async function discoverInstances(): Promise<string[]> {
+	const now = Date.now();
+	if (instanceListCache && instanceListCache.expiresAt > now) {
+		return instanceListCache.instances;
+	}
+	if (!instanceListPromise) {
+		instanceListPromise = (async () => {
+			const discovered: string[] = [];
+			try {
+				const response = await fetchWithTimeout(
+					INSTANCES_LIST_URL,
+					{ headers: { Accept: 'application/json' } },
+					3000
+				);
+				if (response.ok) {
+					const payload: unknown = await response.json();
+					if (Array.isArray(payload)) {
+						for (const entry of payload) {
+							if (!Array.isArray(entry) || entry.length < 2) continue;
+							const info = entry[1] as Record<string, unknown> | null;
+							if (
+								!info ||
+								info.type !== 'https' ||
+								info.api !== true ||
+								info.cors !== true ||
+								typeof info.uri !== 'string'
+							) {
+								continue;
+							}
+							const uri = info.uri.replace(/\/+$/, '');
+							if (!discovered.includes(uri)) discovered.push(uri);
+						}
+					}
+				}
+			} catch {
+				// Fall back to known instances below.
+			}
+			const merged: string[] = [];
+			for (const instance of [...DEFAULT_INSTANCES, ...discovered]) {
+				if (!merged.includes(instance)) merged.push(instance);
+			}
+			instanceListCache = {
+				expiresAt: Date.now() + INSTANCES_TTL_MS,
+				instances: merged
+			};
+			return merged;
+		})().finally(() => {
+			instanceListPromise = null;
+		});
+	}
+	return instanceListPromise;
+}
+
+function isHttpUrl(value: unknown): value is string {
+	return typeof value === 'string' && (value.startsWith('https://') || value.startsWith('http://'));
+}
+
+function parseHeight(format: InvidiousFormat): number {
+	const label = String(format.qualityLabel || '');
+	const match = label.match(/(\d+)/);
+	if (match) return Number(match[1]);
+	const height = Number(format.height);
+	return Number.isFinite(height) && height > 0 ? height : 0;
+}
+
+function parseBitrate(format: InvidiousFormat): number {
+	const value = Number(format.bitrate);
+	return Number.isFinite(value) ? value : 0;
+}
+
+function mimeType(format: InvidiousFormat, fallback: string): string {
+	const raw = String(format.type || fallback);
+	return raw.split(';')[0].trim() || fallback;
+}
+
+export function parseInvidiousVideo(videoId: string, data: InvidiousVideo): DirectStreamsResponse {
+	const formats = Array.isArray(data.adaptiveFormats) ? data.adaptiveFormats : [];
+	if (formats.length === 0) {
+		throw new Error('No adaptive formats from public resolver');
+	}
+	const videoCandidates = formats.filter(
+		(format) => isHttpUrl(format.url) && String(format.type || '').startsWith('video/')
+	);
+	const audioCandidates = formats.filter(
+		(format) => isHttpUrl(format.url) && String(format.type || '').startsWith('audio/')
+	);
+	if (videoCandidates.length === 0 || audioCandidates.length === 0) {
+		throw new Error('Public resolver did not return video and audio streams');
+	}
+
+	const within720 = videoCandidates.filter((format) => {
+		const height = parseHeight(format);
+		return height === 0 || height <= 720;
+	});
+	const videoPool = within720.length > 0 ? within720 : videoCandidates;
+
+	function videoScore(format: InvidiousFormat): [number, number, number] {
+		const type = String(format.type || '').toLowerCase();
+		const h264 = type.includes('avc1') && type.includes('mp4') ? 1 : 0;
+		return [h264, parseHeight(format), parseBitrate(format)];
+	}
+
+	function audioScore(format: InvidiousFormat): [number, number] {
+		const type = String(format.type || '').toLowerCase();
+		const m4a = type.includes('audio/mp4') || type.includes('mp4a') ? 1 : 0;
+		return [m4a, parseBitrate(format)];
+	}
+
+	videoPool.sort((a, b) => {
+		const sa = videoScore(a);
+		const sb = videoScore(b);
+		return sb[0] - sa[0] || sb[1] - sa[1] || sb[2] - sa[2];
+	});
+	audioCandidates.sort((a, b) => {
+		const sa = audioScore(a);
+		const sb = audioScore(b);
+		return sb[0] - sa[0] || sb[1] - sa[1];
+	});
+	const video = videoPool[0];
+	const audio = audioCandidates[0];
+	const length = Number(data.lengthSeconds);
+	const durationMs = Number.isFinite(length) && length > 0 ? Math.round(length * 1000) : 0;
+
+	const toMedia = (format: InvidiousFormat, kind: 'video' | 'audio'): DirectMedia => ({
+		url: String(format.url),
+		mime_type: mimeType(format, kind === 'video' ? 'video/mp4' : 'audio/mp4')
+	});
+
+	return {
+		video_id: videoId,
+		title: String(data.title || ''),
+		duration_ms: durationMs,
+		video: toMedia(video, 'video'),
+		audio: toMedia(audio, 'audio')
+	};
+}
+
+export async function resolveInvidiousStreams(videoId: string): Promise<DirectStreamsResponse> {
+	const now = Date.now();
+	const cached = streamCache.get(videoId);
+	if (cached && cached.expiresAt > now) return cached.streams;
+
+	const instances = await discoverInstances();
+	const healthy = instances.filter((instance) => (instanceCooldowns.get(instance) ?? 0) <= Date.now());
+	const candidates = healthy.length > 0 ? healthy : instances;
+	let lastError: unknown = null;
+
+	for (const instance of candidates) {
+		try {
+			const response = await fetchWithTimeout(
+				`${instance}/api/v1/videos/${encodeURIComponent(videoId)}`,
+				{ headers: { Accept: 'application/json' }, cache: 'no-store' },
+				7000
+			);
+			if (!response.ok) throw new Error(`HTTP ${response.status}`);
+			const data = (await response.json()) as InvidiousVideo;
+			const streams = parseInvidiousVideo(videoId, data);
+			streamCache.set(videoId, {
+				expiresAt: Date.now() + RESOLVE_TTL_MS,
+				streams
+			});
+			instanceCooldowns.delete(instance);
+			return streams;
+		} catch (err) {
+			lastError = err;
+			instanceCooldowns.set(instance, Date.now() + INSTANCE_COOLDOWN_MS);
+		}
+	}
+	throw lastError instanceof Error ? lastError : new Error('Public resolver unavailable');
+}

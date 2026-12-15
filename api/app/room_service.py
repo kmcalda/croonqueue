@@ -1,0 +1,732 @@
+from __future__ import annotations
+
+import math
+import random
+import re
+import secrets
+import time
+import uuid
+from collections import defaultdict, deque
+from dataclasses import dataclass, field
+from typing import Any
+
+from .errors import RoomError
+from .models import (
+    HostCommand,
+    JoinResponse,
+    QueueItem,
+    RoomSettings,
+    RoomSnapshot,
+    SearchPageResponse,
+    SearchResult,
+)
+from .search import SearchPage, SearchProvider, SearchUnavailable
+
+MAX_GUESTS = 20
+MAX_SONGS_PER_GUEST = 4
+MAX_QUEUE = 100
+INTRO_SECONDS = 13
+SCORE_SECONDS = 5
+VIDEO_TTL_SECONDS = 600
+CURSOR_TTL_SECONDS = 600
+SEARCH_WINDOW_SECONDS = 60.0
+GUEST_SEARCH_LIMIT = 10
+HOST_SEARCH_LIMIT = 60
+ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+HOST_OWNER_ID = "__host__"
+COUNTDOWN_PHASES = {"INTRO", "NEXT", "SCORE"}
+PLAYBACK_PHASES = {"INTRO", "NEXT", "PLAYBACK", "SCORE"}
+
+
+@dataclass
+class Guest:
+    id: str
+    token: str
+    name: str
+
+
+@dataclass
+class Song:
+    id: str
+    video_id: str
+    title: str
+    channel: str
+    thumbnail_url: str
+    duration_seconds: int
+    added_by: str
+    owner_guest_id: str
+    added_order: int
+
+    def to_item(self, can_remove: bool = False) -> QueueItem:
+        return QueueItem(
+            id=self.id,
+            video_id=self.video_id,
+            title=self.title,
+            channel=self.channel,
+            thumbnail_url=self.thumbnail_url,
+            duration_seconds=self.duration_seconds,
+            added_by=self.added_by,
+            can_remove=can_remove,
+        )
+
+
+@dataclass
+class KnownVideo:
+    result: SearchResult
+    expires_at: float
+
+
+@dataclass
+class SearchCursor:
+    owner_id: str
+    query: str
+    continuation: str
+    expires_at: float
+
+
+@dataclass
+class Room:
+    code: str
+    host_pin: str
+    tv_token: str
+    settings: RoomSettings = field(default_factory=RoomSettings)
+    guests: dict[str, Guest] = field(default_factory=dict)  # token -> Guest
+    now_playing: Song | None = None
+    queue: list[Song] = field(default_factory=list)
+    phase: str = "IDLE"
+    playback: str = "IDLE"
+    playback_position_ms: int = 0
+    playback_duration_ms: int = 0
+    playback_error: str | None = None
+    notice: str | None = None
+    score: int | None = None
+    score_stars: int | None = None
+    countdown_total: int = 0
+    countdown_remaining: float = 0.0
+    countdown_deadline: float | None = None
+    countdown_paused: bool = False
+    last_countdown_display: int = 0
+    rotation_locked: bool = False
+    added_counter: int = 0
+    outbox: list[dict[str, Any]] = field(default_factory=list)
+    dirty: bool = False
+
+
+class RoomService:
+    def __init__(
+        self,
+        search_provider: SearchProvider,
+        *,
+        clock=time.monotonic,
+        rng: random.Random | None = None,
+    ):
+        self.search_provider = search_provider
+        self._clock = clock
+        self._rng = rng or random.Random()
+        self.rooms: dict[str, Room] = {}
+        self.known_videos: dict[str, KnownVideo] = {}
+        self.search_cursors: dict[str, SearchCursor] = {}
+        self._search_cache: dict[str, tuple[float, SearchPage]] = {}
+        self._rate_hits: dict[str, deque[float]] = defaultdict(deque)
+
+    # ------------------------------------------------------------------ rooms
+    def create_room(self) -> Room:
+        code = self._new_code()
+        room = Room(
+            code=code,
+            host_pin=f"{secrets.randbelow(1_000_000):06d}",
+            tv_token=secrets.token_urlsafe(24),
+        )
+        self.rooms[code] = room
+        return room
+
+    def _new_code(self) -> str:
+        for _ in range(1000):
+            code = "".join(secrets.choice(ROOM_CODE_ALPHABET) for _ in range(6))
+            if code not in self.rooms:
+                return code
+        raise RuntimeError("Could not allocate a room code")
+
+    def require_room(self, code: str) -> Room:
+        normalized = code.strip().upper()
+        room = self.rooms.get(normalized)
+        if room is None:
+            raise RoomError("Room not found", 404)
+        return room
+
+    def require_guest(self, room: Room, token: str | None) -> Guest:
+        if not token:
+            raise RoomError("Join the room first", 401)
+        guest = room.guests.get(token)
+        if guest is None:
+            raise RoomError("Join the room first", 401)
+        return guest
+
+    def require_host(self, room: Room, pin: str | None) -> None:
+        if not pin or not secrets.compare_digest(pin, room.host_pin):
+            raise RoomError("Host PIN required", 401)
+
+    def require_tv(self, room: Room, token: str | None) -> None:
+        if not token or not secrets.compare_digest(token, room.tv_token):
+            raise RoomError("TV session not authorized", 401)
+
+    # --------------------------------------------------------------- snapshots
+    def snapshot_for(
+        self, room: Room, guest: Guest | None = None, *, host: bool = False
+    ) -> RoomSnapshot:
+        now_playing = None
+        if room.now_playing is not None:
+            can_remove_now = host
+            now_playing = room.now_playing.to_item(can_remove=can_remove_now)
+
+        queue_items = [
+            song.to_item(can_remove=host or (guest is not None and song.owner_guest_id == guest.id))
+            for song in room.queue
+        ]
+
+        can_skip = False
+        singing = False
+        songs_ahead: int | None = None
+        if host:
+            can_skip = room.now_playing is not None and room.phase in PLAYBACK_PHASES
+        elif guest is not None and room.now_playing is not None:
+            owns_current = room.now_playing.owner_guest_id == guest.id
+            if owns_current and room.phase in PLAYBACK_PHASES:
+                can_skip = True
+                singing = room.phase in {"INTRO", "NEXT", "PLAYBACK"}
+                songs_ahead = 0
+            elif not owns_current:
+                for index, song in enumerate(room.queue):
+                    if song.owner_guest_id == guest.id:
+                        songs_ahead = index
+                        break
+
+        countdown = 0
+        if room.phase in COUNTDOWN_PHASES and room.countdown_remaining > 0:
+            countdown = max(1, math.ceil(room.countdown_remaining))
+
+        return RoomSnapshot(
+            code=room.code,
+            now_playing=now_playing,
+            queue=queue_items,
+            settings=room.settings.model_copy(deep=True),
+            guest_count=len(room.guests),
+            max_guests=MAX_GUESTS,
+            can_skip=can_skip,
+            playback=room.playback,
+            playback_position_ms=room.playback_position_ms,
+            playback_duration_ms=room.playback_duration_ms,
+            guest_is_singing=singing,
+            guest_songs_ahead=songs_ahead,
+            phase=room.phase,
+            countdown_seconds=countdown,
+            countdown_paused=room.countdown_paused,
+            score=room.score,
+            score_stars=room.score_stars,
+            playback_error=room.playback_error,
+            notice=room.notice,
+        )
+
+    # ------------------------------------------------------------------- guests
+    def join_guest(self, room: Room, requested_name: str) -> JoinResponse:
+        if room.settings.joins_locked:
+            raise RoomError("This room is locked", 403)
+        if len(room.guests) >= MAX_GUESTS:
+            raise RoomError(f"Room is full ({MAX_GUESTS} guests)", 409)
+        name = requested_name.strip()[:24]
+        if not name:
+            raise RoomError("Enter a display name", 400)
+        token = secrets.token_urlsafe(24)
+        guest = Guest(id=uuid.uuid4().hex, token=token, name=name)
+        room.guests[token] = guest
+        room.dirty = True
+        return JoinResponse(token=token, room=self.snapshot_for(room, guest))
+
+    def leave_guest(self, room: Room, guest: Guest) -> None:
+        room.guests.pop(guest.token, None)
+        room.dirty = True
+
+    def host_clear_guests(self, room: Room) -> None:
+        room.guests.clear()
+        room.dirty = True
+
+    # ------------------------------------------------------------------- search
+    def _check_rate(self, key: str, limit: int) -> None:
+        now = time.time()
+        hits = self._rate_hits[key]
+        while hits and hits[0] <= now - SEARCH_WINDOW_SECONDS:
+            hits.popleft()
+        if len(hits) >= limit:
+            raise RoomError("Too many searches. Wait a minute and try again.", 429)
+        hits.append(now)
+
+    async def search_page(
+        self,
+        room: Room,
+        owner_id: str,
+        owner_key: str,
+        query: str | None,
+        cursor: str | None,
+        *,
+        limit: int,
+    ) -> SearchPageResponse:
+        self._check_rate(owner_key, limit)
+        self._cleanup_cursors()
+
+        continuation: str | None = None
+        search_query = ""
+        if cursor:
+            saved = self.search_cursors.pop(cursor, None)
+            if (
+                saved is None
+                or saved.owner_id != owner_id
+                or saved.expires_at <= time.time()
+            ):
+                raise RoomError("Search results expired. Search again.", 410)
+            search_query = saved.query
+            continuation = saved.continuation
+        else:
+            search_query = (query or "").strip()
+            if len(search_query) < 2:
+                raise RoomError("Type at least 2 characters", 400)
+
+        cache_key = f"{search_query}|{continuation or ''}"
+        cached = self._search_cache.get(cache_key)
+        if cached and cached[0] > time.time():
+            page = cached[1]
+        else:
+            try:
+                page = await self.search_provider.search_page(search_query, continuation)
+            except SearchUnavailable as exc:
+                raise RoomError("YouTube search is unavailable right now.", 502) from exc
+            self._search_cache[cache_key] = (time.time() + 60.0, page)
+
+        now = time.time()
+        for result in page.results:
+            self.known_videos[result.video_id] = KnownVideo(result, now + VIDEO_TTL_SECONDS)
+
+        next_cursor = None
+        if page.next_token:
+            next_cursor = uuid.uuid4().hex
+            self.search_cursors[next_cursor] = SearchCursor(
+                owner_id=owner_id,
+                query=search_query,
+                continuation=page.next_token,
+                expires_at=now + CURSOR_TTL_SECONDS,
+            )
+        return SearchPageResponse(results=page.results, next_cursor=next_cursor)
+
+    async def guest_search(
+        self, room: Room, guest: Guest, query: str | None, cursor: str | None
+    ) -> SearchPageResponse:
+        return await self.search_page(
+            room,
+            guest.id,
+            f"guest:{guest.id}",
+            query,
+            cursor,
+            limit=GUEST_SEARCH_LIMIT,
+        )
+
+    async def host_search(
+        self, room: Room, query: str | None, cursor: str | None
+    ) -> SearchPageResponse:
+        return await self.search_page(
+            room,
+            f"host:{room.code}",
+            f"host:{room.code}",
+            query,
+            cursor,
+            limit=HOST_SEARCH_LIMIT,
+        )
+
+    def _cleanup_cursors(self) -> None:
+        now = time.time()
+        expired = [key for key, cursor in self.search_cursors.items() if cursor.expires_at <= now]
+        for key in expired:
+            self.search_cursors.pop(key, None)
+        expired_videos = [key for key, item in self.known_videos.items() if item.expires_at <= now]
+        for key in expired_videos:
+            self.known_videos.pop(key, None)
+        expired_cache = [key for key, (expiry, _) in self._search_cache.items() if expiry <= now]
+        for key in expired_cache:
+            self._search_cache.pop(key, None)
+
+    # -------------------------------------------------------------------- queue
+    def add_song(self, room: Room, guest: Guest, video_id: str) -> None:
+        if sum(1 for song in room.queue if song.owner_guest_id == guest.id) >= MAX_SONGS_PER_GUEST:
+            raise RoomError(f"You already have {MAX_SONGS_PER_GUEST} songs in the queue", 409)
+        self._add_song_for(room, guest.id, guest.name, video_id)
+
+    def host_add_song(self, room: Room, video_id: str) -> None:
+        self._add_song_for(room, HOST_OWNER_ID, "Host", video_id)
+
+    def _add_song_for(
+        self, room: Room, owner_guest_id: str, owner_name: str, video_id: str
+    ) -> None:
+        if not VIDEO_ID_RE.fullmatch(video_id or ""):
+            raise RoomError("Invalid video", 400)
+        if len(room.queue) >= MAX_QUEUE:
+            raise RoomError("Queue is full", 409)
+        known = self.known_videos.get(video_id)
+        if known is None or known.expires_at <= time.time():
+            raise RoomError("Search for that song again before adding it", 400)
+        result = known.result
+        room.queue.append(
+            Song(
+                id=uuid.uuid4().hex,
+                video_id=result.video_id,
+                title=result.title,
+                channel=result.channel,
+                thumbnail_url=result.thumbnail_url,
+                duration_seconds=result.duration_seconds,
+                added_by=owner_name,
+                owner_guest_id=owner_guest_id,
+                added_order=room.added_counter,
+            )
+        )
+        room.added_counter += 1
+        room.rotation_locked = False
+        self._resequence(room)
+        now = self._clock()
+        if room.now_playing is None and room.phase == "IDLE" and room.queue:
+            self._begin_song(room, "INTRO", now)
+        room.dirty = True
+
+    def _resequence(self, room: Room) -> None:
+        if room.rotation_locked or not room.queue:
+            return
+        owners: list[str] = []
+        groups: dict[str, list[Song]] = {}
+        for song in sorted(room.queue, key=lambda item: item.added_order):
+            if song.owner_guest_id not in groups:
+                groups[song.owner_guest_id] = []
+                owners.append(song.owner_guest_id)
+            groups[song.owner_guest_id].append(song)
+        resequenced: list[Song] = []
+        while any(groups[owner] for owner in owners):
+            for owner in owners:
+                for _ in range(2):
+                    if groups[owner]:
+                        resequenced.append(groups[owner].pop(0))
+        room.queue = resequenced
+
+    def remove_own_song(self, room: Room, guest: Guest, item_id: str) -> None:
+        index = next((i for i, song in enumerate(room.queue) if song.id == item_id), None)
+        if index is None:
+            raise RoomError("Song not found", 404)
+        if room.queue[index].owner_guest_id != guest.id:
+            raise RoomError("You can only remove your own songs", 403)
+        room.queue.pop(index)
+        room.rotation_locked = False
+        self._resequence(room)
+        room.dirty = True
+
+    def host_remove(self, room: Room, item_id: str) -> None:
+        if room.now_playing is not None and room.now_playing.id == item_id:
+            self._stop_to_idle(room)
+            return
+        index = next((i for i, song in enumerate(room.queue) if song.id == item_id), None)
+        if index is None:
+            raise RoomError("Song not found", 404)
+        room.queue.pop(index)
+        room.rotation_locked = False
+        self._resequence(room)
+        room.dirty = True
+
+    def host_clear_queue(self, room: Room) -> None:
+        room.queue.clear()
+        room.rotation_locked = False
+        room.dirty = True
+
+    def host_shuffle(self, room: Room) -> None:
+        if len(room.queue) > 1:
+            self._rng.shuffle(room.queue)
+        room.rotation_locked = True
+        room.dirty = True
+
+    # -------------------------------------------------------------------- phases
+    def _begin_song(self, room: Room, phase: str, now: float) -> None:
+        if not room.queue:
+            self._stop_to_idle(room)
+            return
+        song = room.queue.pop(0)
+        room.now_playing = song
+        room.phase = phase
+        room.playback = "IDLE"
+        room.playback_position_ms = 0
+        room.playback_duration_ms = max(0, song.duration_seconds * 1000)
+        room.playback_error = None
+        room.notice = None
+        room.score = None
+        room.score_stars = None
+        room.countdown_total = INTRO_SECONDS
+        room.countdown_remaining = float(INTRO_SECONDS)
+        room.countdown_deadline = now + INTRO_SECONDS
+        room.countdown_paused = False
+        room.last_countdown_display = INTRO_SECONDS
+        room.outbox.append({"type": "command", "command": "stop"})
+        room.dirty = True
+
+    def _enter_playback(self, room: Room) -> None:
+        if room.now_playing is None:
+            self._stop_to_idle(room)
+            return
+        room.phase = "PLAYBACK"
+        room.playback = "PLAYING"
+        room.playback_error = None
+        room.notice = None
+        room.countdown_remaining = 0.0
+        room.countdown_deadline = None
+        room.countdown_paused = False
+        room.countdown_total = 0
+        room.last_countdown_display = 0
+        room.playback_position_ms = 0
+        room.outbox.append(
+            {
+                "type": "command",
+                "command": "play",
+                "video_id": room.now_playing.video_id,
+                "position_ms": 0,
+            }
+        )
+        room.dirty = True
+
+    def _begin_score(self, room: Room, now: float) -> None:
+        if room.now_playing is None:
+            self._stop_to_idle(room)
+            return
+        score = self._generate_score()
+        room.phase = "SCORE"
+        room.playback = "ENDED"
+        room.playback_position_ms = room.playback_duration_ms
+        room.score = score
+        room.score_stars = 3 if score >= 85 else 2 if score >= 55 else 1
+        room.countdown_total = SCORE_SECONDS
+        room.countdown_remaining = float(SCORE_SECONDS)
+        room.countdown_deadline = now + SCORE_SECONDS
+        room.countdown_paused = False
+        room.last_countdown_display = SCORE_SECONDS
+        room.playback_error = None
+        room.outbox.append({"type": "command", "command": "stop"})
+        room.dirty = True
+
+    def _generate_score(self) -> int:
+        roll = self._rng.random()
+        if roll < 0.05:
+            return self._rng.randint(1, 29)
+        if roll < 0.15:
+            return self._rng.randint(30, 54)
+        if roll < 0.40:
+            return self._rng.randint(55, 79)
+        return self._rng.randint(80, 100)
+
+    def _advance(self, room: Room, now: float, next_phase: str) -> None:
+        if room.queue:
+            self._begin_song(room, next_phase, now)
+        else:
+            self._stop_to_idle(room)
+
+    def _stop_to_idle(self, room: Room) -> None:
+        had_song = room.now_playing is not None or room.phase != "IDLE"
+        room.now_playing = None
+        room.phase = "IDLE"
+        room.playback = "IDLE"
+        room.playback_position_ms = 0
+        room.playback_duration_ms = 0
+        room.playback_error = None
+        room.notice = None
+        room.score = None
+        room.score_stars = None
+        room.countdown_total = 0
+        room.countdown_remaining = 0.0
+        room.countdown_deadline = None
+        room.countdown_paused = False
+        room.last_countdown_display = 0
+        if had_song:
+            room.outbox.append({"type": "command", "command": "stop"})
+        room.dirty = True
+
+    def skip(self, room: Room, guest: Guest | None, now: float | None = None) -> None:
+        now = self._clock() if now is None else now
+        if room.now_playing is None or room.phase not in PLAYBACK_PHASES:
+            raise RoomError("Nothing is playing", 409)
+        if guest is not None and room.now_playing.owner_guest_id != guest.id:
+            raise RoomError("You can only skip your own song", 403)
+        self._advance(room, now, "INTRO")
+
+    def _set_countdown_paused(self, room: Room, paused: bool, now: float) -> None:
+        if room.phase not in COUNTDOWN_PHASES:
+            raise RoomError("No countdown is running", 409)
+        if room.countdown_paused == paused:
+            return
+        if paused:
+            if room.countdown_deadline is not None:
+                room.countdown_remaining = max(0.0, room.countdown_deadline - now)
+            room.countdown_deadline = None
+            room.countdown_paused = True
+        else:
+            room.countdown_paused = False
+            room.countdown_deadline = now + max(0.05, room.countdown_remaining)
+        room.dirty = True
+
+    def handle_host_command(self, room: Room, command: HostCommand, now: float | None = None) -> None:
+        now = self._clock() if now is None else now
+        name = (command.command or "").strip().lower()
+        if name == "play":
+            if room.phase == "PLAYBACK" and room.now_playing is not None:
+                room.playback = "PLAYING"
+                room.outbox.append(
+                    {
+                        "type": "command",
+                        "command": "play",
+                        "video_id": room.now_playing.video_id,
+                        "position_ms": room.playback_position_ms,
+                        "resume": True,
+                    }
+                )
+                room.dirty = True
+            elif room.phase == "IDLE" and room.now_playing is None and room.queue:
+                self._begin_song(room, "INTRO", now)
+            elif room.phase == "IDLE":
+                raise RoomError("The queue is empty", 409)
+            else:
+                raise RoomError("Playback is not ready", 409)
+        elif name == "pause":
+            if room.phase != "PLAYBACK" or room.now_playing is None:
+                raise RoomError("Nothing is playing", 409)
+            room.playback = "PAUSED"
+            room.outbox.append(
+                {
+                    "type": "command",
+                    "command": "pause",
+                    "video_id": room.now_playing.video_id,
+                    "position_ms": room.playback_position_ms,
+                }
+            )
+            room.dirty = True
+        elif name == "continue":
+            if room.phase in {"INTRO", "NEXT"}:
+                self._enter_playback(room)
+            elif room.phase == "SCORE":
+                self._advance(room, now, "NEXT")
+            elif room.phase == "PLAYBACK" and room.playback == "PAUSED":
+                self.handle_host_command(room, HostCommand(command="play"), now)
+            else:
+                raise RoomError("Nothing to continue", 409)
+        elif name == "skip":
+            self.skip(room, None, now)
+        elif name == "stop":
+            self._stop_to_idle(room)
+        elif name == "remove":
+            if not command.item_id:
+                raise RoomError("Missing song id", 400)
+            self.host_remove(room, command.item_id)
+        elif name == "clear_queue":
+            self.host_clear_queue(room)
+        elif name == "shuffle":
+            self.host_shuffle(room)
+        elif name == "set_qr":
+            if command.visible is None:
+                raise RoomError("Missing visibility value", 400)
+            room.settings.qr_visible = command.visible
+            room.dirty = True
+        elif name == "set_lock":
+            if command.locked is None:
+                raise RoomError("Missing lock value", 400)
+            room.settings.joins_locked = command.locked
+            room.dirty = True
+        elif name == "clear_guests":
+            self.host_clear_guests(room)
+        elif name == "pause_countdown":
+            paused = command.paused
+            if paused is None:
+                paused = not room.countdown_paused
+            self._set_countdown_paused(room, paused, now)
+        else:
+            raise RoomError("Unknown host command", 400)
+
+    # --------------------------------------------------------------- TV events
+    def on_player_state(self, room: Room, payload: dict[str, Any], now: float | None = None) -> None:
+        now = self._clock() if now is None else now
+        if room.phase != "PLAYBACK" or room.now_playing is None:
+            return
+        video_id = payload.get("video_id")
+        if video_id and video_id != room.now_playing.video_id:
+            return
+        raw_state = str(payload.get("state") or "").upper()
+        if raw_state in {"BUFFERING", "CUED", "UNSTARTED"}:
+            raw_state = "LOADING"
+        if raw_state == "ENDED":
+            self.on_player_ended(room, video_id, now)
+            return
+        if raw_state not in {"IDLE", "LOADING", "PLAYING", "PAUSED"}:
+            return
+        changed = room.playback != raw_state
+        room.playback = raw_state
+        position = payload.get("position_ms")
+        if isinstance(position, (int, float)):
+            position_int = max(0, int(position))
+            if position_int != room.playback_position_ms:
+                room.playback_position_ms = position_int
+                changed = True
+        duration = payload.get("duration_ms")
+        if isinstance(duration, (int, float)) and duration > 0:
+            duration_int = int(duration)
+            if duration_int != room.playback_duration_ms:
+                room.playback_duration_ms = duration_int
+                changed = True
+        if changed:
+            room.dirty = True
+
+    def on_player_ended(self, room: Room, video_id: str | None, now: float | None = None) -> None:
+        now = self._clock() if now is None else now
+        if room.phase != "PLAYBACK" or room.now_playing is None:
+            return
+        if video_id and video_id != room.now_playing.video_id:
+            return
+        room.playback = "ENDED"
+        self._begin_score(room, now)
+
+    def on_player_error(
+        self, room: Room, payload: dict[str, Any], now: float | None = None
+    ) -> None:
+        now = self._clock() if now is None else now
+        if room.now_playing is None or room.phase not in PLAYBACK_PHASES:
+            return
+        video_id = payload.get("video_id")
+        if video_id and video_id != room.now_playing.video_id:
+            return
+        title = room.now_playing.title
+        message = str(payload.get("message") or "Could not play this video")
+        room.playback = "ERROR"
+        room.playback_error = message
+        self._advance(room, now, "INTRO")
+        room.notice = f"Skipped {title}: {message}"
+        room.dirty = True
+
+    # ------------------------------------------------------------------- ticking
+    def tick(self, now: float | None = None) -> None:
+        now = self._clock() if now is None else now
+        for room in self.rooms.values():
+            self._tick_room(room, now)
+
+    def _tick_room(self, room: Room, now: float) -> None:
+        if (
+            room.phase not in COUNTDOWN_PHASES
+            or room.countdown_paused
+            or room.countdown_deadline is None
+        ):
+            return
+        remaining = max(0.0, room.countdown_deadline - now)
+        room.countdown_remaining = remaining
+        display = math.ceil(remaining)
+        if display != room.last_countdown_display:
+            room.last_countdown_display = display
+            room.dirty = True
+        if remaining <= 0:
+            if room.phase == "SCORE":
+                self._advance(room, now, "NEXT")
+            else:
+                self._enter_playback(room)

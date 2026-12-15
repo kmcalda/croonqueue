@@ -1,0 +1,471 @@
+from __future__ import annotations
+
+import asyncio
+import io
+import logging
+import os
+import re
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import qrcode
+import qrcode.image.svg
+from fastapi import FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+from .errors import RoomError
+from .models import (
+    AddSongRequest,
+    CreateRoomResponse,
+    DirectStreamsResponse,
+    HostCommand,
+    HostState,
+    JoinRequest,
+    JoinResponse,
+    RoomSnapshot,
+    SearchPageResponse,
+)
+from .playback import (
+    PlaybackResolveError,
+    PlaybackResolver,
+    browser_resolver_enabled,
+    direct_playback_enabled,
+)
+from .room_service import Guest, Room, RoomService
+from .search import InnerTubeSearchProvider, SearchProvider
+
+logger = logging.getLogger("croonqueue.main")
+VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+STATIC_DIR_DEFAULT = Path(__file__).resolve().parents[2] / "web" / "build"
+
+
+@dataclass(eq=False)
+class WsClient:
+    websocket: WebSocket
+    role: str
+    token: str | None
+    guest: Guest | None = None
+
+
+class Hub:
+    def __init__(self, service: RoomService):
+        self.service = service
+        self.connections: dict[str, set[WsClient]] = {}
+
+    def add(self, code: str, client: WsClient) -> None:
+        self.connections.setdefault(code, set()).add(client)
+
+    def remove(self, code: str, client: WsClient) -> None:
+        clients = self.connections.get(code)
+        if clients is None:
+            return
+        clients.discard(client)
+        if not clients:
+            self.connections.pop(code, None)
+
+    def tv_connected(self, code: str) -> bool:
+        clients = self.connections.get(code, set())
+        return any(client.role == "tv" for client in clients)
+
+    async def send_client(self, client: WsClient, room: Room) -> bool:
+        try:
+            if client.role == "guest":
+                guest = room.guests.get(client.token or "")
+                if guest is None:
+                    await client.websocket.close(code=4401, reason="Guest session expired")
+                    return False
+                client.guest = guest
+                snapshot = self.service.snapshot_for(room, guest)
+            elif client.role == "host":
+                snapshot = self.service.snapshot_for(room, host=True)
+            else:
+                snapshot = self.service.snapshot_for(room)
+            await client.websocket.send_json(
+                {"type": "snapshot", "room": snapshot.model_dump(mode="json")}
+            )
+            return True
+        except Exception:
+            return False
+
+    async def broadcast_room(self, code: str) -> None:
+        room = self.service.rooms.get(code)
+        clients = list(self.connections.get(code, set()))
+        if room is None:
+            for client in clients:
+                with suppress(Exception):
+                    await client.websocket.close(code=4404, reason="Room not found")
+                self.remove(code, client)
+            return
+        commands = room.outbox[:]
+        room.outbox.clear()
+        room.dirty = False
+        for client in clients:
+            ok = await self.send_client(client, room)
+            if not ok:
+                self.remove(code, client)
+                continue
+            if client.role == "tv" and commands:
+                try:
+                    for command in commands:
+                        await client.websocket.send_json(command)
+                except Exception:
+                    self.remove(code, client)
+
+
+def _guest_token(request: Request) -> str | None:
+    token = request.headers.get("x-guest-token")
+    if token:
+        return token
+    authorization = request.headers.get("authorization", "")
+    if authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    return None
+
+
+def _host_pin(request: Request) -> str | None:
+    return request.headers.get("x-host-pin") or request.query_params.get("pin")
+
+
+def _tv_token(request: Request) -> str | None:
+    return request.headers.get("x-tv-token")
+
+
+def _join_url(request: Request, code: str) -> str:
+    configured = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if configured:
+        return f"{configured}/join/{code}"
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}/join/{code}"
+
+
+def _qr_svg(data: str) -> bytes:
+    qr = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=10,
+        border=2,
+    )
+    qr.add_data(data)
+    qr.make(fit=True)
+    image = qr.make_image(image_factory=qrcode.image.svg.SvgPathImage)
+    buffer = io.BytesIO()
+    image.save(buffer)
+    return buffer.getvalue()
+
+
+def create_app(
+    search_provider: SearchProvider | None = None, static_dir: Path | str | None = None
+) -> FastAPI:
+    provider = search_provider or InnerTubeSearchProvider()
+    service = RoomService(provider)
+    hub = Hub(service)
+    resolver = PlaybackResolver()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        async def ticker() -> None:
+            while True:
+                await asyncio.sleep(0.25)
+                service.tick()
+                for code, room in list(service.rooms.items()):
+                    if room.dirty:
+                        await hub.broadcast_room(code)
+
+        task = asyncio.create_task(ticker())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            close = getattr(provider, "close", None)
+            if close is not None:
+                await close()
+
+    app = FastAPI(title="CroonQueue", lifespan=lifespan)
+    app.state.service = service
+    app.state.hub = hub
+    app.state.resolver = resolver
+
+    @app.exception_handler(RoomError)
+    async def room_error_handler(_request: Request, exc: RoomError) -> JSONResponse:
+        return JSONResponse({"error": exc.message}, status_code=exc.code)
+
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post("/api/rooms", response_model=CreateRoomResponse)
+    async def create_room() -> CreateRoomResponse:
+        room = service.create_room()
+        return CreateRoomResponse(
+            code=room.code,
+            tv_token=room.tv_token,
+            host_pin=room.host_pin,
+            room=service.snapshot_for(room),
+        )
+
+    @app.get("/api/rooms/{code}", response_model=RoomSnapshot)
+    async def get_room(code: str, request: Request) -> RoomSnapshot:
+        room = service.require_room(code)
+        token = _guest_token(request)
+        guest = service.require_guest(room, token) if token else None
+        return service.snapshot_for(room, guest)
+
+    @app.post("/api/rooms/{code}/join", response_model=JoinResponse)
+    async def join_room(code: str, body: JoinRequest) -> JoinResponse:
+        room = service.require_room(code)
+        result = service.join_guest(room, body.name)
+        await hub.broadcast_room(room.code)
+        return result
+
+    @app.delete("/api/rooms/{code}/guest", status_code=204)
+    async def leave_room(code: str, request: Request) -> Response:
+        room = service.require_room(code)
+        guest = service.require_guest(room, _guest_token(request))
+        service.leave_guest(room, guest)
+        await hub.broadcast_room(room.code)
+        return Response(status_code=204)
+
+    @app.get("/api/rooms/{code}/search", response_model=SearchPageResponse)
+    async def guest_search(
+        code: str,
+        request: Request,
+        q: str | None = Query(default=None),
+        cursor: str | None = Query(default=None),
+    ) -> SearchPageResponse:
+        room = service.require_room(code)
+        guest = service.require_guest(room, _guest_token(request))
+        return await service.guest_search(room, guest, q, cursor)
+
+    @app.post("/api/rooms/{code}/queue", response_model=RoomSnapshot)
+    async def add_guest_song(
+        code: str, body: AddSongRequest, request: Request
+    ) -> RoomSnapshot:
+        room = service.require_room(code)
+        guest = service.require_guest(room, _guest_token(request))
+        service.add_song(room, guest, body.video_id)
+        await hub.broadcast_room(room.code)
+        return service.snapshot_for(room, guest)
+
+    @app.delete("/api/rooms/{code}/queue/{item_id}", response_model=RoomSnapshot)
+    async def remove_guest_song(code: str, item_id: str, request: Request) -> RoomSnapshot:
+        room = service.require_room(code)
+        guest = service.require_guest(room, _guest_token(request))
+        service.remove_own_song(room, guest, item_id)
+        await hub.broadcast_room(room.code)
+        return service.snapshot_for(room, guest)
+
+    @app.post("/api/rooms/{code}/skip", response_model=RoomSnapshot)
+    async def guest_skip(code: str, request: Request) -> RoomSnapshot:
+        room = service.require_room(code)
+        guest = service.require_guest(room, _guest_token(request))
+        service.skip(room, guest)
+        await hub.broadcast_room(room.code)
+        return service.snapshot_for(room, guest)
+
+    @app.get("/api/rooms/{code}/qr.svg")
+    async def room_qr(code: str, request: Request) -> Response:
+        room = service.require_room(code)
+        join_url = _join_url(request, room.code)
+        return Response(
+            content=_qr_svg(join_url),
+            media_type="image/svg+xml",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/rooms/{code}/host/state", response_model=HostState)
+    async def host_state(code: str, request: Request) -> HostState:
+        room = service.require_room(code)
+        service.require_host(room, _host_pin(request))
+        return HostState(
+            room=service.snapshot_for(room, host=True),
+            host_pin=room.host_pin,
+            join_url=_join_url(request, room.code),
+            tv_connected=hub.tv_connected(room.code),
+            direct_playback=direct_playback_enabled(),
+            browser_resolver=browser_resolver_enabled(),
+        )
+
+    @app.get("/api/rooms/{code}/host/search", response_model=SearchPageResponse)
+    async def host_search(
+        code: str,
+        request: Request,
+        q: str | None = Query(default=None),
+        cursor: str | None = Query(default=None),
+    ) -> SearchPageResponse:
+        room = service.require_room(code)
+        service.require_host(room, _host_pin(request))
+        return await service.host_search(room, q, cursor)
+
+    @app.post("/api/rooms/{code}/host/queue", response_model=RoomSnapshot)
+    async def host_add_song(
+        code: str, body: AddSongRequest, request: Request
+    ) -> RoomSnapshot:
+        room = service.require_room(code)
+        service.require_host(room, _host_pin(request))
+        service.host_add_song(room, body.video_id)
+        await hub.broadcast_room(room.code)
+        return service.snapshot_for(room, host=True)
+
+    @app.post("/api/rooms/{code}/host/command", response_model=RoomSnapshot)
+    async def host_command(
+        code: str, body: HostCommand, request: Request
+    ) -> RoomSnapshot:
+        room = service.require_room(code)
+        service.require_host(room, _host_pin(request))
+        service.handle_host_command(room, body)
+        await hub.broadcast_room(room.code)
+        return service.snapshot_for(room, host=True)
+
+    @app.get("/api/rooms/{code}/tv/state", response_model=HostState)
+    async def tv_state(code: str, request: Request) -> HostState:
+        room = service.require_room(code)
+        service.require_tv(room, _tv_token(request))
+        return HostState(
+            room=service.snapshot_for(room),
+            host_pin=room.host_pin,
+            join_url=_join_url(request, room.code),
+            tv_connected=hub.tv_connected(room.code),
+            direct_playback=direct_playback_enabled(),
+            browser_resolver=browser_resolver_enabled(),
+        )
+
+    @app.get(
+        "/api/rooms/{code}/resolve/{video_id}",
+        response_model=DirectStreamsResponse,
+    )
+    async def resolve_direct_streams(
+        code: str, video_id: str, request: Request
+    ) -> DirectStreamsResponse:
+        room = service.require_room(code)
+        service.require_tv(room, _tv_token(request))
+        if not VIDEO_ID_RE.fullmatch(video_id):
+            raise RoomError("Invalid video", 400)
+        if not direct_playback_enabled():
+            raise RoomError("Direct playback is disabled", 503)
+        try:
+            return await run_in_threadpool(app.state.resolver.resolve, video_id)
+        except PlaybackResolveError as exc:
+            logger.warning("Direct playback unavailable for %s: %s", video_id, exc)
+            raise RoomError("Direct playback unavailable", 502) from exc
+
+    @app.websocket("/ws/rooms/{code}")
+    async def room_websocket(
+        websocket: WebSocket,
+        code: str,
+        role: str = Query(default="guest"),
+        token: str | None = Query(default=None),
+    ) -> None:
+        await websocket.accept()
+        try:
+            room = service.require_room(code)
+        except RoomError as exc:
+            await websocket.send_json({"type": "error", "error": exc.message})
+            await websocket.close(code=4404 if exc.code == 404 else 4400)
+            return
+
+        guest: Guest | None = None
+        try:
+            if role == "guest":
+                guest = service.require_guest(room, token)
+            elif role == "host":
+                service.require_host(room, token)
+            elif role == "tv":
+                service.require_tv(room, token)
+            else:
+                await websocket.send_json({"type": "error", "error": "Unknown role"})
+                await websocket.close(code=4400)
+                return
+        except RoomError as exc:
+            await websocket.send_json({"type": "error", "error": exc.message})
+            await websocket.close(code=4401)
+            return
+
+        client = WsClient(websocket=websocket, role=role, token=token, guest=guest)
+        hub.add(room.code, client)
+        if not await hub.send_client(client, room):
+            hub.remove(room.code, client)
+            return
+        # If this is a TV reconnecting mid-song, tell the browser to sync its player.
+        if role == "tv" and room.now_playing is not None:
+            with suppress(Exception):
+                await websocket.send_json(
+                    {
+                        "type": "sync",
+                        "phase": room.phase,
+                        "playback": room.playback,
+                        "video_id": room.now_playing.video_id,
+                        "position_ms": room.playback_position_ms,
+                    }
+                )
+        await hub.broadcast_room(room.code)
+
+        try:
+            while True:
+                data: Any = await websocket.receive_json()
+                if not isinstance(data, dict):
+                    continue
+                message_type = data.get("type")
+                if message_type == "ping":
+                    await websocket.send_json({"type": "pong"})
+                    continue
+                if role == "tv":
+                    if message_type == "player_state":
+                        service.on_player_state(room, data)
+                    elif message_type == "ended":
+                        service.on_player_ended(room, data.get("video_id"))
+                    elif message_type == "player_error":
+                        service.on_player_error(room, data)
+                    else:
+                        continue
+                    await hub.broadcast_room(room.code)
+        except WebSocketDisconnect:
+            pass
+        except Exception:
+            pass
+        finally:
+            hub.remove(room.code, client)
+
+    static_root = Path(static_dir) if static_dir is not None else STATIC_DIR_DEFAULT
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str) -> Response:
+        if full_path.startswith("api/") or full_path.startswith("ws/"):
+            return JSONResponse({"error": "Not found"}, status_code=404)
+        root = static_root.resolve()
+        if root.exists():
+            candidate = (root / full_path).resolve() if full_path else root
+            try:
+                candidate.relative_to(root)
+                inside = True
+            except ValueError:
+                inside = False
+            if inside and candidate.is_file():
+                if full_path.startswith("_app/immutable/"):
+                    headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+                else:
+                    headers = {"Cache-Control": "no-cache"}
+                return FileResponse(candidate, headers=headers)
+            if full_path.startswith("_app/") or (
+                full_path and "." in Path(full_path).name
+            ):
+                return JSONResponse({"error": "Not found"}, status_code=404)
+            for name in ("200.html", "index.html"):
+                fallback = root / name
+                if fallback.is_file():
+                    return FileResponse(fallback, headers={"Cache-Control": "no-cache"})
+        return JSONResponse(
+            {"error": "Frontend build not found. Run `npm run build` in web/."},
+            status_code=404,
+        )
+
+    return app
+
+
+app = create_app()

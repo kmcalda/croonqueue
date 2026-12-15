@@ -1,0 +1,107 @@
+from pydantic import BaseModel, Field
+
+
+class RoomSettings(BaseModel):
+    qr_visible: bool = True
+    joins_locked: bool = False
+
+
+class QueueItem(BaseModel):
+    id: str
+    video_id: str
+    title: str
+    channel: str
+    thumbnail_url: str
+    duration_seconds: int
+    added_by: str
+    can_remove: bool = False
+
+
+class RoomSnapshot(BaseModel):
+    code: str
+    now_playing: QueueItem | None = None
+    queue: list[QueueItem] = Field(default_factory=list)
+    settings: RoomSettings = Field(default_factory=RoomSettings)
+    guest_count: int = 0
+    max_guests: int = 20
+    can_skip: bool = False
+    playback: str | None = None
+    playback_position_ms: int = 0
+    playback_duration_ms: int = 0
+    guest_is_singing: bool = False
+    guest_songs_ahead: int | None = None
+    phase: str = "IDLE"
+    countdown_seconds: int = 0
+    countdown_paused: bool = False
+    score: int | None = None
+    score_stars: int | None = None
+    playback_error: str | None = None
+    notice: str | None = None
+
+
+class CreateRoomResponse(BaseModel):
+    code: str
+    tv_token: str
+    host_pin: str
+    room: RoomSnapshot
+
+
+class JoinRequest(BaseModel):
+    name: str
+
+
+class JoinResponse(BaseModel):
+    token: str
+    room: RoomSnapshot
+
+
+class SearchResult(BaseModel):
+    video_id: str
+    title: str
+    channel: str
+    thumbnail_url: str
+    duration_seconds: int
+
+
+class SearchPageResponse(BaseModel):
+    results: list[SearchResult] = Field(default_factory=list)
+    next_cursor: str | None = None
+
+
+class AddSongRequest(BaseModel):
+    video_id: str
+
+
+class HostCommand(BaseModel):
+    command: str
+    item_id: str | None = None
+    video_id: str | None = None
+    visible: bool | None = None
+    locked: bool | None = None
+    paused: bool | None = None
+
+
+class HostState(BaseModel):
+    room: RoomSnapshot
+    host_pin: str
+    join_url: str
+    tv_connected: bool = False
+    direct_playback: bool = True
+    browser_resolver: bool = True
+
+
+class DirectMedia(BaseModel):
+    url: str
+    mime_type: str
+
+
+class DirectStreamsResponse(BaseModel):
+    video_id: str
+    title: str = ""
+    duration_ms: int = 0
+    video: DirectMedia
+    audio: DirectMedia
+
+
+class ApiError(BaseModel):
+    error: str

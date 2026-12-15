@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: croonqueue
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      # Server-side yt-dlp is blocked from Render's datacenter IP. The TV still
+      # tries the public Invidious browser resolver, then falls back to IFrame.
+      - key: PLAYBACK_MODE
+        value: "iframe"

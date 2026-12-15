@@ -1,0 +1,196 @@
+import type {
+	CreateRoomResponse,
+	DirectStreamsResponse,
+	HostCommand,
+	HostState,
+	JoinResponse,
+	RoomSnapshot,
+	SearchPageResponse
+} from './types';
+
+export class ApiError extends Error {
+	status: number;
+
+	constructor(message: string, status: number) {
+		super(message);
+		this.name = 'ApiError';
+		this.status = status;
+	}
+}
+
+async function request<T>(
+	path: string,
+	options: RequestInit = {},
+	headers: Record<string, string> = {}
+): Promise<T> {
+	let response: Response;
+	try {
+		response = await fetch(path, {
+			...options,
+			headers: {
+				'Content-Type': 'application/json',
+				...headers,
+				...(options.headers as Record<string, string> | undefined)
+			}
+		});
+	} catch {
+		throw new ApiError('Network error. Check your connection and try again.', 0);
+	}
+	if (response.status === 204) {
+		return undefined as T;
+	}
+	let payload: unknown = null;
+	try {
+		payload = await response.json();
+	} catch {
+		payload = null;
+	}
+	if (!response.ok) {
+		const message =
+			payload && typeof payload === 'object' && 'error' in payload
+				? String((payload as { error: unknown }).error)
+				: `Request failed (${response.status})`;
+		throw new ApiError(message, response.status);
+	}
+	return payload as T;
+}
+
+export function createRoom(): Promise<CreateRoomResponse> {
+	return request<CreateRoomResponse>('/api/rooms', { method: 'POST' });
+}
+
+export function getRoom(code: string, guestToken?: string | null): Promise<RoomSnapshot> {
+	return request<RoomSnapshot>(
+		`/api/rooms/${encodeURIComponent(code)}`,
+		{},
+		guestToken ? { 'X-Guest-Token': guestToken } : {}
+	);
+}
+
+export function joinRoom(code: string, name: string): Promise<JoinResponse> {
+	return request<JoinResponse>(`/api/rooms/${encodeURIComponent(code)}/join`, {
+		method: 'POST',
+		body: JSON.stringify({ name })
+	});
+}
+
+export function leaveRoom(code: string, token: string): Promise<void> {
+	return request<void>(
+		`/api/rooms/${encodeURIComponent(code)}/guest`,
+		{ method: 'DELETE' },
+		{ 'X-Guest-Token': token }
+	);
+}
+
+export function guestSearch(
+	code: string,
+	token: string,
+	query: string,
+	cursor: string | null
+): Promise<SearchPageResponse> {
+	const params = new URLSearchParams();
+	if (query) params.set('q', query);
+	if (cursor) params.set('cursor', cursor);
+	return request<SearchPageResponse>(
+		`/api/rooms/${encodeURIComponent(code)}/search?${params.toString()}`,
+		{},
+		{ 'X-Guest-Token': token }
+	);
+}
+
+export function guestAddSong(code: string, token: string, videoId: string): Promise<RoomSnapshot> {
+	return request<RoomSnapshot>(
+		`/api/rooms/${encodeURIComponent(code)}/queue`,
+		{ method: 'POST', body: JSON.stringify({ video_id: videoId }) },
+		{ 'X-Guest-Token': token }
+	);
+}
+
+export function guestRemoveSong(
+	code: string,
+	token: string,
+	itemId: string
+): Promise<RoomSnapshot> {
+	return request<RoomSnapshot>(
+		`/api/rooms/${encodeURIComponent(code)}/queue/${encodeURIComponent(itemId)}`,
+		{ method: 'DELETE' },
+		{ 'X-Guest-Token': token }
+	);
+}
+
+export function guestSkip(code: string, token: string): Promise<RoomSnapshot> {
+	return request<RoomSnapshot>(
+		`/api/rooms/${encodeURIComponent(code)}/skip`,
+		{ method: 'POST' },
+		{ 'X-Guest-Token': token }
+	);
+}
+
+export function getTvState(code: string, tvToken: string): Promise<HostState> {
+	return request<HostState>(
+		`/api/rooms/${encodeURIComponent(code)}/tv/state`,
+		{},
+		{ 'X-TV-Token': tvToken }
+	);
+}
+
+export function resolveDirectStreams(
+	code: string,
+	tvToken: string,
+	videoId: string
+): Promise<DirectStreamsResponse> {
+	return request<DirectStreamsResponse>(
+		`/api/rooms/${encodeURIComponent(code)}/resolve/${encodeURIComponent(videoId)}`,
+		{},
+		{ 'X-TV-Token': tvToken }
+	);
+}
+
+export function getHostState(code: string, pin: string): Promise<HostState> {
+	return request<HostState>(
+		`/api/rooms/${encodeURIComponent(code)}/host/state`,
+		{},
+		{ 'X-Host-Pin': pin }
+	);
+}
+
+export function hostSearch(
+	code: string,
+	pin: string,
+	query: string,
+	cursor: string | null
+): Promise<SearchPageResponse> {
+	const params = new URLSearchParams();
+	if (query) params.set('q', query);
+	if (cursor) params.set('cursor', cursor);
+	return request<SearchPageResponse>(
+		`/api/rooms/${encodeURIComponent(code)}/host/search?${params.toString()}`,
+		{},
+		{ 'X-Host-Pin': pin }
+	);
+}
+
+export function hostAddSong(code: string, pin: string, videoId: string): Promise<RoomSnapshot> {
+	return request<RoomSnapshot>(
+		`/api/rooms/${encodeURIComponent(code)}/host/queue`,
+		{ method: 'POST', body: JSON.stringify({ video_id: videoId }) },
+		{ 'X-Host-Pin': pin }
+	);
+}
+
+export function hostCommand(
+	code: string,
+	pin: string,
+	command: HostCommand
+): Promise<RoomSnapshot> {
+	return request<RoomSnapshot>(
+		`/api/rooms/${encodeURIComponent(code)}/host/command`,
+		{ method: 'POST', body: JSON.stringify(command) },
+		{ 'X-Host-Pin': pin }
+	);
+}
+
+export function wsUrl(path: string): string {
+	const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+	return `${scheme}//${window.location.host}${path}`;
+}
