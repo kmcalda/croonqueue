@@ -72,8 +72,10 @@
 	let directFailureCount = 0;
 	let directSessionDisabled = false;
 	let activeResolverSource: 'server' | 'invidious' | 'piped' | null = null;
-	let directRetryDoneFor: string | null = null;
-	let iframeRetryDoneFor: string | null = null;
+	const RETRY_MAX_HEIGHTS = [480, 360];
+	let playbackAttemptVideoId: string | null = null;
+	let directRetryStep = 0;
+	let iframeRetryUsedFor: string | null = null;
 
 	const joinLink = $derived(
 		joinUrl || (typeof window !== 'undefined' ? `${window.location.origin}/join/${code}` : '')
@@ -462,9 +464,10 @@
 			return;
 		}
 		currentVideoId = videoId;
-		if (directRetryDoneFor !== videoId && iframeRetryDoneFor !== videoId) {
-			directRetryDoneFor = null;
-			iframeRetryDoneFor = null;
+		if (playbackAttemptVideoId !== videoId) {
+			playbackAttemptVideoId = videoId;
+			directRetryStep = 0;
+			iframeRetryUsedFor = null;
 		}
 		engine = 'direct';
 		errorSentFor = null;
@@ -484,7 +487,12 @@
 		videoId: string,
 		positionMs: number,
 		paused: boolean,
-		options: { force?: boolean; skipServer?: boolean; allowIframeFallback?: boolean } = {}
+		options: {
+			force?: boolean;
+			skipServer?: boolean;
+			allowIframeFallback?: boolean;
+			maxHeight?: number;
+		} = {}
 	) {
 		const allowServer =
 			!options.skipServer &&
@@ -504,7 +512,10 @@
 		}
 		if (browserResolverEnabled) {
 			try {
-				const resolved = await resolvePublicStreams(videoId, { force: options.force });
+				const resolved = await resolvePublicStreams(videoId, {
+					force: options.force,
+					maxHeight: options.maxHeight
+				});
 				if (token !== playRequestToken) return;
 				startDirectPlayback(
 					videoId,
@@ -609,8 +620,9 @@
 		stopProgress();
 		if (directPlayer) directPlayer.stop();
 		activeResolverSource = null;
-		directRetryDoneFor = null;
-		iframeRetryDoneFor = null;
+		playbackAttemptVideoId = null;
+		directRetryStep = 0;
+		iframeRetryUsedFor = null;
 		forceIframeFor = null;
 		engine = null;
 		if (player && playerReady) {
@@ -747,13 +759,9 @@
 		if (engine !== 'iframe' || !currentVideoId) return;
 		if (errorSentFor === currentVideoId) return;
 		const videoId = currentVideoId;
-		if (
-			browserResolverEnabled &&
-			iframeRetryDoneFor !== videoId &&
-			directRetryDoneFor !== videoId
-		) {
-			iframeRetryDoneFor = videoId;
-			directRetryDoneFor = videoId;
+		if (browserResolverEnabled && iframeRetryUsedFor !== videoId) {
+			iframeRetryUsedFor = videoId;
+			directRetryStep = 0;
 			const token = ++playRequestToken;
 			pendingIframePlay = null;
 			pendingPauseAfterLoad = false;
@@ -804,21 +812,19 @@
 			}
 		}
 
-		if (
-			browserResolverEnabled &&
-			directRetryDoneFor !== videoId &&
-			iframeRetryDoneFor !== videoId
-		) {
-			directRetryDoneFor = videoId;
+		if (browserResolverEnabled && directRetryStep < RETRY_MAX_HEIGHTS.length) {
+			const maxHeight = RETRY_MAX_HEIGHTS[directRetryStep];
+			directRetryStep += 1;
 			const token = ++playRequestToken;
 			void resolveAndPlayDirect(token, videoId, positionMs, false, {
 				force: true,
 				skipServer: true,
-				allowIframeFallback: true
+				maxHeight,
+				allowIframeFallback: iframeRetryUsedFor !== videoId
 			});
 			return;
 		}
-		if (iframeRetryDoneFor === videoId) {
+		if (iframeRetryUsedFor === videoId) {
 			sendPlayerError('Could not play this video');
 			return;
 		}

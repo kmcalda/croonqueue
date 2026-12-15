@@ -1,4 +1,9 @@
-import type { DirectMedia, DirectStreamsResponse, ResolvedStreamsResult } from './types';
+import type {
+	DirectMedia,
+	DirectStreamsResponse,
+	ResolveStreamsOptions,
+	ResolvedStreamsResult
+} from './types';
 
 const DEFAULT_INSTANCES = [
 	'https://yt.chocolatemoo53.com',
@@ -9,12 +14,12 @@ const RESOLVE_TTL_MS = 5 * 60 * 1000;
 const INSTANCES_TTL_MS = 60 * 60 * 1000;
 const INSTANCE_COOLDOWN_MS = 30 * 1000;
 const FETCH_TIMEOUT_MS = 5000;
-const PREFERRED_MAX_HEIGHT = 480;
-const FALLBACK_MAX_HEIGHT = 720;
+const DEFAULT_MAX_HEIGHT = 720;
 
-interface CachedStreams {
+interface CachedVideo {
 	expiresAt: number;
-	result: ResolvedStreamsResult;
+	data: InvidiousVideo;
+	instance: string;
 }
 
 interface InvidiousFormat {
@@ -32,7 +37,7 @@ interface InvidiousVideo {
 	adaptiveFormats?: InvidiousFormat[];
 }
 
-let streamCache = new Map<string, CachedStreams>();
+const streamCache = new Map<string, CachedVideo>();
 let instanceListCache: { expiresAt: number; instances: string[] } | null = null;
 let instanceListPromise: Promise<string[]> | null = null;
 const instanceCooldowns = new Map<string, number>();
@@ -120,11 +125,16 @@ function mimeType(format: InvidiousFormat, fallback: string): string {
 	return raw.split(';')[0].trim() || fallback;
 }
 
-export function parseInvidiousVideo(videoId: string, data: InvidiousVideo): DirectStreamsResponse {
+export function parseInvidiousVideo(
+	videoId: string,
+	data: InvidiousVideo,
+	options: Pick<ResolveStreamsOptions, 'maxHeight'> = {}
+): { streams: DirectStreamsResponse; height: number } {
 	const formats = Array.isArray(data.adaptiveFormats) ? data.adaptiveFormats : [];
 	if (formats.length === 0) {
 		throw new Error('No adaptive formats from public resolver');
 	}
+	const maxHeight = options.maxHeight ?? DEFAULT_MAX_HEIGHT;
 	const videoCandidates = formats.filter(
 		(format) => isHttpUrl(format.url) && String(format.type || '').startsWith('video/')
 	);
@@ -135,15 +145,11 @@ export function parseInvidiousVideo(videoId: string, data: InvidiousVideo): Dire
 		throw new Error('Public resolver did not return video and audio streams');
 	}
 
-	const within480 = videoCandidates.filter((format) => {
+	const withinCap = videoCandidates.filter((format) => {
 		const height = parseHeight(format);
-		return height === 0 || height <= PREFERRED_MAX_HEIGHT;
+		return height === 0 || height <= maxHeight;
 	});
-	const within720 = videoCandidates.filter((format) => {
-		const height = parseHeight(format);
-		return height === 0 || height <= FALLBACK_MAX_HEIGHT;
-	});
-	const videoPool = within480.length > 0 ? within480 : within720.length > 0 ? within720 : videoCandidates;
+	const videoPool = withinCap.length > 0 ? withinCap : videoCandidates;
 
 	function videoScore(format: InvidiousFormat): [number, number, number] {
 		const type = String(format.type || '').toLowerCase();
@@ -178,24 +184,42 @@ export function parseInvidiousVideo(videoId: string, data: InvidiousVideo): Dire
 	});
 
 	return {
-		video_id: videoId,
-		title: String(data.title || ''),
-		duration_ms: durationMs,
-		video: toMedia(video, 'video'),
-		audio: toMedia(audio, 'audio')
+		streams: {
+			video_id: videoId,
+			title: String(data.title || ''),
+			duration_ms: durationMs,
+			video: toMedia(video, 'video'),
+			audio: toMedia(audio, 'audio')
+		},
+		height: parseHeight(video)
+	};
+}
+
+function buildResult(
+	videoId: string,
+	cached: CachedVideo,
+	options: ResolveStreamsOptions
+): ResolvedStreamsResult {
+	const { streams, height } = parseInvidiousVideo(videoId, cached.data, options);
+	return {
+		streams,
+		provider: 'invidious',
+		instance: cached.instance,
+		height,
+		muxed: false
 	};
 }
 
 export async function resolveInvidiousStreams(
 	videoId: string,
-	options: { force?: boolean } = {}
+	options: ResolveStreamsOptions = {}
 ): Promise<ResolvedStreamsResult> {
 	const now = Date.now();
 	if (options.force) {
 		streamCache.delete(videoId);
 	} else {
 		const cached = streamCache.get(videoId);
-		if (cached && cached.expiresAt > now) return cached.result;
+		if (cached && cached.expiresAt > now) return buildResult(videoId, cached, options);
 		if (cached) streamCache.delete(videoId);
 	}
 
@@ -212,12 +236,13 @@ export async function resolveInvidiousStreams(
 			);
 			if (!response.ok) throw new Error(`HTTP ${response.status}`);
 			const data = (await response.json()) as InvidiousVideo;
-			const streams = parseInvidiousVideo(videoId, data);
-			const result: ResolvedStreamsResult = { streams, provider: 'invidious', instance };
-			streamCache.set(videoId, {
+			const cached: CachedVideo = {
 				expiresAt: Date.now() + RESOLVE_TTL_MS,
-				result
-			});
+				data,
+				instance
+			};
+			const result = buildResult(videoId, cached, options);
+			streamCache.set(videoId, cached);
 			instanceCooldowns.delete(instance);
 			return result;
 		} catch (err) {

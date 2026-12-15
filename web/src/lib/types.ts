@@ -91,10 +91,18 @@ export interface DirectStreamsResponse {
 	muxed?: boolean;
 }
 
+export interface ResolveStreamsOptions {
+	force?: boolean;
+	maxHeight?: number;
+	allowMuxed?: boolean;
+}
+
 export interface ResolvedStreamsResult {
 	streams: DirectStreamsResponse;
 	provider: 'invidious' | 'piped';
 	instance: string;
+	height: number;
+	muxed: boolean;
 }
 
 export interface HostState {

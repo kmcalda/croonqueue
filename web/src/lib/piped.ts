@@ -1,4 +1,9 @@
-import type { DirectMedia, DirectStreamsResponse, ResolvedStreamsResult } from './types';
+import type {
+	DirectMedia,
+	DirectStreamsResponse,
+	ResolveStreamsOptions,
+	ResolvedStreamsResult
+} from './types';
 
 const PIPED_INSTANCES = [
 	'https://api.piped.private.coffee',
@@ -7,12 +12,12 @@ const PIPED_INSTANCES = [
 const RESOLVE_TTL_MS = 5 * 60 * 1000;
 const INSTANCE_COOLDOWN_MS = 30 * 1000;
 const FETCH_TIMEOUT_MS = 5000;
-const PREFERRED_MAX_HEIGHT = 480;
-const FALLBACK_MAX_HEIGHT = 720;
+const DEFAULT_MAX_HEIGHT = 720;
 
-interface CachedStreams {
+interface CachedVideo {
 	expiresAt: number;
-	result: ResolvedStreamsResult;
+	data: PipedVideo;
+	instance: string;
 }
 
 interface PipedStream {
@@ -37,7 +42,7 @@ interface PipedVideo {
 	message?: string;
 }
 
-const streamCache = new Map<string, CachedStreams>();
+const streamCache = new Map<string, CachedVideo>();
 const instanceCooldowns = new Map<string, number>();
 
 async function fetchWithTimeout(
@@ -92,34 +97,33 @@ function mediaUrl(url: string, mimeType: string): DirectMedia {
 	return { url, mime_type: mimeType };
 }
 
-function pickMuxed(videoStreams: PipedStream[]): { stream: PipedStream; url: string } | null {
+function pickMuxed(
+	videoStreams: PipedStream[],
+	maxHeight: number
+): { stream: PipedStream; url: string; height: number } | null {
 	const candidates: Array<{ stream: PipedStream; url: string; height: number }> = [];
 	for (const stream of videoStreams) {
 		if (stream.videoOnly === true) continue;
 		const url = streamUrl(stream);
 		if (!url || !isMp4Video(stream, url)) continue;
-		candidates.push({ stream, url, height: parseHeight(stream) });
+		const height = parseHeight(stream);
+		if (height > 0 && height > maxHeight) continue;
+		candidates.push({ stream, url, height });
 	}
 	if (candidates.length === 0) return null;
-	const withinPreferred = candidates.filter((item) => item.height > 0 && item.height <= PREFERRED_MAX_HEIGHT);
-	const withinFallback = candidates.filter((item) => item.height > 0 && item.height <= FALLBACK_MAX_HEIGHT);
-	const pool =
-		withinPreferred.length > 0
-			? withinPreferred
-			: withinFallback.length > 0
-				? withinFallback
-				: candidates;
-	pool.sort((a, b) => {
-		const ah = a.height || 9999;
-		const bh = b.height || 9999;
-		return ah - bh;
-	});
-	const best = pool[0];
-	return { stream: best.stream, url: best.url };
+	// Muxed streams on Piped are usually 360p; prefer the highest available.
+	candidates.sort((a, b) => b.height - a.height);
+	return candidates[0];
 }
 
-export function parsePipedVideo(videoId: string, data: PipedVideo): DirectStreamsResponse {
+export function parsePipedVideo(
+	videoId: string,
+	data: PipedVideo,
+	options: Pick<ResolveStreamsOptions, 'maxHeight' | 'allowMuxed'> = {}
+): { streams: DirectStreamsResponse; height: number; muxed: boolean } {
 	if (data.error) throw new Error(`Piped resolver error: ${data.error}`);
+	const maxHeight = options.maxHeight ?? DEFAULT_MAX_HEIGHT;
+	const allowMuxed = options.allowMuxed !== false;
 	const videoStreams = Array.isArray(data.videoStreams) ? data.videoStreams : [];
 	const audioStreams = Array.isArray(data.audioStreams) ? data.audioStreams : [];
 
@@ -128,13 +132,15 @@ export function parsePipedVideo(videoId: string, data: PipedVideo): DirectStream
 		if (stream.videoOnly !== true) continue;
 		const url = streamUrl(stream);
 		if (!url || !isMp4Video(stream, url)) continue;
+		const height = parseHeight(stream);
+		if (height > 0 && height > maxHeight) continue;
 		const codec = String(stream.codec || '').toLowerCase();
 		const type = `${stream.mimeType || ''} ${stream.format || ''}`.toLowerCase();
 		const avc = codec.includes('avc') || type.includes('avc1') ? 1 : 0;
 		adaptiveVideo.push({
 			stream,
 			url,
-			height: parseHeight(stream),
+			height,
 			bitrate: parseBitrate(stream),
 			avc
 		});
@@ -152,53 +158,71 @@ export function parsePipedVideo(videoId: string, data: PipedVideo): DirectStream
 	const title = String(data.title || '');
 
 	if (adaptiveVideo.length > 0 && adaptiveAudio.length > 0) {
-		const preferred = adaptiveVideo.filter(
-			(item) => item.height === 0 || item.height <= PREFERRED_MAX_HEIGHT
-		);
-		const fallback = adaptiveVideo.filter(
-			(item) => item.height === 0 || item.height <= FALLBACK_MAX_HEIGHT
-		);
-		const pool = preferred.length > 0 ? preferred : fallback.length > 0 ? fallback : adaptiveVideo;
-		pool.sort((a, b) => b.avc - a.avc || b.height - a.height || b.bitrate - a.bitrate);
+		adaptiveVideo.sort((a, b) => b.avc - a.avc || b.height - a.height || b.bitrate - a.bitrate);
 		adaptiveAudio.sort((a, b) => b.bitrate - a.bitrate);
-		const video = pool[0];
+		const video = adaptiveVideo[0];
 		const audio = adaptiveAudio[0];
 		return {
-			video_id: videoId,
-			title,
-			duration_ms: durationMs,
-			video: mediaUrl(video.url, 'video/mp4'),
-			audio: mediaUrl(audio.url, 'audio/mp4')
+			streams: {
+				video_id: videoId,
+				title,
+				duration_ms: durationMs,
+				video: mediaUrl(video.url, 'video/mp4'),
+				audio: mediaUrl(audio.url, 'audio/mp4')
+			},
+			height: video.height,
+			muxed: false
 		};
 	}
 
-	const muxed = pickMuxed(videoStreams);
-	if (muxed) {
-		return {
-			video_id: videoId,
-			title,
-			duration_ms: durationMs,
-			video: mediaUrl(muxed.url, 'video/mp4'),
-			audio: mediaUrl(muxed.url, 'audio/mp4'),
-			muxed: true
-		};
+	if (allowMuxed) {
+		const muxed = pickMuxed(videoStreams, maxHeight);
+		if (muxed) {
+			return {
+				streams: {
+					video_id: videoId,
+					title,
+					duration_ms: durationMs,
+					video: mediaUrl(muxed.url, 'video/mp4'),
+					audio: mediaUrl(muxed.url, 'audio/mp4'),
+					muxed: true
+				},
+				height: muxed.height,
+				muxed: true
+			};
+		}
 	}
 
 	throw new Error('Piped resolver did not return playable MP4 streams');
 }
 
+function buildResult(
+	videoId: string,
+	cached: CachedVideo,
+	options: ResolveStreamsOptions
+): ResolvedStreamsResult {
+	const { streams, height, muxed } = parsePipedVideo(videoId, cached.data, options);
+	return {
+		streams,
+		provider: 'piped',
+		instance: cached.instance,
+		height,
+		muxed
+	};
+}
+
 export async function resolvePipedStreams(
 	videoId: string,
-	options: { force?: boolean } = {}
+	options: ResolveStreamsOptions = {}
 ): Promise<ResolvedStreamsResult> {
 	const now = Date.now();
 	if (options.force) {
 		streamCache.delete(videoId);
 	} else {
 		const cached = streamCache.get(videoId);
-		if (cached && cached.expiresAt > now) return cached.result;
+		if (cached && cached.expiresAt > now) return buildResult(videoId, cached, options);
+		if (cached) streamCache.delete(videoId);
 	}
-	if (cachedExpired(videoId, now)) streamCache.delete(videoId);
 
 	const healthy = PIPED_INSTANCES.filter(
 		(instance) => (instanceCooldowns.get(instance) ?? 0) <= Date.now()
@@ -214,9 +238,13 @@ export async function resolvePipedStreams(
 			);
 			if (!response.ok) throw new Error(`HTTP ${response.status}`);
 			const data = (await response.json()) as PipedVideo;
-			const streams = parsePipedVideo(videoId, data);
-			const result: ResolvedStreamsResult = { streams, provider: 'piped', instance };
-			streamCache.set(videoId, { expiresAt: Date.now() + RESOLVE_TTL_MS, result });
+			const cached: CachedVideo = {
+				expiresAt: Date.now() + RESOLVE_TTL_MS,
+				data,
+				instance
+			};
+			const result = buildResult(videoId, cached, options);
+			streamCache.set(videoId, cached);
 			instanceCooldowns.delete(instance);
 			return result;
 		} catch (error) {
@@ -230,9 +258,4 @@ export async function resolvePipedStreams(
 	} catch {
 		throw new Error('Public Piped resolver unavailable');
 	}
-}
-
-function cachedExpired(videoId: string, now: number): boolean {
-	const cached = streamCache.get(videoId);
-	return Boolean(cached && cached.expiresAt <= now);
 }
