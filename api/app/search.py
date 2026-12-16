@@ -16,6 +16,8 @@ INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
 CLIENT_VERSION = "2.20241201.00.00"
 SEARCH_URL = f"https://www.youtube.com/youtubei/v1/search?key={INNERTUBE_KEY}&prettyPrint=false"
 SUGGEST_URL = "https://suggestqueries.google.com/complete/search"
+SEARCH_LANGUAGE = "en"
+SEARCH_REGION = "PH"
 
 REQUIRED_TERMS = re.compile(
     r"karaoke|instrumental|minus[\s-]?one|backing[\s-]?track|videoke|sing[\s-]?along",
@@ -356,8 +358,8 @@ class InnerTubeSearchProvider:
                 "client": {
                     "clientName": "WEB",
                     "clientVersion": CLIENT_VERSION,
-                    "hl": "en",
-                    "gl": "US",
+                    "hl": SEARCH_LANGUAGE,
+                    "gl": SEARCH_REGION,
                 }
             }
         }
@@ -378,7 +380,13 @@ class InnerTubeSearchProvider:
         try:
             response = await self._http().get(
                 SUGGEST_URL,
-                params={"client": "firefox", "ds": "yt", "hl": "en", "q": query},
+                params={
+                    "client": "firefox",
+                    "ds": "yt",
+                    "hl": SEARCH_LANGUAGE,
+                    "gl": SEARCH_REGION.lower(),
+                    "q": query,
+                },
             )
             response.raise_for_status()
             payload = response.json()

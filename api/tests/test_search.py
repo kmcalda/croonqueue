@@ -1,4 +1,7 @@
+import asyncio
+
 from app.search import (
+    InnerTubeSearchProvider,
     build_search_query,
     is_karaoke,
     is_lyrics,
@@ -17,6 +20,40 @@ def test_duration_and_karaoke_filter():
     assert is_karaoke("Minus One Love Song", "Backing Tracks")
     assert not is_karaoke("Ikaw (Karaoke Reaction)", "Reaction Guy")
     assert not is_karaoke("Regular music video", "Artist")
+
+
+def test_innertube_requests_are_philippines_localized():
+    requests: list[tuple[str, dict]] = []
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {}
+
+    class FakeHttp:
+        async def post(self, url: str, json: dict | None = None) -> FakeResponse:
+            requests.append(("post", json or {}))
+            return FakeResponse()
+
+        async def get(self, url: str, params: dict | None = None) -> FakeResponse:
+            requests.append(("get", params or {}))
+            return FakeResponse()
+
+    provider = InnerTubeSearchProvider()
+    provider._client = FakeHttp()  # type: ignore[assignment]
+    asyncio.run(provider.search_page("tattoo"))
+    asyncio.run(provider.suggest("tattoo"))
+
+    _, search_body = requests[0]
+    client_context = search_body["context"]["client"]
+    assert client_context["hl"] == "en"
+    assert client_context["gl"] == "PH"
+
+    _, suggest_params = requests[1]
+    assert suggest_params["hl"] == "en"
+    assert suggest_params["gl"] == "ph"
 
 
 def test_parse_suggest_response_filters_and_dedupes():

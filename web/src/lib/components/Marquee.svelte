@@ -4,9 +4,16 @@
 		speed?: number;
 		pauseOnHover?: boolean;
 		class?: string;
+		always?: boolean;
 	}
 
-	let { text, speed = 42, pauseOnHover = true, class: className = '' }: Props = $props();
+	let {
+		text,
+		speed = 42,
+		pauseOnHover = true,
+		class: className = '',
+		always = false
+	}: Props = $props();
 
 	const GAP_PX = 48;
 	let container: HTMLSpanElement | null = $state(null);
@@ -14,27 +21,37 @@
 	let overflowing = $state(false);
 	let distance = $state(0);
 	let duration = $state(10);
+	let extraCopies = $state<string[]>([]);
 
 	function measure() {
 		if (!container || !firstText) return;
 		const available = container.clientWidth;
 		const contentWidth = firstText.getBoundingClientRect().width;
-		if (available > 0 && contentWidth > available + 1) {
+		const shouldScroll =
+			contentWidth > 0 && (always || (available > 0 && contentWidth > available + 1));
+		if (shouldScroll) {
 			const total = contentWidth + GAP_PX;
+			const copies = always
+				? Math.max(2, Math.ceil((available + total) / total))
+				: 2;
 			overflowing = true;
 			distance = total;
 			duration = Math.max(4, total / Math.max(12, speed));
+			extraCopies = Array.from({ length: copies - 1 }, (_, index) => String(index));
 		} else {
 			overflowing = false;
 			distance = 0;
+			extraCopies = [];
 		}
 	}
 
 	$effect(() => {
 		const currentText = text;
 		const currentSpeed = speed;
+		const currentAlways = always;
 		void currentText;
 		void currentSpeed;
+		void currentAlways;
 		if (!container || !firstText) return;
 		measure();
 		const observer = new ResizeObserver(() => measure());
@@ -62,11 +79,11 @@
 		<span class="marquee-segment">
 			<span class="marquee-text" bind:this={firstText}>{text}</span>
 		</span>
-		{#if overflowing}
+		{#each extraCopies as key (key)}
 			<span class="marquee-segment">
 				<span class="marquee-text">{text}</span>
 			</span>
-		{/if}
+		{/each}
 	</span>
 </span>
 

@@ -85,6 +85,9 @@
 	let activeResolverSource: 'server' | 'invidious' | 'piped' | null = null;
 	let activeResolverRelayed = false;
 	const RETRY_MAX_HEIGHTS = [480, 360];
+	const LOW_BUFFER_THRESHOLD_SECONDS = 3.5;
+	const LOW_BUFFER_TICKS_REQUIRED = 2;
+	let lowBufferTicks = 0;
 	let requestMaxHeight = 720;
 	let playbackAttemptVideoId: string | null = null;
 	let directRetryStep = 0;
@@ -97,6 +100,9 @@
 	let activityToasts = $state<ActivityEvent[]>([]);
 	const activityTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	let countdownHold = $state(false);
+	let countdownExiting = $state(false);
+	let countdownExitTimer: ReturnType<typeof setTimeout> | null = null;
+	let countdownPlayTimer: ReturnType<typeof setTimeout> | null = null;
 	let heldCountdownLabel = $state<'First singer' | 'Next singer'>('First singer');
 
 	const joinLink = $derived(
@@ -107,13 +113,20 @@
 	);
 	const showWaiting = $derived(!!room && room.phase === 'IDLE');
 	const showCountdownHold = $derived(!!room && room.phase === 'PLAYBACK' && countdownHold);
+	const showCountdownExit = $derived(!!room && room.phase === 'PLAYBACK' && countdownExiting);
 	const showIntro = $derived(
-		!!room && (room.phase === 'INTRO' || room.phase === 'NEXT' || showCountdownHold)
+		!!room &&
+			(room.phase === 'INTRO' ||
+				room.phase === 'NEXT' ||
+				showCountdownHold ||
+				showCountdownExit)
 	);
 	const showScore = $derived(!!room && room.phase === 'SCORE');
 	const scoreFinal = $derived(room?.score ?? 0);
 	const scoreSongKey = $derived(room?.now_playing?.id ?? room?.now_playing?.video_id ?? '');
 	const showPlayback = $derived(!!room && room.phase === 'PLAYBACK' && !showCountdownHold);
+	const showIframeLayer = $derived(!!room && engine === 'iframe' && room.phase === 'PLAYBACK');
+	const showDirectLayer = $derived(!!room && engine === 'direct' && room.phase === 'PLAYBACK');
 	const countdownTotal = $derived(Math.max(1, room?.countdown_total ?? 13));
 	const countdownProgress = $derived(
 		Math.min(1, Math.max(0, (room?.countdown_seconds ?? 0) / countdownTotal))
@@ -271,6 +284,7 @@
 			document.removeEventListener('fullscreenchange', syncFullscreen);
 			document.removeEventListener('webkitfullscreenchange', syncFullscreen);
 			if (localNoticeTimer) clearTimeout(localNoticeTimer);
+			clearCountdownExit();
 			clearActivityToasts();
 			if (directPlayer) {
 				directPlayer.destroy();
@@ -292,6 +306,48 @@
 			clearTimeout(hudTimer);
 			hudTimer = null;
 		}
+	}
+
+	function clearCountdownPlayTimer() {
+		if (countdownPlayTimer) {
+			clearTimeout(countdownPlayTimer);
+			countdownPlayTimer = null;
+		}
+	}
+
+	function clearCountdownExit() {
+		clearCountdownPlayTimer();
+		if (countdownExitTimer) {
+			clearTimeout(countdownExitTimer);
+			countdownExitTimer = null;
+		}
+		countdownExiting = false;
+	}
+
+	function notePlaybackPlaying() {
+		if (!countdownHold || countdownExiting || countdownPlayTimer) return;
+		countdownPlayTimer = setTimeout(() => {
+			countdownPlayTimer = null;
+			releaseCountdownHold();
+		}, 2000);
+	}
+
+	function releaseCountdownHold() {
+		if (!countdownHold) return;
+		countdownHold = false;
+		const reduced =
+			typeof window !== 'undefined' &&
+			window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		if (reduced) {
+			clearCountdownExit();
+			return;
+		}
+		clearCountdownExit();
+		countdownExiting = true;
+		countdownExitTimer = setTimeout(() => {
+			countdownExitTimer = null;
+			countdownExiting = false;
+		}, 430);
 	}
 
 	function scheduleHudHide() {
@@ -324,6 +380,11 @@
 
 	function closeRoomMenu() {
 		if (roomMenuDialog?.open) roomMenuDialog.close();
+	}
+
+	function playQueuedFromMenu() {
+		closeRoomMenu();
+		void runPlayerCommand('play');
 	}
 
 	function leaveTvRoom() {
@@ -490,9 +551,11 @@
 				next.phase === 'PLAYBACK'
 			) {
 				heldCountdownLabel = previousPhase === 'INTRO' ? 'First singer' : 'Next singer';
+				clearCountdownExit();
 				countdownHold = true;
 			} else if (next.phase !== 'PLAYBACK') {
 				countdownHold = false;
+				clearCountdownExit();
 			}
 			if (next.phase !== 'PLAYBACK') {
 				stopProgress();
@@ -524,6 +587,8 @@
 			playVideo(videoId, Number(message.position_ms || 0), Boolean(message.resume), false);
 		} else if (command === 'pause') {
 			countdownHold = false;
+			clearCountdownExit();
+			lowBufferTicks = 0;
 			if (engine === 'direct' && directPlayer) {
 				directPlayer.pause();
 				return;
@@ -558,6 +623,7 @@
 		if (playbackAttemptVideoId !== videoId) {
 			playbackAttemptVideoId = videoId;
 			directRetryStep = 0;
+			lowBufferTicks = 0;
 			iframeRetryUsedFor = null;
 			relayRetryAttemptedFor = null;
 			requestMaxHeight = 720;
@@ -676,6 +742,7 @@
 		activeResolverRelayed = relayed;
 		engine = 'direct';
 		currentVideoId = videoId;
+		lowBufferTicks = 0;
 		directPlayer.load(videoId, streams, positionMs / 1000, paused);
 		startProgress();
 	}
@@ -686,15 +753,13 @@
 	}
 
 	function fallbackToIframe(videoId: string, positionMs: number, paused: boolean) {
-		if (directPlaybackEnabled || browserResolverEnabled) {
-			showLocalNotice('Ad-free playback unavailable — using YouTube player');
-		}
 		forceIframeFor = videoId;
 		activeResolverSource = null;
 		activeResolverRelayed = false;
 		if (directPlayer) directPlayer.stop();
 		engine = 'iframe';
 		currentVideoId = videoId;
+		lowBufferTicks = 0;
 		playWithIframe(videoId, positionMs, false, paused);
 	}
 
@@ -707,6 +772,7 @@
 		if (directPlayer) directPlayer.stop();
 		engine = 'iframe';
 		currentVideoId = videoId;
+		lowBufferTicks = 0;
 		if (!player || !playerReady) {
 			pendingIframePlay = { videoId, positionMs, resume, paused };
 			initPlayer();
@@ -745,6 +811,7 @@
 		errorSentFor = null;
 		endedSentFor = null;
 		stopProgress();
+		lowBufferTicks = 0;
 		if (directPlayer) directPlayer.stop();
 		activeResolverSource = null;
 		activeResolverRelayed = false;
@@ -763,6 +830,7 @@
 			}
 		}
 		countdownHold = false;
+		clearCountdownExit();
 	}
 
 	function stateName(raw: number): string {
@@ -804,7 +872,7 @@
 			return;
 		}
 		if (state === 1) {
-			countdownHold = false;
+			notePlaybackPlaying();
 			reportState('PLAYING');
 		} else if (state === 2) reportState('PAUSED');
 		else if (state === 3 || state === 5 || state === -1) reportState('LOADING');
@@ -845,6 +913,49 @@
 		});
 	}
 
+	function monitorDirectBuffer(): boolean {
+		if (!directPlayer || !currentVideoId || engine !== 'direct') return false;
+		if (currentPhase !== 'PLAYBACK') {
+			lowBufferTicks = 0;
+			return false;
+		}
+		if (room?.playback === 'PAUSED' || !directPlayer.hasStartedPlayback()) {
+			lowBufferTicks = 0;
+			return false;
+		}
+		const state = directPlayer.getState();
+		const ahead = directPlayer.getBufferAheadSeconds();
+		const lowBuffer =
+			state === 'LOADING' || (ahead > 0 && ahead < LOW_BUFFER_THRESHOLD_SECONDS);
+		if (!lowBuffer) {
+			lowBufferTicks = 0;
+			return false;
+		}
+		lowBufferTicks += 1;
+		if (lowBufferTicks < LOW_BUFFER_TICKS_REQUIRED) return false;
+		lowBufferTicks = 0;
+		if (!browserResolverEnabled || directRetryStep >= RETRY_MAX_HEIGHTS.length) {
+			return false;
+		}
+		const videoId = currentVideoId;
+		const positionMs = directPlayer.getPositionMs();
+		const maxHeight = RETRY_MAX_HEIGHTS[directRetryStep];
+		directRetryStep += 1;
+		relayRetryAttemptedFor = videoId;
+		const token = ++playRequestToken;
+		clearCountdownPlayTimer();
+		stopProgress();
+		directPlayer.stop();
+		void resolveAndPlayDirect(token, videoId, positionMs, false, {
+			force: true,
+			skipServer: true,
+			maxHeight,
+			preferRelay: publicRelayEnabled && Boolean(tvToken),
+			allowIframeFallback: iframeRetryUsedFor !== videoId
+		});
+		return true;
+	}
+
 	function startProgress() {
 		stopProgress();
 		progressTimer = setInterval(() => {
@@ -855,6 +966,7 @@
 			}
 			if (engine === 'direct') {
 				if (!directPlayer) return;
+				if (monitorDirectBuffer()) return;
 				reportState();
 				return;
 			}
@@ -891,6 +1003,7 @@
 	function onPlayerError(codeValue: number) {
 		if (engine !== 'iframe' || !currentVideoId) return;
 		if (errorSentFor === currentVideoId) return;
+		clearCountdownPlayTimer();
 		const videoId = currentVideoId;
 		if (browserResolverEnabled && iframeRetryUsedFor !== videoId) {
 			iframeRetryUsedFor = videoId;
@@ -923,7 +1036,7 @@
 		if (engine !== 'direct' || !currentVideoId) return;
 		if (state === 'PLAYING') {
 			directFailureCount = 0;
-			countdownHold = false;
+			notePlaybackPlaying();
 		}
 		reportState(state);
 	}
@@ -938,6 +1051,7 @@
 
 	function handleDirectError(videoId: string, _message: string) {
 		if (engine !== 'direct' || currentVideoId !== videoId) return;
+		clearCountdownPlayTimer();
 		const positionMs = directPlayer?.getPositionMs() ?? 0;
 		if (activeResolverSource === 'server') noteDirectFailure();
 		if (directPlayer) {
@@ -1134,15 +1248,19 @@
 <svelte:head><title>{code} · CroonQueue TV</title></svelte:head>
 
 <div class="tv-page" class:idle={!room || showWaiting} class:end-panel-open={showEndPanel}>
-	<div class="tv-player-layer" class:engine-hidden={engine === 'direct' || !room || showWaiting}>
+	<div class="tv-player-layer" class:engine-hidden={!showIframeLayer}>
 		<div id="yt-player"></div>
 	</div>
-	<div class="tv-direct-layer" class:active={engine === 'direct' && !showWaiting && !!room}>
+	<div class="tv-direct-layer" class:active={showDirectLayer}>
 		<div id="direct-player"></div>
 	</div>
 
 	{#if room && (showIntro || showScore)}
-		<div class="tv-overlay" class:score-overlay={showScore}>
+		<div
+			class="tv-overlay"
+			class:score-overlay={showScore}
+			class:countdown-exiting={showCountdownExit}
+		>
 			{#if showScore}
 				<div class="tv-score-stage">
 					<div class="tv-score-topbar">
@@ -1227,7 +1345,7 @@
 							<div class="tv-stage-singer">
 								<img class="tv-stage-mic" src="/requester-mic.svg" alt="" />
 								<span>
-									{showCountdownHold
+									{showCountdownHold || showCountdownExit
 										? heldCountdownLabel
 										: room.phase === 'INTRO'
 											? 'First singer'
@@ -1246,7 +1364,11 @@
 								{/if}
 							</div>
 							<div class="tv-stage-info">
-								<div class="tv-countdown-wrap" class:paused={room.countdown_paused}>
+								<div
+									class="tv-countdown-wrap"
+									class:paused={room.countdown_paused}
+									class:starting={showCountdownHold}
+								>
 									<svg class="tv-countdown-svg" viewBox="0 0 120 120" aria-hidden="true">
 										<defs>
 											<linearGradient
@@ -1273,7 +1395,9 @@
 									{#key room.countdown_seconds}
 										<span class="tv-countdown-number">{room.countdown_seconds}</span>
 									{/key}
-									<span class="tv-countdown-label">{showCountdownHold ? 'starting' : 'seconds'}</span>
+									<span class="tv-countdown-label">
+										{showCountdownHold || showCountdownExit ? 'starting' : 'seconds'}
+									</span>
 								</div>
 								<div class="tv-song-title">
 									<Marquee text={room.now_playing?.title ?? ''} speed={65} />
@@ -1402,17 +1526,6 @@
 				<Icon name="stop" size={15} />
 				<span>Stop</span>
 			</button>
-			{#if !isFullscreen}
-				<button
-					type="button"
-					class="tv-control-btn"
-					onclick={toggleFullscreen}
-					aria-label="Enter full screen"
-				>
-					<Icon name="fullscreen" size={16} />
-					<span>Full screen</span>
-				</button>
-			{/if}
 		</div>
 	{/if}
 
@@ -1434,7 +1547,36 @@
 							</a>
 							<span class="pill pink">Karaoke room</span>
 						</div>
-						<div class="tv-title">Scan. Pick a song.<br />Start singing.</div>
+						{#if room.queue.length > 0}
+							<div class="card tv-queue-ready">
+								<div class="tv-queue-ready-head">
+									<div class="tv-queue-ready-title">Queue ready</div>
+									<span class="pill">{room.queue.length}</span>
+								</div>
+								<div class="tv-upnext-list">
+									{#each room.queue.slice(0, 4) as item (item.id)}
+										<div class="tv-upnext-item">
+											<img src={item.thumbnail_url} alt="" />
+											<div class="name"><Marquee text={item.title} speed={30} always /></div>
+										</div>
+									{/each}
+								</div>
+								{#if room.queue.length > 4}
+									<div class="tiny muted">+{room.queue.length - 4} more in the queue</div>
+								{/if}
+								<button
+									type="button"
+									class="btn btn-primary btn-block icon-label"
+									style="margin-top: 0.2rem"
+									onclick={() => runPlayerCommand('play')}
+									disabled={tvBusy || !hostPin}
+								>
+									<Icon name="play" size={16} /> Play queued songs
+								</button>
+							</div>
+						{:else}
+							<div class="tv-title">Scan. Pick a song.<br />Start singing.</div>
+						{/if}
 						<div class="stack" style="gap: 0.35rem">
 							<span class="eyebrow">Room code</span>
 							<button class="tv-code code-button" onclick={copyCode} title="Copy room code">
@@ -1455,20 +1597,6 @@
 						<div class="small muted">
 							Host panel: {hostPanelLink}
 						</div>
-						{#if room.queue.length > 0}
-							<div class="card" style="padding: 0.75rem 0.9rem">
-								<div class="card-title" style="margin-bottom: 0.35rem">
-									<span class="small">Queue ready</span>
-									<span class="pill">{room.queue.length}</span>
-								</div>
-								{#each room.queue.slice(0, 4) as item (item.id)}
-									<div class="tv-upnext-item" style="margin-top: 0.35rem">
-										<img src={item.thumbnail_url} alt="" />
-										<div class="name"><Marquee text={item.title} speed={30} /></div>
-									</div>
-								{/each}
-							</div>
-						{/if}
 					</div>
 					<div class="tv-qr-card">
 						{#if room.settings.qr_visible}
@@ -1504,19 +1632,15 @@
 
 	{#if !fatal}
 		<div class="tv-corner-actions">
-			{#if !room || showWaiting}
-				{#if !isFullscreen}
-					<button
-						type="button"
-						class="tv-icon-btn"
-						onclick={toggleFullscreen}
-						aria-label="Enter full screen"
-						title="Enter full screen"
-					>
-						<Icon name="fullscreen" size={18} />
-					</button>
-				{/if}
-			{/if}
+			<button
+				type="button"
+				class="tv-icon-btn"
+				onclick={toggleFullscreen}
+				aria-label={isFullscreen ? 'Exit full screen' : 'Enter full screen'}
+				title={isFullscreen ? 'Exit full screen' : 'Enter full screen'}
+			>
+				<Icon name={isFullscreen ? 'fullscreen-exit' : 'fullscreen'} size={18} />
+			</button>
 			{#if room}
 				<button
 					type="button"
@@ -1547,6 +1671,17 @@
 				<div class="eyebrow">Room {room?.code ?? ''}</div>
 				<h2 id="tv-room-dialog-title">TV room options</h2>
 			</div>
+			{#if room && room.phase === 'IDLE' && room.queue.length > 0}
+				<button
+					type="button"
+					class="btn btn-primary btn-block icon-label"
+					onclick={playQueuedFromMenu}
+					disabled={tvBusy || !hostPin}
+				>
+					<Icon name="play" size={16} /> Play queued songs
+				</button>
+				<div class="small muted">Starts the first queued song.</div>
+			{/if}
 			<button type="button" class="btn btn-block icon-label" onclick={leaveTvRoom}>
 				<Icon name="logout" size={16} /> Leave TV room
 			</button>
@@ -1658,5 +1793,95 @@
 		align-items: center;
 		justify-content: center;
 		padding: 1.5rem;
+	}
+
+	.tv-overlay.countdown-exiting {
+		pointer-events: none;
+		animation: countdown-overlay-out 0.43s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+	}
+
+	.tv-overlay.countdown-exiting .tv-stage-card {
+		animation: countdown-card-out 0.43s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+	}
+
+	.tv-countdown-wrap.starting .tv-countdown-label {
+		animation: countdown-starting-pulse 1.1s ease-in-out infinite;
+	}
+
+	@keyframes countdown-overlay-out {
+		from {
+			opacity: 1;
+		}
+		to {
+			opacity: 0;
+		}
+	}
+
+	@keyframes countdown-card-out {
+		from {
+			opacity: 1;
+			transform: scale(1);
+		}
+		to {
+			opacity: 0;
+			transform: scale(1.04);
+		}
+	}
+
+	@keyframes countdown-starting-pulse {
+		0%,
+		100% {
+			opacity: 0.55;
+		}
+		50% {
+			opacity: 1;
+		}
+	}
+
+	.tv-queue-ready {
+		display: flex;
+		flex-direction: column;
+		gap: 0.55rem;
+		padding: 1rem 1.1rem;
+		border-color: rgba(49, 217, 245, 0.22);
+		background:
+			linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.035)),
+			rgba(9, 4, 18, 0.55);
+	}
+
+	.tv-queue-ready-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+
+	.tv-queue-ready-title {
+		font-size: clamp(1.7rem, 3.2vw, 2.5rem);
+		font-weight: 850;
+		letter-spacing: -0.03em;
+		line-height: 1.05;
+	}
+
+	.tv-queue-ready .tv-upnext-list {
+		gap: 0.45rem;
+	}
+
+	.tv-queue-ready .tv-upnext-item {
+		font-size: 0.95rem;
+	}
+
+	.tv-queue-ready .tv-upnext-item img {
+		width: 4.4rem;
+		height: 2.5rem;
+		border-radius: 0.45rem;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.tv-overlay.countdown-exiting,
+		.tv-overlay.countdown-exiting .tv-stage-card,
+		.tv-countdown-wrap.starting .tv-countdown-label {
+			animation: none;
+		}
 	}
 </style>

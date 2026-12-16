@@ -120,6 +120,89 @@ def test_parse_invidious_video_quality_and_cap():
     assert capped.video.url == "https://media.test/480.mp4"
 
 
+def companion_payload() -> dict:
+    payload = invidious_payload()
+    for fmt in payload["adaptiveFormats"]:
+        fmt["url"] = (
+            "https://eu.yt-comp1.test/companion/sabr-segment"
+            f"?video_id=aaaaaaaaaaa&itag={fmt['itag']}"
+        )
+    return payload
+
+
+def test_parse_invidious_video_prefers_companion_urls():
+    payload = invidious_payload()
+    payload["adaptiveFormats"][1]["url"] = (
+        "https://eu.yt-comp1.test/companion/sabr-segment?itag=136"
+    )
+    payload["adaptiveFormats"][4]["url"] = (
+        "https://eu.yt-comp1.test/companion/sabr-segment?itag=140"
+    )
+    result = parse_invidious_video(payload, "aaaaaaaaaaa", "https://inv.test")
+    assert result.height == 720
+    assert result.video.url.startswith("https://eu.yt-comp1.test/companion/")
+    assert result.audio.url.startswith("https://eu.yt-comp1.test/companion/")
+
+    all_companion = parse_invidious_video(
+        companion_payload(), "aaaaaaaaaaa", "https://inv.test"
+    )
+    assert "companion" in all_companion.video.url
+    assert "companion" in all_companion.audio.url
+
+
+def test_parse_invidious_video_builds_companion_urls():
+    result = parse_invidious_video(
+        invidious_payload(),
+        "aaaaaaaaaaa",
+        "https://yt.chocolatemoo53.com",
+        companion_base="https://yt.chocolatemoo53.com",
+    )
+    assert result.video.url.startswith(
+        "https://yt.chocolatemoo53.com/companion/sabr-segment?"
+    )
+    assert "itag=136" in result.video.url
+    assert "is_audio=0" in result.video.url
+    assert "sabr_url=https%3A%2F%2Fmedia.test%2F720.mp4" in result.video.url
+    assert "mime=video%2Fmp4%3B+codecs%3D%22avc1.4D401F%22" in result.video.url
+    assert "itag=140" in result.audio.url
+    assert "is_audio=1" in result.audio.url
+
+    # Existing companion URLs are preserved as-is.
+    existing = parse_invidious_video(
+        companion_payload(),
+        "aaaaaaaaaaa",
+        "https://yt.chocolatemoo53.com",
+        companion_base="https://yt.chocolatemoo53.com",
+    )
+    assert existing.video.url.startswith("https://eu.yt-comp1.test/companion/")
+
+
+def test_public_resolver_constructs_companion_urls_from_direct_metadata():
+    calls: list[str] = []
+
+    class CompanionResolver(PublicResolver):
+        async def _fetch_json(self, url: str):
+            calls.append(url)
+            if "/api/v1/videos/" in url:
+                return invidious_payload(media_prefix="https://direct.test")
+            raise PublicResolveError("piped blocked")
+
+        async def _media_url_reachable(self, url: str) -> bool:
+            return "/companion/sabr-segment" in url
+
+    resolver = CompanionResolver()
+    result = asyncio.run(resolver.resolve("aaaaaaaaaaa"))
+    assert result.provider == "invidious"
+    assert result.proxied is True
+    assert result.height == 720
+    assert result.video.url.startswith(
+        "https://yt.chocolatemoo53.com/companion/sabr-segment?"
+    )
+    assert "sabr_url=https%3A%2F%2Fdirect.test%2F720.mp4" in result.video.url
+    assert any("/api/v1/videos/aaaaaaaaaaa" in url for url in calls)
+    assert not any("local=true" in url for url in calls)
+
+
 def test_parse_piped_video_adaptive_muxed_and_filters():
     adaptive = parse_piped_video(piped_payload(), "bbbbbbbbbbb", "https://piped.test")
     assert adaptive.provider == "piped"

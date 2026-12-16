@@ -2,6 +2,15 @@ import type { DirectStreamsResponse } from './types';
 
 export type DirectPlaybackState = 'LOADING' | 'PLAYING' | 'PAUSED';
 
+const BUFFER_PAUSE_DELAY_MS = 150;
+const STALL_FALLBACK_MS = 5000;
+const RATE_DRIFT_ENTER_SECONDS = 0.12;
+const RATE_DRIFT_EXIT_SECONDS = 0.04;
+const RATE_CORRECTION_GAIN = 0.35;
+const MAX_RATE_ADJUSTMENT = 0.12;
+const LARGE_DRIFT_SECONDS = 1.5;
+const LARGE_DRIFT_SEEK_COOLDOWN_MS = 3000;
+
 export interface DirectPlayerCallbacks {
 	onState: (state: DirectPlaybackState) => void;
 	onEnded: (videoId: string) => void;
@@ -32,6 +41,14 @@ export class DirectPlayer {
 	private errorFired = false;
 	private muxed = false;
 	private syncTimer: number | null = null;
+	private videoWaiting = false;
+	private videoSeeking = false;
+	private audioSeeking = false;
+	private bufferingPaused = false;
+	private resumingFromBuffer = false;
+	private stallSince: number | null = null;
+	private lastVideoSeekAt = 0;
+	private videoRateCorrecting = false;
 
 	constructor(container: HTMLElement, callbacks: DirectPlayerCallbacks) {
 		this.container = container;
@@ -46,8 +63,10 @@ export class DirectPlayer {
 		video.setAttribute('playsinline', '');
 		const audio = document.createElement('audio');
 		audio.className = 'direct-audio';
-		audio.preload = 'auto';
-		audio.setAttribute('preload', 'auto');
+		// Only fetch metadata up front; preload="auto" eagerly downloads the
+		// whole audio track and starves the video stream on slow connections.
+		audio.preload = 'metadata';
+		audio.setAttribute('preload', 'metadata');
 		this.video = video;
 		this.audio = audio;
 		this.container.appendChild(video);
@@ -71,6 +90,36 @@ export class DirectPlayer {
 			if (!this.videoId || this.errorFired) return;
 			this.handleError('video', this.video.error?.message || 'Video stream could not load');
 		});
+		video.addEventListener('waiting', () => {
+			if (!this.videoId || this.muxed) return;
+			this.videoWaiting = true;
+		});
+		video.addEventListener('stalled', () => {
+			if (!this.videoId || this.muxed) return;
+			if (this.video.readyState < 2) this.videoWaiting = true;
+		});
+		video.addEventListener('playing', () => {
+			if (!this.videoId || this.muxed) return;
+			this.videoWaiting = false;
+			if (!this.paused && !this.ended) this.syncTick();
+		});
+		video.addEventListener('canplay', () => {
+			if (!this.videoId || this.muxed) return;
+			if (this.video.readyState >= 3) this.videoWaiting = false;
+			if (!this.paused && !this.ended) this.syncTick();
+		});
+		video.addEventListener('seeking', () => {
+			this.videoSeeking = true;
+		});
+		video.addEventListener('seeked', () => {
+			this.videoSeeking = false;
+		});
+		audio.addEventListener('seeking', () => {
+			this.audioSeeking = true;
+		});
+		audio.addEventListener('seeked', () => {
+			this.audioSeeking = false;
+		});
 		audio.addEventListener('error', () => {
 			if (!this.videoId || this.errorFired || this.muxed) return;
 			this.handleError('audio', this.audio.error?.message || 'Audio stream could not load');
@@ -93,6 +142,7 @@ export class DirectPlayer {
 	): void {
 		this.loadToken += 1;
 		this.stopSync();
+		this.resetSyncState();
 		this.videoId = videoId;
 		this.paused = paused;
 		this.ended = false;
@@ -150,6 +200,7 @@ export class DirectPlayer {
 	pause(): void {
 		this.paused = true;
 		this.stopSync();
+		this.resetSyncState();
 		try {
 			this.video.pause();
 			this.audio.pause();
@@ -210,6 +261,7 @@ export class DirectPlayer {
 		this.starting = false;
 		this.audioBlocked = false;
 		this.stopSync();
+		this.resetSyncState();
 		try {
 			this.video.pause();
 			this.audio.pause();
@@ -227,23 +279,47 @@ export class DirectPlayer {
 		this.container.replaceChildren();
 	}
 
+	hasStartedPlayback(): boolean {
+		return this.started && !this.ended && !this.errorFired && Boolean(this.videoId);
+	}
+
 	getState(): DirectPlaybackState {
 		if (this.ended || this.paused) return 'PAUSED';
-		if (!this.started || this.video.readyState < 2) return 'LOADING';
+		if (!this.started || this.video.readyState < 2 || this.bufferingPaused) return 'LOADING';
 		return 'PLAYING';
 	}
 
 	getPositionSeconds(): number {
 		if (!this.videoId) return 0;
-		const value =
-			this.muxed || this.audioBlocked || this.audio.readyState <= 0
-				? this.video.currentTime
-				: this.audio.currentTime;
+		const useVideoTime =
+			this.muxed ||
+			this.audioBlocked ||
+			this.bufferingPaused ||
+			this.audio.readyState <= 0;
+		const value = useVideoTime ? this.video.currentTime : this.audio.currentTime;
 		return Number.isFinite(value) && value > 0 ? value : 0;
 	}
 
 	getPositionMs(): number {
 		return Math.round(this.getPositionSeconds() * 1000);
+	}
+
+	getBufferAheadSeconds(): number {
+		if (!this.videoId) return 0;
+		const element = this.video;
+		try {
+			const position = element.currentTime;
+			for (let index = 0; index < element.buffered.length; index += 1) {
+				const start = element.buffered.start(index);
+				const end = element.buffered.end(index);
+				if (position >= start - 0.25 && position <= end + 0.05) {
+					return Math.max(0, end - position);
+				}
+			}
+		} catch {
+			// ignore
+		}
+		return 0;
 	}
 
 	getDurationMs(): number {
@@ -312,6 +388,16 @@ export class DirectPlayer {
 	private async playBoth(token: number): Promise<void> {
 		if (token !== this.loadToken || !this.videoId || this.errorFired) return;
 		this.started = true;
+		this.bufferingPaused = false;
+		this.resumingFromBuffer = false;
+		this.videoWaiting = false;
+		this.stallSince = null;
+		this.videoRateCorrecting = false;
+		try {
+			this.video.playbackRate = 1;
+		} catch {
+			// ignore
+		}
 
 		if (this.muxed) {
 			try {
@@ -383,15 +469,70 @@ export class DirectPlayer {
 		}
 	}
 
+	private resetSyncState(): void {
+		this.videoWaiting = false;
+		this.videoSeeking = false;
+		this.audioSeeking = false;
+		this.bufferingPaused = false;
+		this.resumingFromBuffer = false;
+		this.stallSince = null;
+		this.lastVideoSeekAt = 0;
+		this.videoRateCorrecting = false;
+		try {
+			this.video.playbackRate = 1;
+		} catch {
+			// ignore
+		}
+	}
+
 	private syncTick(): void {
-		if (!this.videoId || this.paused || this.ended || this.audioBlocked) return;
+		if (!this.videoId || this.paused || this.ended || this.audioBlocked || this.muxed) return;
 		const video = this.video;
 		const audio = this.audio;
+		const now = Date.now();
+		const videoBuffering =
+			this.videoSeeking || this.videoWaiting || video.seeking || video.readyState < 2;
+		if (videoBuffering) {
+			if (this.stallSince === null) this.stallSince = now;
+			const stalledMs = now - this.stallSince;
+			if (!this.bufferingPaused && stalledMs >= BUFFER_PAUSE_DELAY_MS) {
+				if (!audio.paused) {
+					try {
+						audio.pause();
+					} catch {
+						// ignore
+					}
+				}
+				this.bufferingPaused = true;
+				this.callbacks.onState('LOADING');
+			}
+			if (
+				stalledMs >= STALL_FALLBACK_MS &&
+				video.readyState < 2 &&
+				!video.seeking &&
+				!this.videoSeeking
+			) {
+				this.handleError('video', 'Video stream stalled');
+			}
+			return;
+		}
+		this.stallSince = null;
+		if (this.bufferingPaused) {
+			if (!this.resumingFromBuffer) {
+				this.resumingFromBuffer = true;
+				void this.resumeAfterBuffering();
+			}
+			return;
+		}
 		if (video.paused && !audio.paused) {
+			if (this.videoSeeking || this.audioSeeking) return;
+			if (now - this.lastVideoSeekAt < LARGE_DRIFT_SEEK_COOLDOWN_MS) return;
+			if (video.readyState < 2) return;
 			const drift = audio.currentTime - video.currentTime;
-			if (Math.abs(drift) > 0.5) {
+			if (Math.abs(drift) > LARGE_DRIFT_SECONDS) {
 				try {
 					video.currentTime = audio.currentTime;
+					this.lastVideoSeekAt = now;
 				} catch {
 					// ignore
 				}
@@ -399,18 +540,50 @@ export class DirectPlayer {
 			video.play().catch(() => {
 				// ignore
 			});
-		} else if (!video.paused && !audio.paused) {
-			const drift = video.currentTime - audio.currentTime;
-			if (Math.abs(drift) > 0.5) {
-				try {
-					video.currentTime = audio.currentTime;
-				} catch {
-					// ignore
+			return;
+		}
+		if (!video.paused && !audio.paused) {
+			if (this.videoSeeking || this.audioSeeking) return;
+			if (audio.readyState < 2 || video.readyState < 2) return;
+			const drift = audio.currentTime - video.currentTime;
+			const absDrift = Math.abs(drift);
+			if (absDrift > LARGE_DRIFT_SECONDS) {
+				if (
+					now - this.lastVideoSeekAt >= LARGE_DRIFT_SEEK_COOLDOWN_MS &&
+					video.readyState >= 3
+				) {
+					try {
+						video.currentTime = audio.currentTime;
+						this.lastVideoSeekAt = now;
+					} catch {
+						// ignore
+					}
+					this.videoRateCorrecting = false;
+					this.setVideoPlaybackRate(1);
 				}
+				return;
 			}
-		} else if (!video.paused && audio.paused) {
+			if (!this.videoRateCorrecting && absDrift <= RATE_DRIFT_ENTER_SECONDS) {
+				this.setVideoPlaybackRate(1);
+				return;
+			}
+			if (absDrift <= RATE_DRIFT_EXIT_SECONDS) {
+				this.videoRateCorrecting = false;
+				this.setVideoPlaybackRate(1);
+				return;
+			}
+			this.videoRateCorrecting = true;
+			const adjustment = Math.max(
+				-MAX_RATE_ADJUSTMENT,
+				Math.min(MAX_RATE_ADJUSTMENT, drift * RATE_CORRECTION_GAIN)
+			);
+			this.setVideoPlaybackRate(1 + adjustment);
+			return;
+		}
+		if (!video.paused && audio.paused) {
+			if (this.audioSeeking) return;
 			const drift = video.currentTime - audio.currentTime;
-			if (Math.abs(drift) > 0.5) {
+			if (Math.abs(drift) > 0.1) {
 				try {
 					audio.currentTime = video.currentTime;
 				} catch {
@@ -423,12 +596,61 @@ export class DirectPlayer {
 		}
 	}
 
+	private setVideoPlaybackRate(rate: number): void {
+		const rounded = Math.round(rate * 1000) / 1000;
+		if (Math.abs(this.video.playbackRate - rounded) > 0.001) {
+			try {
+				this.video.playbackRate = rounded;
+			} catch {
+				// ignore
+			}
+		}
+	}
+
+	private async resumeAfterBuffering(): Promise<void> {
+		const token = this.loadToken;
+		const video = this.video;
+		const audio = this.audio;
+		if (!this.videoId || this.paused || this.ended || this.errorFired) {
+			this.resumingFromBuffer = false;
+			return;
+		}
+		if (video.readyState < 2) {
+			this.resumingFromBuffer = false;
+			return;
+		}
+		try {
+			const drift = audio.currentTime - video.currentTime;
+			if (Math.abs(drift) > 0.15) {
+				audio.currentTime = video.currentTime;
+			}
+			this.videoRateCorrecting = false;
+			this.setVideoPlaybackRate(1);
+			await Promise.all([video.play(), audio.play()]);
+		} catch {
+			if (token !== this.loadToken || !this.videoId || this.errorFired) return;
+			this.resumingFromBuffer = false;
+			if (!this.paused && !this.ended) {
+				this.handleError('video', 'Playback could not resume after buffering');
+			}
+			return;
+		}
+		if (token !== this.loadToken || !this.videoId || this.errorFired) return;
+		this.bufferingPaused = false;
+		this.resumingFromBuffer = false;
+		this.stallSince = null;
+		if (!this.paused && !this.ended) {
+			this.callbacks.onState('PLAYING');
+		}
+	}
+
 	private handleEnded(): void {
 		if (!this.videoId) return;
 		const endedVideoId = this.videoId;
 		this.ended = true;
 		this.paused = true;
 		this.stopSync();
+		this.resetSyncState();
 		this.callbacks.onEnded(endedVideoId);
 	}
 
@@ -437,6 +659,7 @@ export class DirectPlayer {
 		this.errorFired = true;
 		this.paused = true;
 		this.stopSync();
+		this.resetSyncState();
 		const failedVideoId = this.videoId;
 		try {
 			this.video.pause();

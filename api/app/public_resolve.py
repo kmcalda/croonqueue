@@ -6,6 +6,7 @@ import os
 import re
 import time
 from typing import Any, Awaitable, Callable
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -26,6 +27,7 @@ INSTANCE_COOLDOWN_SECONDS = 30.0
 FETCH_TIMEOUT_SECONDS = 5.0
 QUALITY_GRACE_SECONDS = 1.2
 DEFAULT_MAX_HEIGHT = 720
+INVIDIOUS_COMPANION_BASE_URL = "https://yt.chocolatemoo53.com"
 
 
 class PublicResolveError(Exception):
@@ -39,6 +41,18 @@ def public_relay_enabled() -> bool:
 
 def _is_http_url(value: Any) -> bool:
     return isinstance(value, str) and value.startswith(("http://", "https://"))
+
+
+def _is_companion_media_url(value: Any) -> bool:
+    if not _is_http_url(value):
+        return False
+    try:
+        path = urlsplit(str(value)).path.lower()
+    except ValueError:
+        return False
+    # Invidious companion SABR segment URLs stream long media reliably; the
+    # legacy /videoplayback proxy truncates long streams around ~4MB.
+    return "/companion/" in path
 
 
 def _parse_int(value: Any) -> int:
@@ -70,6 +84,7 @@ def parse_invidious_video(
     instance: str,
     *,
     max_height: int = DEFAULT_MAX_HEIGHT,
+    companion_base: str | None = None,
 ) -> PublicResolveResponse:
     formats = data.get("adaptiveFormats")
     if not isinstance(formats, list) or not formats:
@@ -78,16 +93,26 @@ def parse_invidious_video(
     def usable(fmt: Any) -> bool:
         return isinstance(fmt, dict) and _is_http_url(fmt.get("url"))
 
-    video_candidates = [
-        fmt
-        for fmt in formats
-        if usable(fmt) and str(fmt.get("type") or "").startswith("video/")
-    ]
-    audio_candidates = [
-        fmt
-        for fmt in formats
-        if usable(fmt) and str(fmt.get("type") or "").startswith("audio/")
-    ]
+    def prefer_companion(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        companion = [
+            fmt for fmt in candidates if _is_companion_media_url(fmt.get("url"))
+        ]
+        return companion or candidates
+
+    video_candidates = prefer_companion(
+        [
+            fmt
+            for fmt in formats
+            if usable(fmt) and str(fmt.get("type") or "").startswith("video/")
+        ]
+    )
+    audio_candidates = prefer_companion(
+        [
+            fmt
+            for fmt in formats
+            if usable(fmt) and str(fmt.get("type") or "").startswith("audio/")
+        ]
+    )
     if not video_candidates or not audio_candidates:
         raise PublicResolveError("Public resolver did not return video and audio streams")
 
@@ -117,12 +142,30 @@ def parse_invidious_video(
         raw = str(fmt.get("type") or fallback)
         return raw.split(";")[0].strip() or fallback
 
+    def companion_media(
+        fmt: dict[str, Any], kind: str, fallback_mime: str
+    ) -> DirectMedia:
+        raw_url = str(fmt["url"])
+        raw_type = str(fmt.get("type") or fallback_mime)
+        if companion_base and not _is_companion_media_url(raw_url):
+            query = urlencode(
+                {
+                    "video_id": video_id,
+                    "itag": fmt.get("itag", ""),
+                    "is_audio": "1" if kind == "audio" else "0",
+                    "sabr_url": raw_url,
+                    "mime": raw_type,
+                }
+            )
+            raw_url = f"{companion_base}/companion/sabr-segment?{query}"
+        return DirectMedia(url=raw_url, mime_type=mime(fmt, fallback_mime))
+
     return PublicResolveResponse(
         video_id=video_id,
         title=str(data.get("title") or ""),
         duration_ms=duration_ms,
-        video=DirectMedia(url=str(video["url"]), mime_type=mime(video, "video/mp4")),
-        audio=DirectMedia(url=str(audio["url"]), mime_type=mime(audio, "audio/mp4")),
+        video=companion_media(video, "video", "video/mp4"),
+        audio=companion_media(audio, "audio", "audio/mp4"),
         provider="invidious",
         instance=instance,
         height=_invidious_height(video),
@@ -411,29 +454,51 @@ class PublicResolver:
         max_height: int,
         force: bool,
     ) -> PublicResolveResponse:
-        data, instance = await self._invidious_metadata(
-            video_id,
-            max_height=max_height,
-            force=force,
-            local=False,
-        )
-        result = parse_invidious_video(data, video_id, instance, max_height=max_height)
-        if await self._result_media_reachable(result):
+        # Fetch direct metadata and rewrite selected streams through the
+        # Invidious companion SABR endpoint (which streams long media reliably
+        # and with CORS). Direct googlevideo URLs are server-IP-bound and the
+        # legacy /videoplayback proxy truncates long streams around ~4MB.
+        try:
+            data, instance = await self._invidious_metadata(
+                video_id,
+                max_height=max_height,
+                force=force,
+                local=False,
+            )
+            result = parse_invidious_video(
+                data,
+                video_id,
+                instance,
+                max_height=max_height,
+                companion_base=INVIDIOUS_COMPANION_BASE_URL,
+            )
+        except PublicResolveError:
+            result = None
+        if result is not None and await self._result_media_reachable(result):
+            if _is_companion_media_url(result.video.url) or _is_companion_media_url(
+                result.audio.url
+            ):
+                return result.model_copy(update={"proxied": True})
             return result
 
-        local_data, local_instance = await self._invidious_metadata(
-            video_id,
-            max_height=max_height,
-            force=force,
-            local=True,
-        )
-        local_result = parse_invidious_video(
-            local_data,
-            video_id,
-            local_instance,
-            max_height=max_height,
-        )
-        if await self._result_media_reachable(local_result):
+        try:
+            local_data, local_instance = await self._invidious_metadata(
+                video_id,
+                max_height=max_height,
+                force=force,
+                local=True,
+            )
+            local_result = parse_invidious_video(
+                local_data,
+                video_id,
+                local_instance,
+                max_height=max_height,
+            )
+        except PublicResolveError:
+            local_result = None
+        if local_result is not None and await self._result_media_reachable(
+            local_result
+        ):
             return local_result.model_copy(update={"proxied": True})
         raise PublicResolveError("Invidious media URLs unavailable")
 

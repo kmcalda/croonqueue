@@ -252,6 +252,7 @@
 	}
 
 	function showToast(message: string) {
+		error = '';
 		toast = message;
 		if (toastTimer) clearTimeout(toastTimer);
 		toastTimer = setTimeout(() => (toast = ''), 3000);
@@ -295,8 +296,8 @@
 			room = await api.hostCommand(code, pin, command);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : 'Command failed';
+			toast = '';
 			error = message;
-			showToast(message);
 		} finally {
 			busy = false;
 		}
@@ -364,8 +365,8 @@
 			showToast(`${guest.name} was kicked`);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : 'Could not kick guest';
+			toast = '';
 			error = message;
-			showToast(message);
 		} finally {
 			busy = false;
 		}
@@ -539,11 +540,15 @@
 
 		<ActivityToasts items={activityToasts} />
 
-		{#if toast}
-			<div class="notice-box" role="status" style="margin-bottom: 0.85rem">{toast}</div>
-		{/if}
-		{#if error}
-			<div class="error-box" role="alert" style="margin-bottom: 0.85rem">{error}</div>
+		{#if toast || error}
+			<div class="floating-toast-layer">
+				{#if toast}
+					<div class="notice-box" role="status">{toast}</div>
+				{/if}
+				{#if error}
+					<div class="error-box" role="alert">{error}</div>
+				{/if}
+			</div>
 		{/if}
 
 		{#if tab === 'home'}

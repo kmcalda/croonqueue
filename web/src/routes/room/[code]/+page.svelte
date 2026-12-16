@@ -159,6 +159,7 @@
 	}
 
 	function showToast(message: string) {
+		error = '';
 		toast = message;
 		if (toastTimer) clearTimeout(toastTimer);
 		toastTimer = setTimeout(() => (toast = ''), 3000);
@@ -166,8 +167,8 @@
 
 	function fail(err: unknown, fallback: string) {
 		const message = err instanceof Error ? err.message : fallback;
+		toast = '';
 		error = message;
-		showToast(message);
 	}
 
 	async function copyCode() {
@@ -340,11 +341,15 @@
 		</div>
 	</header>
 
-	{#if toast}
-		<div class="notice-box toast" role="status">{toast}</div>
-	{/if}
-	{#if error}
-		<div class="error-box toast" role="alert">{error}</div>
+	{#if toast || error}
+		<div class="floating-toast-layer">
+			{#if toast}
+				<div class="notice-box" role="status">{toast}</div>
+			{/if}
+			{#if error}
+				<div class="error-box" role="alert">{error}</div>
+			{/if}
+		</div>
 	{/if}
 
 	{#if !room}
@@ -644,10 +649,6 @@
 </main>
 
 <style>
-	.toast {
-		margin-bottom: 0.7rem;
-	}
-
 	.guest-brand-text {
 		display: flex;
 		flex-direction: column;

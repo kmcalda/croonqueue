@@ -15,6 +15,7 @@ const INSTANCES_TTL_MS = 60 * 60 * 1000;
 const INSTANCE_COOLDOWN_MS = 30 * 1000;
 const FETCH_TIMEOUT_MS = 5000;
 const DEFAULT_MAX_HEIGHT = 720;
+const COMPANION_BASE_URL = 'https://yt.chocolatemoo53.com';
 
 interface CachedVideo {
 	expiresAt: number;
@@ -107,6 +108,39 @@ function isHttpUrl(value: unknown): value is string {
 	return typeof value === 'string' && (value.startsWith('https://') || value.startsWith('http://'));
 }
 
+function isCompanionUrl(value: unknown): value is string {
+	if (!isHttpUrl(value)) return false;
+	try {
+		// Invidious companion SABR segment URLs stream long media reliably;
+		// legacy /videoplayback proxy URLs truncate long streams.
+		return new URL(value).pathname.toLowerCase().includes('/companion/');
+	} catch {
+		return false;
+	}
+}
+
+function preferCompanion<T extends { url?: string }>(formats: T[]): T[] {
+	const companion = formats.filter((format) => isCompanionUrl(format.url));
+	return companion.length > 0 ? companion : formats;
+}
+
+function companionMediaUrl(
+	videoId: string,
+	format: InvidiousFormat,
+	kind: 'video' | 'audio'
+): string {
+	const rawUrl = String(format.url);
+	if (isCompanionUrl(rawUrl)) return rawUrl;
+	const params = new URLSearchParams({
+		video_id: videoId,
+		itag: String(format.itag ?? ''),
+		is_audio: kind === 'audio' ? '1' : '0',
+		sabr_url: rawUrl,
+		mime: String(format.type || (kind === 'video' ? 'video/mp4' : 'audio/mp4'))
+	});
+	return `${COMPANION_BASE_URL}/companion/sabr-segment?${params.toString()}`;
+}
+
 function parseHeight(format: InvidiousFormat): number {
 	const label = String(format.qualityLabel || '');
 	const match = label.match(/(\d+)/);
@@ -135,11 +169,15 @@ export function parseInvidiousVideo(
 		throw new Error('No adaptive formats from public resolver');
 	}
 	const maxHeight = options.maxHeight ?? DEFAULT_MAX_HEIGHT;
-	const videoCandidates = formats.filter(
-		(format) => isHttpUrl(format.url) && String(format.type || '').startsWith('video/')
+	const videoCandidates = preferCompanion(
+		formats.filter(
+			(format) => isHttpUrl(format.url) && String(format.type || '').startsWith('video/')
+		)
 	);
-	const audioCandidates = formats.filter(
-		(format) => isHttpUrl(format.url) && String(format.type || '').startsWith('audio/')
+	const audioCandidates = preferCompanion(
+		formats.filter(
+			(format) => isHttpUrl(format.url) && String(format.type || '').startsWith('audio/')
+		)
 	);
 	if (videoCandidates.length === 0 || audioCandidates.length === 0) {
 		throw new Error('Public resolver did not return video and audio streams');
@@ -179,7 +217,7 @@ export function parseInvidiousVideo(
 	const durationMs = Number.isFinite(length) && length > 0 ? Math.round(length * 1000) : 0;
 
 	const toMedia = (format: InvidiousFormat, kind: 'video' | 'audio'): DirectMedia => ({
-		url: String(format.url),
+		url: companionMediaUrl(videoId, format, kind),
 		mime_type: mimeType(format, kind === 'video' ? 'video/mp4' : 'audio/mp4')
 	});
 
