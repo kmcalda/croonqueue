@@ -258,6 +258,16 @@
 		toastTimer = setTimeout(() => (toast = ''), 3000);
 	}
 
+	function showError(message: string) {
+		toast = '';
+		error = message;
+		if (toastTimer) clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => {
+			error = '';
+			toast = '';
+		}, 3000);
+	}
+
 	function pushActivity(message: WsMessage) {
 		const event = parseActivity(message);
 		if (!event) return;
@@ -296,8 +306,7 @@
 			room = await api.hostCommand(code, pin, command);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : 'Command failed';
-			toast = '';
-			error = message;
+			showError(message);
 		} finally {
 			busy = false;
 		}
@@ -365,8 +374,7 @@
 			showToast(`${guest.name} was kicked`);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : 'Could not kick guest';
-			toast = '';
-			error = message;
+			showError(message);
 		} finally {
 			busy = false;
 		}
@@ -421,7 +429,7 @@
 				socket?.close();
 				await goto('/', { replaceState: true });
 			} else {
-				error = err instanceof Error ? err.message : 'Could not end room';
+				showError(err instanceof Error ? err.message : 'Could not end room');
 			}
 		} finally {
 			busy = false;
@@ -792,6 +800,7 @@
 						playingByOthers={playingByOthers}
 						nowPlayingOwnedId={nowPlayingOwnedId}
 						suggest={(query) => api.hostSuggest(code, pin, query)}
+						onAddError={showError}
 					/>
 				</section>
 			</div>

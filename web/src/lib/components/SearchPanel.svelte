@@ -22,6 +22,7 @@
 		playingByOthers?: Record<string, string>;
 		nowPlayingOwnedId?: string | null;
 		suggest?: (query: string) => Promise<string[]>;
+		onAddError?: (message: string) => void;
 	}
 
 	let {
@@ -36,7 +37,8 @@
 		queuedByOthers = {},
 		playingByOthers = {},
 		nowPlayingOwnedId = null,
-		suggest
+		suggest,
+		onAddError
 	}: Props = $props();
 
 	const GENRES = [
@@ -386,7 +388,9 @@
 			await add(result.video_id);
 			addedIds = [...addedIds, result.video_id];
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Could not add song';
+			const message = err instanceof Error ? err.message : 'Could not add song';
+			if (onAddError) onAddError(message);
+			else error = message;
 		} finally {
 			addingId = null;
 		}

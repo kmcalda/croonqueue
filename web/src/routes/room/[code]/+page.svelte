@@ -165,10 +165,19 @@
 		toastTimer = setTimeout(() => (toast = ''), 3000);
 	}
 
-	function fail(err: unknown, fallback: string) {
-		const message = err instanceof Error ? err.message : fallback;
+	function showError(message: string) {
 		toast = '';
 		error = message;
+		if (toastTimer) clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => {
+			error = '';
+			toast = '';
+		}, 3000);
+	}
+
+	function fail(err: unknown, fallback: string) {
+		const message = err instanceof Error ? err.message : fallback;
+		showError(message);
 	}
 
 	async function copyCode() {
@@ -529,6 +538,7 @@
 					playingByOthers={playingByOthers}
 					nowPlayingOwnedId={nowPlayingOwnedId}
 					suggest={(query) => api.guestSuggest(code, token, query)}
+					onAddError={showError}
 				/>
 			{:else}
 				<div class="card favorites-card">
