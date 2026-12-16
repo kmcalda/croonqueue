@@ -918,6 +918,16 @@
 			lowBufferTicks = 0;
 			return false;
 		}
+		const positionMs = directPlayer.getPositionMs();
+		const durationMs = directPlayer.getDurationMs();
+		if (durationMs > 0 && positionMs >= durationMs - 350) {
+			handleDirectEnded(currentVideoId);
+			return true;
+		}
+		if (durationMs > 0 && positionMs >= durationMs - 3000) {
+			lowBufferTicks = 0;
+			return false;
+		}
 		const state = directPlayer.getState();
 		const ahead = directPlayer.getBufferAheadSeconds();
 		const lowBuffer =
@@ -933,7 +943,6 @@
 			return false;
 		}
 		const videoId = currentVideoId;
-		const positionMs = directPlayer.getPositionMs();
 		const maxHeight = RETRY_MAX_HEIGHTS[directRetryStep];
 		directRetryStep += 1;
 		relayRetryAttemptedFor = videoId;

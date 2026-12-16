@@ -10,6 +10,8 @@ const RATE_CORRECTION_GAIN = 0.35;
 const MAX_RATE_ADJUSTMENT = 0.12;
 const LARGE_DRIFT_SECONDS = 1.5;
 const LARGE_DRIFT_SEEK_COOLDOWN_MS = 3000;
+const END_AUDIO_TOLERANCE_SECONDS = 0.75;
+const STARTUP_BUFFER_GRACE_MS = 1500;
 
 export interface DirectPlayerCallbacks {
 	onState: (state: DirectPlaybackState) => void;
@@ -49,6 +51,7 @@ export class DirectPlayer {
 	private stallSince: number | null = null;
 	private lastVideoSeekAt = 0;
 	private videoRateCorrecting = false;
+	private playStartedAt = 0;
 
 	constructor(container: HTMLElement, callbacks: DirectPlayerCallbacks) {
 		this.container = container;
@@ -79,7 +82,11 @@ export class DirectPlayer {
 		});
 		video.addEventListener('ended', () => {
 			if (!this.videoId || this.ended) return;
-			if (this.muxed || this.audioBlocked) this.handleEnded();
+			if (this.muxed || this.audioBlocked) {
+				this.handleEnded();
+				return;
+			}
+			if (this.isAudioAtEnd()) this.handleEnded();
 		});
 		audio.addEventListener('loadedmetadata', () => {
 			if (!this.videoId || this.muxed) return;
@@ -388,6 +395,7 @@ export class DirectPlayer {
 	private async playBoth(token: number): Promise<void> {
 		if (token !== this.loadToken || !this.videoId || this.errorFired) return;
 		this.started = true;
+		this.playStartedAt = Date.now();
 		this.bufferingPaused = false;
 		this.resumingFromBuffer = false;
 		this.videoWaiting = false;
@@ -478,6 +486,7 @@ export class DirectPlayer {
 		this.stallSince = null;
 		this.lastVideoSeekAt = 0;
 		this.videoRateCorrecting = false;
+		this.playStartedAt = 0;
 		try {
 			this.video.playbackRate = 1;
 		} catch {
@@ -485,14 +494,38 @@ export class DirectPlayer {
 		}
 	}
 
+	private isAudioAtEnd(tolerance = END_AUDIO_TOLERANCE_SECONDS): boolean {
+		if (this.audio.ended) return true;
+		const duration = this.audio.duration;
+		if (!Number.isFinite(duration) || duration <= 0) return false;
+		return duration - this.audio.currentTime <= tolerance;
+	}
+
 	private syncTick(): void {
 		if (!this.videoId || this.paused || this.ended || this.audioBlocked || this.muxed) return;
 		const video = this.video;
 		const audio = this.audio;
+		if (video.ended) {
+			if (audio.ended || this.isAudioAtEnd(0.5)) this.handleEnded();
+			return;
+		}
+		if (audio.ended) {
+			const duration = video.duration;
+			if (video.ended || !Number.isFinite(duration) || duration - video.currentTime <= 0.5) {
+				this.handleEnded();
+				return;
+			}
+		}
 		const now = Date.now();
 		const videoBuffering =
-			this.videoSeeking || this.videoWaiting || video.seeking || video.readyState < 2;
+			this.videoSeeking ||
+			video.seeking ||
+			video.readyState < 2 ||
+			(this.videoWaiting && video.readyState < 3);
 		if (videoBuffering) {
+			// Give startup a short grace period so a brief initial buffer
+			// hiccup doesn't pause and resume the audio at the start.
+			if (now - this.playStartedAt < STARTUP_BUFFER_GRACE_MS) return;
 			if (this.stallSince === null) this.stallSince = now;
 			const stalledMs = now - this.stallSince;
 			if (!this.bufferingPaused && stalledMs >= BUFFER_PAUSE_DELAY_MS) {
