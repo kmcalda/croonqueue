@@ -40,6 +40,7 @@
 	}: Props = $props();
 
 	const GENRES = [
+		{ label: 'Trending', term: 'trending songs' },
 		{ label: 'OPM', term: 'OPM' },
 		{ label: 'Love Songs', term: 'love songs' },
 		{ label: 'Pop', term: 'pop' },
