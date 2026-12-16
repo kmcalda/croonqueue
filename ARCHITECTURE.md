@@ -160,7 +160,7 @@ Both direct resolvers feed `web/src/lib/directPlayer.ts`: video-only muted in `<
 
 ## Deployment constraints
 
-- `render.yaml` defines one Docker web service with health check `/health`; `PLAYBACK_MODE=iframe` disables server yt-dlp on Render (datacenter IP blocked) while browser Invidious/Piped resolution remains enabled by default. Set `BROWSER_RESOLVER=0` for pure IFrame.
+- `render.yaml` defines one Docker web service with health check `/health`; `PLAYBACK_MODE=iframe` disables server yt-dlp on Render (datacenter IP blocked) while browser Invidious/Piped resolution and the server-side public metadata relay (`PUBLIC_RELAY`, default on) remain enabled. Set `BROWSER_RESOLVER=0` for pure IFrame or `PUBLIC_RELAY=0` to disable only the relay. Media bytes still load directly in the TV browser from googlevideo or a public Invidious proxy, never through CroonQueue.
 - Keep one worker/instance; rooms are process-local and reset on restart/spin-down. Clients handle `4404` (room gone) and `4401` (invalid/expired/kicked session).
 - QR/join URLs use `PUBLIC_BASE_URL` if set, else `X-Forwarded-Proto`/`X-Forwarded-Host`.
 

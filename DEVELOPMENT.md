@@ -122,8 +122,9 @@ docker run --rm -e CROONQUEUE_LIVE_TEST=1 -v "C:\Users\kcalda\Downloads\croonque
 ```text
 api/app/main.py          FastAPI app, REST routes, WebSocket hub, static SPA serving, QR SVG
 api/app/room_service.py  In-memory rooms, rotation, phase timers, scores, TV outbox
-api/app/search.py        InnerTube WEB search, parsing, karaoke filter
+api/app/search.py        InnerTube WEB search, parsing, Karaoke/Lyrics/Official MV filters
 api/app/playback.py      yt-dlp direct stream resolver (local IP, cached, TV-auth endpoint)
+api/app/public_resolve.py Server-side public Invidious/Piped metadata relay + media preflight/proxy fallback
 api/app/models.py        Pydantic API/snapshot models
 api/tests/               pytest suite (FakeSearchProvider + fake resolver)
 web/src/routes/          SvelteKit pages (/, /tv/[code], /join/[code], /room/[code], /host/[code])

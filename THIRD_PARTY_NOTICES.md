@@ -40,10 +40,10 @@ CroonQueue is released under the MIT License (see [`LICENSE`](LICENSE)). It uses
 CroonQueue integrates with third-party services at runtime; their own terms and privacy policies apply:
 
 - **YouTube IFrame Player API** — fallback playback and terms of service.
-- **Public Invidious and Piped instances** — optional browser-side stream resolution; instances are operated by third parties and receive requested video IDs.
-- **YouTube / InnerTube search** — server-side karaoke search via YouTube's web endpoints.
+- **Public Invidious and Piped instances** — optional stream resolution; CroonQueue may query instance APIs server-side for metadata (`PUBLIC_RELAY`) and the TV browser loads media directly from googlevideo or, when direct URLs are rejected, through a public Invidious instance’s proxy. Instances are operated by third parties and receive requested video IDs.
+- **YouTube / InnerTube search** — server-side search (Karaoke / Lyrics / Official MV modes) via YouTube's web endpoints.
 
-No third-party media streams are proxied or stored by CroonQueue.
+CroonQueue servers do not proxy or store third-party media streams; playback URLs load directly in the TV browser from googlevideo or a public Invidious proxy.
 
 ## Notes
 
