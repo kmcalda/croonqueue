@@ -20,7 +20,12 @@
 		unlockScoreSounds
 	} from '#lib/scoreSounds';
 	import { clearRoomSessions, getTvToken } from '#lib/session';
-	import type { ActivityEvent, RoomSnapshot, WsMessage } from '#lib/types';
+	import type {
+		ActivityEvent,
+		ResolveStreamsOptions,
+		RoomSnapshot,
+		WsMessage
+	} from '#lib/types';
 	import { RoomSocket, type SocketStatus } from '#lib/ws';
 	import { loadYouTubeApi, youtubeErrorMessage } from '#lib/youtube';
 
@@ -38,6 +43,7 @@
 	let engine = $state<'iframe' | 'direct' | null>(null);
 	let directPlaybackEnabled = $state(true);
 	let browserResolverEnabled = $state(true);
+	let publicRelayEnabled = $state(true);
 	let hudVisible = $state(true);
 	let hudTimer: ReturnType<typeof setTimeout> | null = null;
 	let tvBusy = $state(false);
@@ -206,6 +212,7 @@
 				joinUrl = state.join_url;
 				directPlaybackEnabled = state.direct_playback !== false;
 				browserResolverEnabled = state.browser_resolver !== false;
+				publicRelayEnabled = state.public_relay !== false;
 				room = state.room;
 				currentPhase = state.room.phase;
 			})
@@ -592,9 +599,18 @@
 		}
 		if (browserResolverEnabled) {
 			try {
+				const relay =
+					publicRelayEnabled && tvToken
+						? (relayVideoId: string, relayOptions: ResolveStreamsOptions) =>
+								api.resolvePublicStreamsViaServer(code, tvToken, relayVideoId, {
+									force: relayOptions.force,
+									maxHeight: relayOptions.maxHeight
+								})
+						: undefined;
 				const resolved = await resolvePublicStreams(videoId, {
 					force: options.force,
-					maxHeight: options.maxHeight
+					maxHeight: options.maxHeight,
+					relay
 				});
 				if (token !== playRequestToken) return;
 				startDirectPlayback(
@@ -643,6 +659,9 @@
 	}
 
 	function fallbackToIframe(videoId: string, positionMs: number, paused: boolean) {
+		if (directPlaybackEnabled || browserResolverEnabled) {
+			showLocalNotice('Ad-free playback unavailable — using YouTube player');
+		}
 		forceIframeFor = videoId;
 		activeResolverSource = null;
 		if (directPlayer) directPlayer.stop();

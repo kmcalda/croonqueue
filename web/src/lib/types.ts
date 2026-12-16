@@ -93,6 +93,13 @@ export interface DirectStreamsResponse {
 	muxed?: boolean;
 }
 
+export type PublicResolveResponse = DirectStreamsResponse & {
+	provider: 'invidious' | 'piped';
+	instance: string;
+	height: number;
+	muxed: boolean;
+};
+
 export interface ResolveStreamsOptions {
 	force?: boolean;
 	maxHeight?: number;
@@ -114,6 +121,7 @@ export interface HostState {
 	tv_connected: boolean;
 	direct_playback: boolean;
 	browser_resolver: boolean;
+	public_relay: boolean;
 }
 
 export type HostCommandName =

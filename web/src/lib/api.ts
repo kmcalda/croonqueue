@@ -4,6 +4,8 @@ import type {
 	HostCommand,
 	HostState,
 	JoinResponse,
+	PublicResolveResponse,
+	ResolvedStreamsResult,
 	RoomSnapshot,
 	SearchMode,
 	SearchPageResponse,
@@ -198,6 +200,36 @@ export function resolveDirectStreams(
 		{},
 		{ 'X-TV-Token': tvToken }
 	);
+}
+
+export async function resolvePublicStreamsViaServer(
+	code: string,
+	tvToken: string,
+	videoId: string,
+	options: { force?: boolean; maxHeight?: number } = {}
+): Promise<ResolvedStreamsResult> {
+	const params = new URLSearchParams();
+	if (options.maxHeight) params.set('maxHeight', String(options.maxHeight));
+	if (options.force) params.set('force', 'true');
+	const body = await request<PublicResolveResponse>(
+		`/api/rooms/${encodeURIComponent(code)}/resolve-public/${encodeURIComponent(videoId)}?${params.toString()}`,
+		{},
+		{ 'X-TV-Token': tvToken }
+	);
+	return {
+		streams: {
+			video_id: body.video_id,
+			title: body.title,
+			duration_ms: body.duration_ms,
+			video: body.video,
+			audio: body.audio,
+			muxed: Boolean(body.muxed)
+		},
+		provider: body.provider === 'piped' ? 'piped' : 'invidious',
+		instance: body.instance,
+		height: body.height,
+		muxed: Boolean(body.muxed)
+	};
 }
 
 export function getHostState(code: string, pin: string): Promise<HostState> {

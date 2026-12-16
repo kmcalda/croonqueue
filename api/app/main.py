@@ -26,6 +26,7 @@ from .models import (
     HostState,
     JoinRequest,
     JoinResponse,
+    PublicResolveResponse,
     RoomSnapshot,
     SearchPageResponse,
     SuggestResponse,
@@ -35,6 +36,11 @@ from .playback import (
     PlaybackResolver,
     browser_resolver_enabled,
     direct_playback_enabled,
+)
+from .public_resolve import (
+    PublicResolveError,
+    PublicResolver,
+    public_relay_enabled,
 )
 from .room_service import Guest, Room, RoomService
 from .search import InnerTubeSearchProvider, SearchProvider
@@ -216,12 +222,15 @@ def _qr_svg(data: str) -> bytes:
 
 
 def create_app(
-    search_provider: SearchProvider | None = None, static_dir: Path | str | None = None
+    search_provider: SearchProvider | None = None,
+    static_dir: Path | str | None = None,
+    public_resolver: PublicResolver | None = None,
 ) -> FastAPI:
     provider = search_provider or InnerTubeSearchProvider()
     service = RoomService(provider)
     hub = Hub(service)
     resolver = PlaybackResolver()
+    relay_resolver = public_resolver or PublicResolver()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -243,11 +252,15 @@ def create_app(
             close = getattr(provider, "close", None)
             if close is not None:
                 await close()
+            relay_close = getattr(relay_resolver, "close", None)
+            if relay_close is not None:
+                await relay_close()
 
     app = FastAPI(title="CroonQueue", lifespan=lifespan)
     app.state.service = service
     app.state.hub = hub
     app.state.resolver = resolver
+    app.state.public_resolver = relay_resolver
 
     @app.exception_handler(RoomError)
     async def room_error_handler(_request: Request, exc: RoomError) -> JSONResponse:
@@ -393,6 +406,7 @@ def create_app(
             tv_connected=hub.tv_connected(room.code),
             direct_playback=direct_playback_enabled(),
             browser_resolver=browser_resolver_enabled(),
+            public_relay=public_relay_enabled(),
         )
 
     @app.get("/api/rooms/{code}/host/search", response_model=SearchPageResponse)
@@ -468,6 +482,7 @@ def create_app(
             tv_connected=hub.tv_connected(room.code),
             direct_playback=direct_playback_enabled(),
             browser_resolver=browser_resolver_enabled(),
+            public_relay=public_relay_enabled(),
         )
 
     @app.post("/api/rooms/{code}/tv/pause", status_code=204)
@@ -496,6 +511,35 @@ def create_app(
         except PlaybackResolveError as exc:
             logger.warning("Direct playback unavailable for %s: %s", video_id, exc)
             raise RoomError("Direct playback unavailable", 502) from exc
+
+    @app.get(
+        "/api/rooms/{code}/resolve-public/{video_id}",
+        response_model=PublicResolveResponse,
+    )
+    async def resolve_public_streams(
+        code: str,
+        video_id: str,
+        request: Request,
+        maxHeight: int = Query(default=720),
+        force: bool = Query(default=False),
+    ) -> PublicResolveResponse:
+        room = service.require_room(code)
+        service.require_tv(room, _tv_token(request))
+        if not VIDEO_ID_RE.fullmatch(video_id):
+            raise RoomError("Invalid video", 400)
+        if not public_relay_enabled() or not browser_resolver_enabled():
+            raise RoomError("Public resolver relay is disabled", 503)
+        height = max(144, min(1080, maxHeight))
+        try:
+            return await app.state.public_resolver.resolve(
+                video_id,
+                max_height=height,
+                allow_muxed=True,
+                force=force,
+            )
+        except PublicResolveError as exc:
+            logger.warning("Public resolve relay failed for %s: %s", video_id, exc)
+            raise RoomError("Public resolver unavailable", 502) from exc
 
     @app.websocket("/ws/rooms/{code}")
     async def room_websocket(

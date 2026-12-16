@@ -4,25 +4,40 @@ import type { ResolvedStreamsResult, ResolveStreamsOptions } from './types';
 
 export type { ResolvedStreamsResult, ResolveStreamsOptions };
 
+export interface PublicResolverOptions extends ResolveStreamsOptions {
+	relay?: (
+		videoId: string,
+		options: ResolveStreamsOptions
+	) => Promise<ResolvedStreamsResult>;
+}
+
 const QUALITY_GRACE_MS = 1200;
 const DEFAULT_MAX_HEIGHT = 720;
 
 /**
- * Tries the public browser resolvers in parallel and returns the best
- * playable result. Adaptive streams rank above muxed streams, and higher
- * resolution ranks above lower resolution. After a lower-quality result
- * arrives, waits briefly for the other provider before settling so a fast
- * 360p muxed response does not beat a 720p adaptive one.
+ * Tries the public browser resolvers (and optional server relay) in parallel
+ * and returns the best playable result. Adaptive streams rank above muxed
+ * streams, and higher resolution ranks above lower resolution. After a
+ * lower-quality result arrives, waits briefly for the other providers before
+ * settling so a fast 360p muxed response does not beat a 720p adaptive one.
  */
 export async function resolvePublicStreams(
 	videoId: string,
-	options: ResolveStreamsOptions = {}
+	options: PublicResolverOptions = {}
 ): Promise<ResolvedStreamsResult> {
 	const maxHeight = options.maxHeight ?? DEFAULT_MAX_HEIGHT;
+	const baseOptions: ResolveStreamsOptions = {
+		force: options.force,
+		maxHeight: options.maxHeight,
+		allowMuxed: options.allowMuxed
+	};
 	const attempts = [
-		resolveInvidiousStreams(videoId, options),
-		resolvePipedStreams(videoId, options)
+		resolveInvidiousStreams(videoId, baseOptions),
+		resolvePipedStreams(videoId, baseOptions)
 	];
+	if (options.relay) {
+		attempts.push(options.relay(videoId, baseOptions));
+	}
 
 	return new Promise<ResolvedStreamsResult>((resolve, reject) => {
 		let settled = false;

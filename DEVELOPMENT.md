@@ -85,7 +85,8 @@ docker run --rm -e CROONQUEUE_LIVE_TEST=1 -v "C:\Users\kcalda\Downloads\croonque
 | `PORT` | Uvicorn port (default `8000`; Render sets it automatically) |
 | `PUBLIC_BASE_URL` | Origin used for QR/join links, e.g. `http://192.168.1.20:8000`. If unset, derived from forwarded headers/request URL. |
 | `PLAYBACK_MODE` | `auto` (local default) enables the server-side yt-dlp resolver; `iframe` disables only the server resolver. Public browser Invidious/Piped resolution remains controlled by `BROWSER_RESOLVER`. |
-| `BROWSER_RESOLVER` | Set to `0` to disable the public Invidious/Piped browser resolvers and force IFrame-only fallback. |
+| `BROWSER_RESOLVER` | Set to `0` to disable the public Invidious/Piped browser resolvers (and relay) and force IFrame-only fallback. |
+| `PUBLIC_RELAY` | Default on (`1`). Enables the TV-token `/resolve-public/{video_id}` server-side metadata relay for public Invidious/Piped resolvers. Set to `0` to disable only the relay. |
 | `CROONQUEUE_LIVE_TEST` | Set to `1` to run the opt-in live yt-dlp smoke test. |
 
 ## Frontend conventions

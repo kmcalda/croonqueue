@@ -104,6 +104,7 @@ class HostState(BaseModel):
     tv_connected: bool = False
     direct_playback: bool = True
     browser_resolver: bool = True
+    public_relay: bool = True
 
 
 class DirectMedia(BaseModel):
@@ -117,6 +118,13 @@ class DirectStreamsResponse(BaseModel):
     duration_ms: int = 0
     video: DirectMedia
     audio: DirectMedia
+
+
+class PublicResolveResponse(DirectStreamsResponse):
+    provider: str
+    instance: str
+    height: int = 0
+    muxed: bool = False
 
 
 class ApiError(BaseModel):

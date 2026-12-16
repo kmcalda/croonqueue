@@ -126,7 +126,7 @@ docker run --rm -p 8000:8000 -e PUBLIC_BASE_URL="http://<LAN-IP>:8000" croonqueu
 - **Ending a room** is available from the home active-session card or the host panel. Guests and the TV are disconnected and sent back to join/home.
 - **Kicking a guest** from the host Guests tab removes their session and queued songs and disconnects their phone.
 - **Rooms are in-memory** — a server restart, deploy, or Render free-tier spin-down clears rooms. The UI handles this by showing room-unavailable / returning guests to join.
-- **Playback** tries a local ad-free resolver, then public Invidious/Piped browser resolvers in parallel (preferring 720p adaptive streams), then the official YouTube IFrame fallback. If a direct stream fails, it steps down quality (720p → 480p → 360p) before falling back. Ads may appear on the IFrame fallback.
+- **Playback** tries a local ad-free resolver, then public Invidious/Piped browser resolvers plus a server-side public-resolver metadata relay in parallel (preferring 720p adaptive streams), then the official YouTube IFrame fallback. The relay only fetches resolver metadata; video/audio bytes still load directly in the TV browser. If a direct stream fails, it steps down quality (720p → 480p → 360p) before falling back. Ads/YouTube UI may appear on the IFrame fallback.
 
 ## Troubleshooting
 
