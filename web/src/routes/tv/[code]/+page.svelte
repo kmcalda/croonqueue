@@ -382,11 +382,6 @@
 		if (roomMenuDialog?.open) roomMenuDialog.close();
 	}
 
-	function playQueuedFromMenu() {
-		closeRoomMenu();
-		void runPlayerCommand('play');
-	}
-
 	function leaveTvRoom() {
 		closeRoomMenu();
 		pauseTvOnLeave();
@@ -1671,17 +1666,6 @@
 				<div class="eyebrow">Room {room?.code ?? ''}</div>
 				<h2 id="tv-room-dialog-title">TV room options</h2>
 			</div>
-			{#if room && room.phase === 'IDLE' && room.queue.length > 0}
-				<button
-					type="button"
-					class="btn btn-primary btn-block icon-label"
-					onclick={playQueuedFromMenu}
-					disabled={tvBusy || !hostPin}
-				>
-					<Icon name="play" size={16} /> Play queued songs
-				</button>
-				<div class="small muted">Starts the first queued song.</div>
-			{/if}
 			<button type="button" class="btn btn-block icon-label" onclick={leaveTvRoom}>
 				<Icon name="logout" size={16} /> Leave TV room
 			</button>
