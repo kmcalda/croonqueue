@@ -60,7 +60,7 @@ Countdown state includes `countdown_seconds` and `countdown_total`; pausing stor
 - Host: `X-Host-Pin` header (or `?pin=`).
 - Guest: `X-Guest-Token` header or `Authorization: Bearer <token>`.
 - TV: `X-TV-Token` header.
-- Room close (`DELETE /api/rooms/{code}`) accepts either a valid TV token or valid host PIN.
+- Room close (`DELETE /api/rooms/{code}`) accepts either a valid TV token or valid host PIN. `Hub.close_room` removes and pops room connections immediately and closes sockets concurrently in a background task, so `DELETE` returns `204` without waiting on WebSocket close-handshake timeouts (each client receives close code `4404`).
 - WebSocket close codes: `4404` room gone, `4401` expired/invalid token or kicked guest, `4400` bad request/unknown role. Guest fatal `4404` redirects to join missing; kicked guest (`4401`) is sent back to join and their token is cleared.
 
 ## REST API
@@ -132,19 +132,20 @@ Both direct resolvers feed `web/src/lib/directPlayer.ts`: video-only muted in `<
 ## Search
 
 - Raw InnerTube WEB `httpx` client in `api/app/search.py`, behind `SearchProvider` for tests/replacement.
-- Strict karaoke filter requires karaoke/instrumental/minus-one/backing-track terms and rejects reaction/tutorial/concert terms. Plain queries lacking a karaoke term are augmented with `karaoke` (`build_search_query`) before searching.
+- Search modes (`?mode=karaoke|lyrics|music_video`, default `karaoke`) flow through `/api/rooms/{code}/search` and `/api/rooms/{code}/host/search`. `build_search_query(query, mode)` appends `karaoke`, `lyrics`, or `official music video` when missing.
+- Filters: karaoke requires karaoke/instrumental/minus-one/backing-track terms; lyrics requires a lyric(s) term; music_video rejects karaoke/reaction/tutorial/concert and lyric-video terms while keeping clean candidates in YouTube relevance order (no strict official-keyword narrowing, so artist-channel official uploads without “official”/VEVO in the title/channel aren’t dropped). Reaction/tutorial/concert terms are rejected across modes. Invalid modes return 400.
 - A video must have appeared in search in that room (`room.known_videos`, kept for the room lifetime) before it can be queued, so persisted sessionStorage search results remain addable after long idle periods.
-- Search cursors are guest/host-bound and expire after 10 minutes. Initial results live under `contents.twoColumnSearchResultsRenderer…`; continuations under `onResponseReceivedCommands[].appendContinuationItemsAction.continuationItems`.
+- Search cursors are guest/host-bound, mode-scoped, and expire after 10 minutes (mode mismatch returns 410). Search cache keys include mode. Initial results live under `contents.twoColumnSearchResultsRenderer…`; continuations under `onResponseReceivedCommands[].appendContinuationItemsAction.continuationItems`.
 - Suggestions use `suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=en&q=...` via `InnerTubeSearchProvider.suggest`; cached 60s server-side.
-- `SearchPanel.svelte` adds client-side genre pills (no “All” pill; hidden while typing; active pill toggles off), recent searches excluding genre labels, 220ms debounced suggestions with keyboard nav, skeleton loading, infinite scroll, and session persistence.
+- `SearchPanel.svelte` adds search-mode pills (`Karaoke` / `Lyrics` / `Official MV`) that re-run the current search, client-side genre pills (no “All” pill; hidden while typing; active pill toggles off), recent searches excluding genre labels, 220ms debounced suggestions with keyboard nav, skeleton loading, infinite scroll, and session persistence (including mode).
 
 ## Frontend architecture
 
-- Routes: `/` landing + active session cards, `/tv/[code]` TV player, `/join/[code]`, `/room/[code]` guest remote, `/host/[code]` host panel.
+- Routes: `/` landing + active session cards (the “OR USE A ROOM CODE / Join a room” card hides while checking sessions or while any TV/host/guest active card is shown), `/tv/[code]` TV player, `/join/[code]`, `/room/[code]` guest remote, `/host/[code]` host panel.
 - `+layout.svelte` mounts `AmbientBackground` globally. Mobile guest/host views hide the animated ambient layer and use static gradients; home keeps animation.
 - TV player:
   - Waiting screen with QR/join/PIN, ambient background, fullscreen icon; full-screen APIs include standard + `webkit` fallbacks.
-  - Intro/NEXT countdown card with requester mic image (`requester-mic.svg`), requester name, SVG progress ring driven by `countdown_seconds / countdown_total`, per-second number pop, tick sound.
+  - Intro/NEXT countdown card with requester mic image (`requester-mic.svg`), requester name, SVG progress ring driven by `countdown_seconds / countdown_total`, per-second number pop, tick sound. On the INTRO/NEXT → PLAYBACK transition the TV holds the countdown overlay (`0` + `starting`) until the active player reports `PLAYING`; the hold clears on pause/stop/phase changes so it cannot stick.
   - Playback HUD auto-hides on start/idle and reveals on pointer/key; top-right room code chip; controls Play/Pause, Skip, Stop, Fullscreen (hidden while fullscreen); end panel shows Up next or QR when queue empty and shrinks the video area instead of covering it.
   - Score page mirrors high-energy score card: count-up (500ms delay, 1.5s eased), sequential faceted star reveal, badge reveal at 2.2s, canvas confetti at 2.3s for 2.5s, applause/chime via `scoreSounds.ts`. Reduced motion skips animations.
   - Leaving TV sends keepalive pause request; resumed paused room shows controls with Play.

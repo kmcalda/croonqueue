@@ -86,6 +86,8 @@
 	let endConfirmOpen = $state(false);
 	let activityToasts = $state<ActivityEvent[]>([]);
 	const activityTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	let countdownHold = $state(false);
+	let heldCountdownLabel = $state<'First singer' | 'Next singer'>('First singer');
 
 	const joinLink = $derived(
 		joinUrl || (typeof window !== 'undefined' ? `${window.location.origin}/join/${code}` : '')
@@ -94,11 +96,14 @@
 		typeof window !== 'undefined' ? `${window.location.origin}/host/${code}` : ''
 	);
 	const showWaiting = $derived(!!room && room.phase === 'IDLE');
-	const showIntro = $derived(!!room && (room.phase === 'INTRO' || room.phase === 'NEXT'));
+	const showCountdownHold = $derived(!!room && room.phase === 'PLAYBACK' && countdownHold);
+	const showIntro = $derived(
+		!!room && (room.phase === 'INTRO' || room.phase === 'NEXT' || showCountdownHold)
+	);
 	const showScore = $derived(!!room && room.phase === 'SCORE');
 	const scoreFinal = $derived(room?.score ?? 0);
 	const scoreSongKey = $derived(room?.now_playing?.id ?? room?.now_playing?.video_id ?? '');
-	const showPlayback = $derived(!!room && room.phase === 'PLAYBACK');
+	const showPlayback = $derived(!!room && room.phase === 'PLAYBACK' && !showCountdownHold);
 	const countdownTotal = $derived(Math.max(1, room?.countdown_total ?? 13));
 	const countdownProgress = $derived(
 		Math.min(1, Math.max(0, (room?.countdown_seconds ?? 0) / countdownTotal))
@@ -115,6 +120,7 @@
 	const showEndPanel = $derived(
 		!!room &&
 			room.phase === 'PLAYBACK' &&
+			!showCountdownHold &&
 			remainingMs > 0 &&
 			remainingMs <= 15000
 	);
@@ -325,6 +331,7 @@
 	async function endRoom() {
 		if (!tvToken || endingRoom) return;
 		endingRoom = true;
+		showLocalNotice('Ending room…');
 		try {
 			await api.closeRoom(code, tvToken);
 			leavePauseSent = true;
@@ -464,8 +471,18 @@
 		}
 		if (message.type === 'snapshot' && message.room) {
 			const next = message.room;
+			const previousPhase = currentPhase;
 			room = next;
 			currentPhase = next.phase;
+			if (
+				(previousPhase === 'INTRO' || previousPhase === 'NEXT') &&
+				next.phase === 'PLAYBACK'
+			) {
+				heldCountdownLabel = previousPhase === 'INTRO' ? 'First singer' : 'Next singer';
+				countdownHold = true;
+			} else if (next.phase !== 'PLAYBACK') {
+				countdownHold = false;
+			}
 			if (next.phase !== 'PLAYBACK') {
 				stopProgress();
 				if (engine !== null) stopPlayback();
@@ -495,6 +512,7 @@
 			if (!videoId) return;
 			playVideo(videoId, Number(message.position_ms || 0), Boolean(message.resume), false);
 		} else if (command === 'pause') {
+			countdownHold = false;
 			if (engine === 'direct' && directPlayer) {
 				directPlayer.pause();
 				return;
@@ -694,6 +712,7 @@
 				// ignore
 			}
 		}
+		countdownHold = false;
 	}
 
 	function stateName(raw: number): string {
@@ -734,8 +753,10 @@
 			}
 			return;
 		}
-		if (state === 1) reportState('PLAYING');
-		else if (state === 2) reportState('PAUSED');
+		if (state === 1) {
+			countdownHold = false;
+			reportState('PLAYING');
+		} else if (state === 2) reportState('PAUSED');
 		else if (state === 3 || state === 5 || state === -1) reportState('LOADING');
 	}
 
@@ -850,6 +871,7 @@
 		if (engine !== 'direct' || !currentVideoId) return;
 		if (state === 'PLAYING') {
 			directFailureCount = 0;
+			countdownHold = false;
 		}
 		reportState(state);
 	}
@@ -1133,7 +1155,13 @@
 						<div class="tv-stage-head">
 							<div class="tv-stage-singer">
 								<img class="tv-stage-mic" src="/requester-mic.svg" alt="" />
-								<span>{room.phase === 'INTRO' ? 'First singer' : 'Next singer'}</span>
+								<span>
+									{showCountdownHold
+										? heldCountdownLabel
+										: room.phase === 'INTRO'
+											? 'First singer'
+											: 'Next singer'}
+								</span>
 								<strong>{room.now_playing?.added_by ?? 'Singer'}</strong>
 							</div>
 							{#if room.countdown_paused}
@@ -1174,7 +1202,7 @@
 									{#key room.countdown_seconds}
 										<span class="tv-countdown-number">{room.countdown_seconds}</span>
 									{/key}
-									<span class="tv-countdown-label">seconds</span>
+									<span class="tv-countdown-label">{showCountdownHold ? 'starting' : 'seconds'}</span>
 								</div>
 								<div class="tv-song-title">
 									<Marquee text={room.now_playing?.title ?? ''} speed={65} />

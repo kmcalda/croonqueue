@@ -1,3 +1,5 @@
+import type { SearchMode } from './types';
+
 export interface FavoriteSong {
 	video_id: string;
 	title: string;
@@ -5,6 +7,7 @@ export interface FavoriteSong {
 	thumbnail_url: string;
 	duration_seconds: number;
 	added_at: number;
+	mode?: SearchMode;
 }
 
 const STORAGE_KEY = 'croonqueue.favorites';
@@ -56,7 +59,8 @@ export function addFavorite(
 		channel: song.channel,
 		thumbnail_url: song.thumbnail_url,
 		duration_seconds: song.duration_seconds,
-		added_at: Date.now()
+		added_at: Date.now(),
+		mode: song.mode ?? 'karaoke'
 	};
 	return saveFavorites([favorite, ...existing.filter((item) => item.video_id !== favorite.video_id)]);
 }

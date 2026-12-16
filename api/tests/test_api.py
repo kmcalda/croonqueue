@@ -1,8 +1,11 @@
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from app.main import create_app
+from app.main import Hub, WsClient, create_app
+from app.room_service import RoomService
 from app.search import FakeSearchProvider
 
 
@@ -134,6 +137,59 @@ def test_health_and_room_lifecycle(client: TestClient):
     )
 
 
+def test_search_modes(client: TestClient):
+    created, joined = create_and_join(client)
+    code = created["code"]
+    pin = created["host_pin"]
+    token = joined["token"]
+
+    lyrics = client.get(
+        f"/api/rooms/{code}/search?q=tattoo&mode=lyrics",
+        headers={"X-Guest-Token": token},
+    )
+    assert lyrics.status_code == 200
+    lyrics_body = lyrics.json()
+    assert lyrics_body["results"]
+    assert all("Lyrics" in item["title"] for item in lyrics_body["results"])
+    assert all(item["channel"] == "Fake Lyrics" for item in lyrics_body["results"])
+    cursor = lyrics_body["next_cursor"]
+    assert cursor
+
+    # Cursor is bound to the mode that created it.
+    mismatch = client.get(
+        f"/api/rooms/{code}/search?mode=karaoke&cursor={cursor}",
+        headers={"X-Guest-Token": token},
+    )
+    assert mismatch.status_code == 410
+
+    karaoke = client.get(
+        f"/api/rooms/{code}/search?q=tattoo&mode=karaoke",
+        headers={"X-Guest-Token": token},
+    )
+    assert karaoke.status_code == 200
+    assert all("Karaoke" in item["title"] for item in karaoke.json()["results"])
+
+    mv = client.get(
+        f"/api/rooms/{code}/search?q=tattoo&mode=music_video",
+        headers={"X-Guest-Token": token},
+    )
+    assert mv.status_code == 200
+    assert all("Official Music Video" in item["title"] for item in mv.json()["results"])
+
+    host_lyrics = client.get(
+        f"/api/rooms/{code}/host/search?q=tattoo&mode=lyrics",
+        headers={"X-Host-Pin": pin},
+    )
+    assert host_lyrics.status_code == 200
+    assert all("Lyrics" in item["title"] for item in host_lyrics.json()["results"])
+
+    invalid = client.get(
+        f"/api/rooms/{code}/search?q=tattoo&mode=invalid",
+        headers={"X-Guest-Token": token},
+    )
+    assert invalid.status_code == 400
+
+
 def test_close_room_auth(client: TestClient):
     created, joined = create_and_join(client)
     code = created["code"]
@@ -179,6 +235,53 @@ def test_close_room_auth(client: TestClient):
         ).status_code
         == 404
     )
+
+
+def test_hub_close_room_does_not_wait_for_socket_close_timeouts():
+    class SlowCloseWebSocket:
+        async def close(self, code: int | None = None, reason: str | None = None) -> None:
+            await asyncio.sleep(0.5)
+
+    service = RoomService(FakeSearchProvider())
+    hub = Hub(service)
+    room = service.create_room()
+    hub.add(
+        room.code,
+        WsClient(websocket=SlowCloseWebSocket(), role="tv", token=room.tv_token),  # type: ignore[arg-type]
+    )
+
+    async def scenario() -> None:
+        service.close_room(room.code)
+        start = asyncio.get_running_loop().time()
+        hub.close_room(room.code)
+        elapsed = asyncio.get_running_loop().time() - start
+        assert elapsed < 0.05
+        assert room.code not in hub.connections
+        await asyncio.sleep(0.01)
+
+    asyncio.run(scenario())
+
+
+def test_close_room_closes_connected_sockets(client: TestClient):
+    created, joined = create_and_join(client)
+    code = created["code"]
+    pin = created["host_pin"]
+    with (
+        client.websocket_connect(
+            f"/ws/rooms/{code}?role=tv&token={created['tv_token']}"
+        ) as tv,
+        client.websocket_connect(f"/ws/rooms/{code}?role=host&token={pin}") as host,
+    ):
+        closed = client.delete(
+            f"/api/rooms/{code}", headers={"X-TV-Token": created["tv_token"]}
+        )
+        assert closed.status_code == 204
+        assert client.get(f"/api/rooms/{code}").status_code == 404
+        for ws in (tv, host):
+            with pytest.raises(WebSocketDisconnect) as exc:
+                for _ in range(20):
+                    ws.receive_json()
+            assert exc.value.code == 4404
 
 
 def test_tv_pause_endpoint(client: TestClient):

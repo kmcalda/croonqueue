@@ -3,14 +3,18 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import Marquee from '#lib/components/Marquee.svelte';
 	import { formatDuration } from '#lib/format';
-	import type { SearchPageResponse, SearchResult } from '#lib/types';
+	import type { SearchMode, SearchPageResponse, SearchResult } from '#lib/types';
 
 	interface Props {
-		search: (query: string, cursor: string | null) => Promise<SearchPageResponse>;
+		search: (
+			query: string,
+			cursor: string | null,
+			mode: SearchMode
+		) => Promise<SearchPageResponse>;
 		add: (videoId: string) => Promise<void>;
 		placeholder?: string;
 		favorites?: string[];
-		onToggleFavorite?: (result: SearchResult) => void;
+		onToggleFavorite?: (result: SearchResult, mode: SearchMode) => void;
 		showGenres?: boolean;
 		persistKey?: string;
 		inQueue?: string[];
@@ -23,7 +27,7 @@
 	let {
 		search,
 		add,
-		placeholder = 'Search karaoke songs...',
+		placeholder,
 		favorites = [],
 		onToggleFavorite,
 		showGenres = true,
@@ -46,11 +50,42 @@
 		{ label: 'Duets', term: 'duet' },
 		{ label: 'Christmas', term: 'christmas' }
 	];
+	const MODES: Array<{
+		id: SearchMode;
+		label: string;
+		noun: string;
+		placeholder: string;
+	}> = [
+		{
+			id: 'karaoke',
+			label: 'Karaoke',
+			noun: 'karaoke songs',
+			placeholder: 'Search karaoke songs...'
+		},
+		{
+			id: 'lyrics',
+			label: 'Lyrics',
+			noun: 'lyric videos',
+			placeholder: 'Search lyrics...'
+		},
+		{
+			id: 'music_video',
+			label: 'Official MV',
+			noun: 'official music videos',
+			placeholder: 'Search official music videos...'
+		}
+	];
 	const RECENT_KEY = 'croonqueue.recentSearches';
 	const storageKey = $derived(persistKey ? `croonqueue.search.${persistKey}` : null);
+	let selectedMode = $state<SearchMode>('karaoke');
+	const selectedModeMeta = $derived(
+		MODES.find((mode) => mode.id === selectedMode) ?? MODES[0]
+	);
+	const effectivePlaceholder = $derived(placeholder || selectedModeMeta.placeholder);
 
 	let query = $state('');
 	let lastQuery = $state('');
+	let searchSeq = 0;
 	let results = $state<SearchResult[]>([]);
 	let nextCursor = $state<string | null>(null);
 	let loading = $state(false);
@@ -106,6 +141,12 @@
 					if (typeof saved.selectedGenre === 'string' && GENRES.some((g) => g.label === saved.selectedGenre)) {
 						selectedGenre = saved.selectedGenre;
 					}
+					if (
+						typeof saved.mode === 'string' &&
+						MODES.some((mode) => mode.id === saved.mode)
+					) {
+						selectedMode = saved.mode as SearchMode;
+					}
 				}
 			} catch {
 				// Ignore malformed session state.
@@ -125,7 +166,8 @@
 					results,
 					nextCursor,
 					hasSearched,
-					selectedGenre
+					selectedGenre,
+					mode: selectedMode
 				})
 			);
 		} catch {
@@ -172,24 +214,29 @@
 	}
 
 	async function performSearch(searchQuery: string, displayTerm: string, remember = true) {
+		const seq = ++searchSeq;
+		const mode = selectedMode;
 		loading = true;
+		loadingMore = false;
 		error = '';
 		hasSearched = true;
 		lastQuery = searchQuery;
 		showSuggestions = false;
 		activeSuggestion = -1;
 		try {
-			const page = await search(searchQuery, null);
+			const page = await search(searchQuery, null, mode);
+			if (seq !== searchSeq) return;
 			results = page.results;
 			nextCursor = page.next_cursor;
 			addedIds = [];
 			if (remember) rememberSearch(displayTerm || searchQuery);
 		} catch (err) {
+			if (seq !== searchSeq) return;
 			error = err instanceof Error ? err.message : 'Search failed';
 			results = [];
 			nextCursor = null;
 		} finally {
-			loading = false;
+			if (seq === searchSeq) loading = false;
 		}
 	}
 
@@ -232,6 +279,26 @@
 		query = term;
 		selectedGenre = '';
 		void performSearch(term, term);
+	}
+
+	function selectMode(mode: SearchMode) {
+		if (mode === selectedMode) return;
+		selectedMode = mode;
+		error = '';
+		searchSeq += 1;
+		loading = false;
+		loadingMore = false;
+		addedIds = [];
+		const raw = query.trim();
+		const term =
+			[raw, selectedGenreTerm].filter(Boolean).join(' ').trim() || lastQuery.trim();
+		if (hasSearched && term.length >= 2) {
+			void performSearch(term, raw || selectedGenre, raw.length >= 2);
+		} else {
+			results = [];
+			nextCursor = null;
+			hasSearched = false;
+		}
 	}
 
 	function onSearchInput(event: Event) {
@@ -292,17 +359,21 @@
 
 	async function loadMore() {
 		if (!nextCursor || loadingMore) return;
+		const seq = searchSeq;
+		const mode = selectedMode;
 		loadingMore = true;
 		error = '';
 		try {
-			const page = await search(lastQuery, nextCursor);
+			const page = await search(lastQuery, nextCursor, mode);
+			if (seq !== searchSeq) return;
 			const existing = new Set(results.map((item) => item.video_id));
 			results = [...results, ...page.results.filter((item) => !existing.has(item.video_id))];
 			nextCursor = page.next_cursor;
 		} catch (err) {
+			if (seq !== searchSeq) return;
 			error = err instanceof Error ? err.message : 'Could not load more results';
 		} finally {
-			loadingMore = false;
+			if (seq === searchSeq) loadingMore = false;
 		}
 	}
 
@@ -335,6 +406,19 @@
 
 <div class="stack search-panel">
 	<div class="search-sticky stack">
+		<div class="mode-row" role="group" aria-label="Search type">
+			{#each MODES as mode (mode.id)}
+				<button
+					type="button"
+					class="genre-pill mode-pill"
+					class:active={selectedMode === mode.id}
+					aria-pressed={selectedMode === mode.id}
+					onclick={() => selectMode(mode.id)}
+				>
+					{mode.label}
+				</button>
+			{/each}
+		</div>
 		<form class="search-box" onsubmit={runSearch}>
 			<div class="search-input-wrap grow">
 				<Icon name="search" size={17} class="search-input-icon" />
@@ -349,12 +433,12 @@
 						if (suggestions.length > 0) showSuggestions = true;
 					}}
 					onblur={() => (showSuggestions = false)}
-					{placeholder}
+					placeholder={effectivePlaceholder}
 					autocomplete="off"
 					maxlength="80"
 					spellcheck="false"
 					enterkeyhint="search"
-					aria-label="Search karaoke songs"
+					aria-label={`Search ${selectedModeMeta.noun}`}
 					aria-autocomplete="list"
 					aria-expanded={showSuggestions && suggestions.length > 0}
 					aria-controls={listboxId}
@@ -422,7 +506,7 @@
 	{/if}
 
 	{#if loading}
-		<div class="results-skeleton" aria-label="Searching karaoke songs">
+		<div class="results-skeleton" aria-label={`Searching ${selectedModeMeta.noun}`}>
 			{#each [0, 1, 2, 3] as item (item)}
 				<div class="card skeleton-card">
 					<div class="skeleton skeleton-thumb"></div>
@@ -437,12 +521,12 @@
 	{:else if hasSearched && results.length === 0 && !error}
 		<div class="card empty">
 			<div class="empty-icon"><Icon name="search" size={24} /></div>
-			No karaoke results found. Try another title or artist.
+			No {selectedModeMeta.noun} found. Try another title or artist.
 		</div>
 	{:else if results.length > 0}
 		<div class="results-head">
 			<span class="card-title">Results</span>
-			<span class="muted tiny">{results.length} karaoke songs</span>
+			<span class="muted tiny">{results.length} {selectedModeMeta.noun}</span>
 		</div>
 		<div class="card results-card">
 			<div>
@@ -477,7 +561,7 @@
 									type="button"
 									class="star-btn search-star"
 									class:active={isFavorite(result.video_id)}
-									onclick={() => onToggleFavorite(result)}
+									onclick={() => onToggleFavorite(result, selectedMode)}
 									aria-label={isFavorite(result.video_id) ? 'Remove from favorites' : 'Save to favorites'}
 									title={isFavorite(result.video_id) ? 'Saved' : 'Save to favorites'}
 								>
@@ -508,7 +592,7 @@
 			{#if nextCursor}
 				<div class="results-sentinel" bind:this={sentinel}>
 					{#if loadingMore}
-						<span class="spinner"></span> Loading more karaoke songs…
+						<span class="spinner"></span> Loading more {selectedModeMeta.noun}…
 					{:else}
 						Scroll for more
 					{/if}
@@ -541,6 +625,22 @@
 	.search-sticky:focus-within {
 		border-color: rgba(49, 217, 245, 0.25);
 		background: rgba(12, 7, 24, 0.86);
+	}
+
+	.mode-row {
+		display: flex;
+		gap: 0.35rem;
+		overflow-x: auto;
+		padding: 0.05rem 0.05rem 0;
+		scrollbar-width: none;
+	}
+
+	.mode-row::-webkit-scrollbar {
+		display: none;
+	}
+
+	.mode-pill {
+		font-weight: 750;
 	}
 
 	.search-input-wrap {

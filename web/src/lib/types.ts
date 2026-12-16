@@ -60,6 +60,8 @@ export interface JoinResponse {
 	room: RoomSnapshot;
 }
 
+export type SearchMode = 'karaoke' | 'lyrics' | 'music_video';
+
 export interface SearchResult {
 	video_id: string;
 	title: string;

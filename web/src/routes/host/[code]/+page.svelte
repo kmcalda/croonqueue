@@ -17,7 +17,14 @@
 		getHostPin,
 		setHostPin
 	} from '#lib/session';
-	import type { ActivityEvent, GuestInfo, HostCommand, RoomSnapshot, WsMessage } from '#lib/types';
+	import type {
+		ActivityEvent,
+		GuestInfo,
+		HostCommand,
+		RoomSnapshot,
+		SearchMode,
+		WsMessage
+	} from '#lib/types';
 	import { RoomSocket, type SocketStatus } from '#lib/ws';
 
 	const code = $derived(String(page.params.code || '').toUpperCase());
@@ -436,8 +443,8 @@
 		}
 	}
 
-	async function searchSongs(query: string, cursor: string | null) {
-		return api.hostSearch(code, pin, query, cursor);
+	async function searchSongs(query: string, cursor: string | null, mode: SearchMode) {
+		return api.hostSearch(code, pin, query, cursor, mode);
 	}
 
 	async function addSong(videoId: string) {
@@ -774,7 +781,6 @@
 					<SearchPanel
 						search={searchSongs}
 						add={addSong}
-						placeholder="Search karaoke songs..."
 						persistKey={`host:${code}`}
 						inQueue={activeOwnedSongIds}
 						queuedByOthers={queuedByOthers}

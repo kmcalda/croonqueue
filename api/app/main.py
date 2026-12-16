@@ -57,6 +57,7 @@ class Hub:
     def __init__(self, service: RoomService):
         self.service = service
         self.connections: dict[str, set[WsClient]] = {}
+        self._background_tasks: set[asyncio.Task[Any]] = set()
 
     def add(self, code: str, client: WsClient) -> None:
         self.connections.setdefault(code, set()).add(client)
@@ -96,14 +97,27 @@ class Hub:
         except Exception:
             return False
 
+    def close_room(self, code: str) -> None:
+        """Remove and close room sockets without waiting for close handshakes."""
+        clients = list(self.connections.pop(code, set()))
+        if not clients:
+            return
+        task = asyncio.create_task(self._close_clients(clients))
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
+    async def _close_clients(self, clients: list[WsClient]) -> None:
+        async def close_one(client: WsClient) -> None:
+            with suppress(Exception):
+                await client.websocket.close(code=4404, reason="Room not found")
+
+        await asyncio.gather(*(close_one(client) for client in clients), return_exceptions=True)
+
     async def broadcast_room(self, code: str) -> None:
         room = self.service.rooms.get(code)
         clients = list(self.connections.get(code, set()))
         if room is None:
-            for client in clients:
-                with suppress(Exception):
-                    await client.websocket.close(code=4404, reason="Room not found")
-                self.remove(code, client)
+            self.close_room(code)
             return
         commands = room.outbox[:]
         room.outbox.clear()
@@ -290,7 +304,7 @@ def create_app(
         else:
             raise RoomError("TV session or host PIN required", 401)
         service.close_room(room.code)
-        await hub.broadcast_room(room.code)
+        hub.close_room(room.code)
         return Response(status_code=204)
 
     @app.get("/api/rooms/{code}/search", response_model=SearchPageResponse)
@@ -299,10 +313,11 @@ def create_app(
         request: Request,
         q: str | None = Query(default=None),
         cursor: str | None = Query(default=None),
+        mode: str = Query(default="karaoke"),
     ) -> SearchPageResponse:
         room = service.require_room(code)
         guest = service.require_guest(room, _guest_token(request))
-        return await service.guest_search(room, guest, q, cursor)
+        return await service.guest_search(room, guest, q, cursor, mode)
 
     @app.get("/api/rooms/{code}/suggest", response_model=SuggestResponse)
     async def guest_suggest(
@@ -379,10 +394,11 @@ def create_app(
         request: Request,
         q: str | None = Query(default=None),
         cursor: str | None = Query(default=None),
+        mode: str = Query(default="karaoke"),
     ) -> SearchPageResponse:
         room = service.require_room(code)
         service.require_host(room, _host_pin(request))
-        return await service.host_search(room, q, cursor)
+        return await service.host_search(room, q, cursor, mode)
 
     @app.get("/api/rooms/{code}/host/suggest", response_model=SuggestResponse)
     async def host_suggest(

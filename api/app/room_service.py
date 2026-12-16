@@ -21,7 +21,13 @@ from .models import (
     SearchPageResponse,
     SearchResult,
 )
-from .search import SearchPage, SearchProvider, SearchUnavailable
+from .search import (
+    DEFAULT_SEARCH_MODE,
+    SEARCH_MODES,
+    SearchPage,
+    SearchProvider,
+    SearchUnavailable,
+)
 
 MAX_GUESTS = 20
 MAX_SONGS_PER_GUEST = 4
@@ -83,6 +89,7 @@ class SearchCursor:
     query: str
     continuation: str
     expires_at: float
+    mode: str = DEFAULT_SEARCH_MODE
 
 
 @dataclass
@@ -327,7 +334,11 @@ class RoomService:
         cursor: str | None,
         *,
         limit: int,
+        mode: str = DEFAULT_SEARCH_MODE,
     ) -> SearchPageResponse:
+        search_mode = (mode or DEFAULT_SEARCH_MODE).strip().lower()
+        if search_mode not in SEARCH_MODES:
+            raise RoomError("Unknown search mode", 400)
         self._check_rate(owner_key, limit)
         self._cleanup_cursors()
 
@@ -338,6 +349,7 @@ class RoomService:
             if (
                 saved is None
                 or saved.owner_id != owner_id
+                or saved.mode != search_mode
                 or saved.expires_at <= time.time()
             ):
                 raise RoomError("Search results expired. Search again.", 410)
@@ -348,13 +360,15 @@ class RoomService:
             if len(search_query) < 2:
                 raise RoomError("Type at least 2 characters", 400)
 
-        cache_key = f"{search_query}|{continuation or ''}"
+        cache_key = f"{search_mode}|{search_query}|{continuation or ''}"
         cached = self._search_cache.get(cache_key)
         if cached and cached[0] > time.time():
             page = cached[1]
         else:
             try:
-                page = await self.search_provider.search_page(search_query, continuation)
+                page = await self.search_provider.search_page(
+                    search_query, continuation, search_mode
+                )
             except SearchUnavailable as exc:
                 raise RoomError("YouTube search is unavailable right now.", 502) from exc
             self._search_cache[cache_key] = (time.time() + 60.0, page)
@@ -371,11 +385,17 @@ class RoomService:
                 query=search_query,
                 continuation=page.next_token,
                 expires_at=now + CURSOR_TTL_SECONDS,
+                mode=search_mode,
             )
         return SearchPageResponse(results=page.results, next_cursor=next_cursor)
 
     async def guest_search(
-        self, room: Room, guest: Guest, query: str | None, cursor: str | None
+        self,
+        room: Room,
+        guest: Guest,
+        query: str | None,
+        cursor: str | None,
+        mode: str = DEFAULT_SEARCH_MODE,
     ) -> SearchPageResponse:
         return await self.search_page(
             room,
@@ -384,10 +404,15 @@ class RoomService:
             query,
             cursor,
             limit=GUEST_SEARCH_LIMIT,
+            mode=mode,
         )
 
     async def host_search(
-        self, room: Room, query: str | None, cursor: str | None
+        self,
+        room: Room,
+        query: str | None,
+        cursor: str | None,
+        mode: str = DEFAULT_SEARCH_MODE,
     ) -> SearchPageResponse:
         return await self.search_page(
             room,
@@ -396,6 +421,7 @@ class RoomService:
             query,
             cursor,
             limit=HOST_SEARCH_LIMIT,
+            mode=mode,
         )
 
     async def _suggest(

@@ -416,34 +416,36 @@
 				{/if}
 			{/if}
 
-			<div class="divider">or use a room code</div>
+			{#if !checkingSession && !activeTv && !activeHost && !activeGuest}
+				<div class="divider">or use a room code</div>
 
-			<div class="card stack">
-				<div class="row spread">
-					<span class="eyebrow">Join a room</span>
-					<span class="tiny muted">6-character code</span>
+				<div class="card stack">
+					<div class="row spread">
+						<span class="eyebrow">Join a room</span>
+						<span class="tiny muted">6-character code</span>
+					</div>
+					<input
+						class="input code-input"
+						value={code}
+						oninput={onCodeInput}
+						placeholder="ABC123"
+						maxlength="6"
+						autocapitalize="characters"
+						autocomplete="off"
+						enterkeyhint="go"
+						spellcheck="false"
+						aria-label="Room code"
+					/>
+					<div class="row">
+						<button class="btn btn-primary grow icon-label" onclick={joinAsGuest} disabled={code.length !== 6}>
+							<Icon name="mic" size={16} /> Join as guest
+						</button>
+						<button class="btn grow icon-label" onclick={openHost} disabled={code.length !== 6}>
+							<Icon name="settings" size={16} /> Host panel
+						</button>
+					</div>
 				</div>
-				<input
-					class="input code-input"
-					value={code}
-					oninput={onCodeInput}
-					placeholder="ABC123"
-					maxlength="6"
-					autocapitalize="characters"
-					autocomplete="off"
-					enterkeyhint="go"
-					spellcheck="false"
-					aria-label="Room code"
-				/>
-				<div class="row">
-					<button class="btn btn-primary grow icon-label" onclick={joinAsGuest} disabled={code.length !== 6}>
-						<Icon name="mic" size={16} /> Join as guest
-					</button>
-					<button class="btn grow icon-label" onclick={openHost} disabled={code.length !== 6}>
-						<Icon name="settings" size={16} /> Host panel
-					</button>
-				</div>
-			</div>
+			{/if}
 
 			{#if error}
 				<div class="error-box" role="alert">{error}</div>

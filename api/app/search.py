@@ -21,12 +21,18 @@ REQUIRED_TERMS = re.compile(
     r"karaoke|instrumental|minus[\s-]?one|backing[\s-]?track|videoke|sing[\s-]?along",
     re.IGNORECASE,
 )
+LYRICS_TERMS = re.compile(r"\blyrics?\b", re.IGNORECASE)
+OFFICIAL_QUERY_TERMS = re.compile(
+    r"\bofficial\b|\bmusic\s+video\b|\bmv\b|\bvevo\b", re.IGNORECASE
+)
 REJECTED_TERMS = re.compile(
     r"\breaction\b|\btutorial\b|\blesson\b|\bconcert\b|\binterview\b|\breview\b|"
     r"\bunboxing\b|\bbehind the scenes\b|\bmaking of\b",
     re.IGNORECASE,
 )
 DURATION_RE = re.compile(r"^(?:(\d+):)?(\d{1,2}):(\d{2})$")
+SEARCH_MODES = ("karaoke", "lyrics", "music_video")
+DEFAULT_SEARCH_MODE = "karaoke"
 
 
 @dataclass
@@ -37,7 +43,10 @@ class SearchPage:
 
 class SearchProvider(Protocol):
     async def search_page(
-        self, query: str, continuation: str | None = None
+        self,
+        query: str,
+        continuation: str | None = None,
+        mode: str = DEFAULT_SEARCH_MODE,
     ) -> SearchPage: ...
 
     async def suggest(self, query: str) -> list[str]: ...
@@ -52,16 +61,42 @@ def is_karaoke(title: str, channel: str) -> bool:
     return bool(REQUIRED_TERMS.search(haystack)) and not REJECTED_TERMS.search(haystack)
 
 
-def build_search_query(query: str) -> str:
-    """Bias plain song/artist searches toward karaoke results.
+def is_lyrics(title: str, channel: str) -> bool:
+    haystack = f"{title} {channel}"
+    return bool(LYRICS_TERMS.search(haystack)) and not REJECTED_TERMS.search(haystack)
 
-    The result filter is strict, so a query like "Tattoo" would otherwise be
+
+def is_music_video_candidate(title: str, channel: str) -> bool:
+    haystack = f"{title} {channel}"
+    return (
+        not REJECTED_TERMS.search(haystack)
+        and not REQUIRED_TERMS.search(haystack)
+        and not LYRICS_TERMS.search(haystack)
+    )
+
+
+def result_matches_mode(title: str, channel: str, mode: str = DEFAULT_SEARCH_MODE) -> bool:
+    if mode == "lyrics":
+        return is_lyrics(title, channel)
+    if mode == "music_video":
+        return is_music_video_candidate(title, channel)
+    return is_karaoke(title, channel)
+
+
+def build_search_query(query: str, mode: str = DEFAULT_SEARCH_MODE) -> str:
+    """Bias plain song/artist searches toward the selected result mode.
+
+    The result filters are strict, so a query like "Tattoo" would otherwise be
     filtered down to zero because generic YouTube results rarely mention
-    karaoke in their title/channel.
+    karaoke/lyrics/official terms in their title/channel.
     """
     cleaned = query.strip()
     if not cleaned:
         return cleaned
+    if mode == "lyrics":
+        return cleaned if LYRICS_TERMS.search(cleaned) else f"{cleaned} lyrics"
+    if mode == "music_video":
+        return cleaned if OFFICIAL_QUERY_TERMS.search(cleaned) else f"{cleaned} official music video"
     if REQUIRED_TERMS.search(cleaned):
         return cleaned
     return f"{cleaned} karaoke"
@@ -109,7 +144,9 @@ def _thumbnail(video_id: str, thumbnails: Any) -> str:
     return f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
 
 
-def _video_from_renderer(renderer: dict[str, Any]) -> SearchResult | None:
+def _video_from_renderer(
+    renderer: dict[str, Any], mode: str = DEFAULT_SEARCH_MODE
+) -> SearchResult | None:
     video_id = renderer.get("videoId")
     if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
         return None
@@ -132,7 +169,7 @@ def _video_from_renderer(renderer: dict[str, Any]) -> SearchResult | None:
                     if duration_text:
                         break
     duration = parse_duration_seconds(duration_text)
-    if not is_karaoke(title, channel):
+    if not result_matches_mode(title, channel, mode):
         return None
     thumbnail = _thumbnail(video_id, (renderer.get("thumbnail") or {}).get("thumbnails"))
     return SearchResult(
@@ -144,7 +181,9 @@ def _video_from_renderer(renderer: dict[str, Any]) -> SearchResult | None:
     )
 
 
-def _video_from_lockup(renderer: dict[str, Any]) -> SearchResult | None:
+def _video_from_lockup(
+    renderer: dict[str, Any], mode: str = DEFAULT_SEARCH_MODE
+) -> SearchResult | None:
     """Best-effort support for YouTube's newer lockupViewModel search cards."""
     video_id = renderer.get("contentId")
     if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
@@ -181,7 +220,7 @@ def _video_from_lockup(renderer: dict[str, Any]) -> SearchResult | None:
                         duration_text = candidate
                         break
     duration = parse_duration_seconds(duration_text)
-    if not is_karaoke(title, channel):
+    if not result_matches_mode(title, channel, mode):
         return None
     thumbnail = _thumbnail(video_id, renderer.get("contentImage"))
     return SearchResult(
@@ -204,7 +243,9 @@ def _continuation_token(renderer: dict[str, Any]) -> str | None:
     return None
 
 
-def parse_search_response(payload: dict[str, Any]) -> SearchPage:
+def parse_search_response(
+    payload: dict[str, Any], mode: str = DEFAULT_SEARCH_MODE
+) -> SearchPage:
     results: list[SearchResult] = []
     seen: set[str] = set()
     next_token: str | None = None
@@ -234,12 +275,12 @@ def parse_search_response(payload: dict[str, Any]) -> SearchPage:
         if not isinstance(item, dict):
             return
         if "videoRenderer" in item and isinstance(item["videoRenderer"], dict):
-            result = _video_from_renderer(item["videoRenderer"])
+            result = _video_from_renderer(item["videoRenderer"], mode)
             if result and result.video_id not in seen:
                 seen.add(result.video_id)
                 results.append(result)
         elif "lockupViewModel" in item and isinstance(item["lockupViewModel"], dict):
-            result = _video_from_lockup(item["lockupViewModel"])
+            result = _video_from_lockup(item["lockupViewModel"], mode)
             if result and result.video_id not in seen:
                 seen.add(result.video_id)
                 results.append(result)
@@ -305,7 +346,10 @@ class InnerTubeSearchProvider:
             self._client = None
 
     async def search_page(
-        self, query: str, continuation: str | None = None
+        self,
+        query: str,
+        continuation: str | None = None,
+        mode: str = DEFAULT_SEARCH_MODE,
     ) -> SearchPage:
         body: dict[str, Any] = {
             "context": {
@@ -320,7 +364,7 @@ class InnerTubeSearchProvider:
         if continuation:
             body["continuation"] = continuation
         else:
-            body["query"] = build_search_query(query)
+            body["query"] = build_search_query(query, mode)
         try:
             response = await self._http().post(SEARCH_URL, json=body)
             response.raise_for_status()
@@ -328,7 +372,7 @@ class InnerTubeSearchProvider:
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("YouTube search failed: %s", exc)
             raise SearchUnavailable("YouTube search failed") from exc
-        return parse_search_response(payload)
+        return parse_search_response(payload, mode)
 
     async def suggest(self, query: str) -> list[str]:
         try:
@@ -373,17 +417,36 @@ class FakeSearchProvider:
         return [f"{cleaned} karaoke", f"{cleaned} karaoke version", f"{cleaned} instrumental"]
 
     async def search_page(
-        self, query: str, continuation: str | None = None
+        self,
+        query: str,
+        continuation: str | None = None,
+        mode: str = DEFAULT_SEARCH_MODE,
     ) -> SearchPage:
         base = 0 if continuation is None else int(continuation)
+        if mode == "lyrics":
+            title_suffix = "Lyrics"
+            channel = "Fake Lyrics"
+            hash_key = f"{mode}:{query}:{base}"
+        elif mode == "music_video":
+            title_suffix = "Official Music Video"
+            channel = "Fake VEVO"
+            hash_key = f"{mode}:{query}:{base}"
+        else:
+            title_suffix = "Karaoke"
+            channel = "Fake Karaoke"
+            hash_key = f"{query}:{base}"
         items = []
-        for index in range(base, base + 15):
-            video_id = hashlib.sha1(f"{query}:{index}".encode()).hexdigest()[:11]
+        for offset in range(15):
+            index = base + offset
+            if mode == "karaoke":
+                video_id = hashlib.sha1(f"{query}:{index}".encode()).hexdigest()[:11]
+            else:
+                video_id = hashlib.sha1(f"{hash_key}:{offset}".encode()).hexdigest()[:11]
             items.append(
                 SearchResult(
                     video_id=video_id,
-                    title=f"{query} Karaoke #{index + 1}",
-                    channel="Fake Karaoke",
+                    title=f"{query} {title_suffix} #{index + 1}",
+                    channel=channel,
                     thumbnail_url=f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg",
                     duration_seconds=180 + index,
                 )

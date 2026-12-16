@@ -16,7 +16,7 @@
 	} from '#lib/favorites';
 	import { copyText, formatDuration, formatMs } from '#lib/format';
 	import { clearGuestToken, getGuestToken } from '#lib/session';
-	import type { RoomSnapshot, SearchResult } from '#lib/types';
+	import type { RoomSnapshot, SearchMode, SearchResult } from '#lib/types';
 	import { RoomSocket, type SocketStatus } from '#lib/ws';
 
 	const code = $derived(String(page.params.code || '').toUpperCase());
@@ -210,8 +210,8 @@
 		}
 	}
 
-	async function searchSongs(query: string, cursor: string | null) {
-		return api.guestSearch(code, token, query, cursor);
+	async function searchSongs(query: string, cursor: string | null, mode: SearchMode) {
+		return api.guestSearch(code, token, query, cursor, mode);
 	}
 
 	async function addSong(videoId: string) {
@@ -224,7 +224,7 @@
 		return favoriteIds.includes(videoId);
 	}
 
-	function toggleFavorite(song: SearchResult) {
+	function toggleFavorite(song: SearchResult, mode: SearchMode = 'karaoke') {
 		const exists = isFavorite(song.video_id);
 		if (exists) {
 			favorites = removeFavorite(song.video_id, favorites);
@@ -235,7 +235,8 @@
 					title: song.title,
 					channel: song.channel,
 					thumbnail_url: song.thumbnail_url,
-					duration_seconds: song.duration_seconds
+					duration_seconds: song.duration_seconds,
+					mode
 				},
 				favorites
 			);
@@ -249,7 +250,13 @@
 		addingFavoriteId = favorite.video_id;
 		error = '';
 		try {
-			const page = await api.guestSearch(code, token, favorite.title, null);
+			const page = await api.guestSearch(
+				code,
+				token,
+				favorite.title,
+				null,
+				favorite.mode ?? 'karaoke'
+			);
 			const match =
 				page.results.find((result) => result.video_id === favorite.video_id) ?? page.results[0];
 			if (!match) throw new Error('Could not find that song anymore');

@@ -5,6 +5,7 @@ import type {
 	HostState,
 	JoinResponse,
 	RoomSnapshot,
+	SearchMode,
 	SearchPageResponse,
 	SuggestResponse
 } from './types';
@@ -123,11 +124,13 @@ export function guestSearch(
 	code: string,
 	token: string,
 	query: string,
-	cursor: string | null
+	cursor: string | null,
+	mode: SearchMode = 'karaoke'
 ): Promise<SearchPageResponse> {
 	const params = new URLSearchParams();
 	if (query) params.set('q', query);
 	if (cursor) params.set('cursor', cursor);
+	params.set('mode', mode);
 	return request<SearchPageResponse>(
 		`/api/rooms/${encodeURIComponent(code)}/search?${params.toString()}`,
 		{},
@@ -209,11 +212,13 @@ export function hostSearch(
 	code: string,
 	pin: string,
 	query: string,
-	cursor: string | null
+	cursor: string | null,
+	mode: SearchMode = 'karaoke'
 ): Promise<SearchPageResponse> {
 	const params = new URLSearchParams();
 	if (query) params.set('q', query);
 	if (cursor) params.set('cursor', cursor);
+	params.set('mode', mode);
 	return request<SearchPageResponse>(
 		`/api/rooms/${encodeURIComponent(code)}/host/search?${params.toString()}`,
 		{},

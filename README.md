@@ -52,13 +52,13 @@ No app install, no accounts — just a browser on the same network (or the deplo
 ## Features
 
 - **TV room** — create a room with room code, join QR/link, host PIN, ambient desktop background, waiting-screen fullscreen toggle.
-- **Guest remote** — join/leave, display name shown in the header, Home / Search / Favorites tabs, YouTube autocomplete suggestions, genre pills, recent searches, skeleton loading, infinite scroll, favorites saved locally, per-owner duplicate prevention, 4-song queue quota per guest, and Playing/Queued status on search and favorite buttons.
+- **Guest remote** — join/leave, display name shown in the header, Home / Search / Favorites tabs, **Karaoke / Lyrics / Official MV** search modes, YouTube autocomplete suggestions, genre pills, recent searches, skeleton loading, infinite scroll, favorites saved locally (re-added in their saved search mode), per-owner duplicate prevention, 4-song queue quota per guest, and Playing/Queued status on search and favorite buttons.
 - **Rotation queue** — each singer gets a turn (up to 2 songs per turn); host-added songs get their own turn; one-time host shuffle.
 - **Host panel** — Home / Search / Guests tabs:
   - Home: now playing with requester, play/pause, start now, skip, stop, pause/resume countdown, shuffle/clear queue, TV QR/lock joins toggles, TV connection status, End room.
   - Search: add songs from the host device.
   - Guests: live guest list with queued/singing status, kick guest, clear guest sessions, invite QR/link/PIN.
-- **TV show flow** — waiting screen, 13-second intro/countdown with requester mic/name, animated progress ring, ticking sound, playback HUD with auto-hide controls and fullscreen, up-next panel in the final 15 seconds (with QR join panel when the queue is empty), and 5-second score card with count-up, stars, badge, confetti, and applause/chime.
+- **TV show flow** — waiting screen, 13-second intro/countdown with requester mic/name, animated progress ring, ticking sound (the countdown screen stays up with “starting” until playback actually begins), playback HUD with auto-hide controls and fullscreen, up-next panel in the final 15 seconds (with QR join panel when the queue is empty), and 5-second score card with count-up, stars, badge, confetti, and applause/chime.
 - **Shared sessions** — TV, guest, and host sessions are remembered on the home page with Resume/Leave/End room actions. Returning to home from the TV pauses playback so remotes show Paused instead of frozen Playing.
 - **Accessible modern UI** — self-hosted Plus Jakarta Sans, reduced-motion support, native confirm dialogs, responsive mobile/tablet/TV layouts, and no framework-heavy client bundle.
 
