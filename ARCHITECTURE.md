@@ -34,10 +34,10 @@ Static SvelteKit SPA build served by FastAPI from web/build
 `RoomService.tick()` runs every 250ms from the FastAPI lifespan ticker using a monotonic clock.
 
 1. `IDLE` — waiting screen. First queued song auto-starts in `INTRO`.
-2. `INTRO` (13s) — first singer countdown; TV shows requester, audio/image, ticking, progress ring.
+2. `INTRO` (10s) — first singer countdown; TV shows requester, audio/image, ticking, progress ring.
 3. `PLAYBACK` — TV plays the song; progress comes from TV player reports.
 4. `SCORE` (5s) — natural song end; random fun weighted 1–100 score, 3 stars ≥85, 2 ≥55, else 1. TV shows count-up, stars, badge, confetti, applause/chime.
-5. `NEXT` (13s) — next-singer countdown, then `PLAYBACK`. Skip skips `SCORE` but still runs `INTRO`; Stop returns to `IDLE`.
+5. `NEXT` (5s) — next-singer countdown, then `PLAYBACK`. Skip skips `SCORE` but still runs `INTRO`; Stop returns to `IDLE`.
 
 Countdown state includes `countdown_seconds` and `countdown_total`; pausing stores remaining time and clears the deadline, resuming sets a new deadline. Leaving the TV page calls `POST /api/rooms/{code}/tv/pause`, which sets `PLAYBACK` to `PAUSED` and broadcasts so remotes do not stay frozen on “Playing”.
 

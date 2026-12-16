@@ -127,7 +127,7 @@
 	const showPlayback = $derived(!!room && room.phase === 'PLAYBACK' && !showCountdownHold);
 	const showIframeLayer = $derived(!!room && engine === 'iframe' && room.phase === 'PLAYBACK');
 	const showDirectLayer = $derived(!!room && engine === 'direct' && room.phase === 'PLAYBACK');
-	const countdownTotal = $derived(Math.max(1, room?.countdown_total ?? 13));
+	const countdownTotal = $derived(Math.max(1, room?.countdown_total ?? 10));
 	const countdownProgress = $derived(
 		Math.min(1, Math.max(0, (room?.countdown_seconds ?? 0) / countdownTotal))
 	);

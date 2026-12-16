@@ -58,7 +58,7 @@ No app install, no accounts — just a browser on the same network (or the deplo
   - Home: now playing with requester, play/pause, start now, skip, stop, pause/resume countdown, shuffle/clear queue, TV QR/lock joins toggles, TV connection status, End room.
   - Search: add songs from the host device.
   - Guests: live guest list with queued/singing status, kick guest, clear guest sessions, invite QR/link/PIN.
-- **TV show flow** — waiting screen, 13-second intro/countdown with requester mic/name, animated progress ring, ticking sound (the countdown screen stays up with a pulsing “starting” label until playback actually begins, holds for 2 seconds of playback, then fades/scales out smoothly), playback HUD with auto-hide controls (persistent fullscreen toggle available in the TV corner on every screen), up-next panel in the final 15 seconds (with QR join panel when the queue is empty), and 5-second score card with count-up, stars, badge, confetti, and applause/chime.
+- **TV show flow** — waiting screen, 10-second first-song intro / 5-second between-song countdown with requester mic/name, animated progress ring, ticking sound (the countdown screen stays up with a pulsing “starting” label until playback actually begins, holds for 2 seconds of playback, then fades/scales out smoothly), playback HUD with auto-hide controls (persistent fullscreen toggle available in the TV corner on every screen), up-next panel in the final 15 seconds (with QR join panel when the queue is empty), and 5-second score card with count-up, stars, badge, confetti, and applause/chime.
 - **Shared sessions** — TV, guest, and host sessions are remembered on the home page with Resume/Leave/End room actions. Returning to home from the TV pauses playback so remotes show Paused instead of frozen Playing.
 - **Accessible modern UI** — self-hosted Plus Jakarta Sans, reduced-motion support, native confirm dialogs, responsive mobile/tablet/TV layouts, and no framework-heavy client bundle.
 
@@ -118,7 +118,7 @@ docker run --rm -p 8000:8000 -e PUBLIC_BASE_URL="http://<LAN-IP>:8000" croonqueu
 3. Guests scan the QR or open `/join/<CODE>`, enter a name, then search, favorite, and add songs.
 4. Open `/host/<CODE>` on the host device and enter the PIN shown on the TV.
 5. Tap **Tap to enable sound** on the TV once — browsers require a user gesture before audio can play. Sound effects and countdown ticks use the same unlock.
-6. The first queued song starts after the 13-second countdown. Playback controls appear on hover/tap and auto-hide; fullscreen is available from the waiting screen and playback controls.
+6. The first queued song starts after the 10-second countdown; between songs the countdown is 5 seconds after the score card. Playback controls appear on hover/tap and auto-hide; fullscreen is available from the waiting screen and playback controls.
 
 ### Good to know
 

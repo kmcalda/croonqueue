@@ -8,6 +8,7 @@ from app.models import HostCommand
 from app.room_service import (
     HOST_OWNER_ID,
     INTRO_SECONDS,
+    NEXT_SECONDS,
     MAX_GUESTS,
     MAX_SONGS_PER_GUEST,
     RoomService,
@@ -217,9 +218,10 @@ def test_phase_lifecycle_and_player_events():
     service.tick()
     assert room.phase == "NEXT"
     assert room.now_playing is not None and room.now_playing.title == "two Karaoke #1"
-    assert room.countdown_remaining == INTRO_SECONDS
+    assert room.countdown_remaining == NEXT_SECONDS
+    assert room.countdown_total == NEXT_SECONDS
 
-    clock.advance(INTRO_SECONDS)
+    clock.advance(NEXT_SECONDS)
     service.tick()
     assert room.phase == "PLAYBACK"
     second = room.now_playing

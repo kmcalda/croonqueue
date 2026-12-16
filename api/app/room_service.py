@@ -32,7 +32,8 @@ from .search import (
 MAX_GUESTS = 20
 MAX_SONGS_PER_GUEST = 4
 MAX_QUEUE = 100
-INTRO_SECONDS = 13
+INTRO_SECONDS = 10
+NEXT_SECONDS = 5
 SCORE_SECONDS = 5
 CURSOR_TTL_SECONDS = 600
 SEARCH_WINDOW_SECONDS = 60.0
@@ -593,11 +594,12 @@ class RoomService:
         room.notice = None
         room.score = None
         room.score_stars = None
-        room.countdown_total = INTRO_SECONDS
-        room.countdown_remaining = float(INTRO_SECONDS)
-        room.countdown_deadline = now + INTRO_SECONDS
+        countdown = NEXT_SECONDS if phase == "NEXT" else INTRO_SECONDS
+        room.countdown_total = countdown
+        room.countdown_remaining = float(countdown)
+        room.countdown_deadline = now + countdown
         room.countdown_paused = False
-        room.last_countdown_display = INTRO_SECONDS
+        room.last_countdown_display = countdown
         room.outbox.append({"type": "command", "command": "stop"})
         room.dirty = True
 
