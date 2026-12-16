@@ -125,6 +125,7 @@ class PublicResolveResponse(DirectStreamsResponse):
     instance: str
     height: int = 0
     muxed: bool = False
+    proxied: bool = False
 
 
 class ApiError(BaseModel):

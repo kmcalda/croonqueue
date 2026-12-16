@@ -14,7 +14,7 @@ from app.public_resolve import (
 from app.search import FakeSearchProvider
 
 
-def invidious_payload() -> dict:
+def invidious_payload(media_prefix: str = "https://media.test") -> dict:
     def fmt(itag: int, kind: str, codec: str, url: str, height: int = 0, bitrate: int = 0):
         if kind == "video":
             return {
@@ -37,12 +37,12 @@ def invidious_payload() -> dict:
         "title": "Invidious Song",
         "lengthSeconds": "201",
         "adaptiveFormats": [
-            fmt(137, "video", "avc1.640028", "https://media.test/1080.mp4", 1080, 4000),
-            fmt(136, "video", "avc1.4D401F", "https://media.test/720.mp4", 720, 2000),
-            fmt(135, "video", "avc1.4D4015", "https://media.test/480.mp4", 480, 1000),
-            fmt(247, "video", "vp9", "https://media.test/720.webm", 720, 2500),
-            fmt(140, "audio", "mp4a.40.2", "https://media.test/audio.m4a", bitrate=130000),
-            fmt(251, "audio", "opus", "https://media.test/audio.webm", bitrate=160000),
+            fmt(137, "video", "avc1.640028", f"{media_prefix}/1080.mp4", 1080, 4000),
+            fmt(136, "video", "avc1.4D401F", f"{media_prefix}/720.mp4", 720, 2000),
+            fmt(135, "video", "avc1.4D4015", f"{media_prefix}/480.mp4", 480, 1000),
+            fmt(247, "video", "vp9", f"{media_prefix}/720.webm", 720, 2500),
+            fmt(140, "audio", "mp4a.40.2", f"{media_prefix}/audio.m4a", bitrate=130000),
+            fmt(251, "audio", "opus", f"{media_prefix}/audio.webm", bitrate=160000),
         ],
     }
 
@@ -152,6 +152,9 @@ def test_public_resolver_quality_race_and_force_cache(monkeypatch):
                 return invidious_payload()
             raise PublicResolveError("piped blocked")
 
+        async def _media_url_reachable(self, url: str) -> bool:
+            return True
+
     def invidious_calls() -> int:
         return sum("/api/v1/videos/" in url for url in calls)
 
@@ -170,6 +173,42 @@ def test_public_resolver_quality_race_and_force_cache(monkeypatch):
     forced = asyncio.run(resolver.resolve("aaaaaaaaaaa", force=True))
     assert forced.provider == "invidious"
     assert invidious_calls() > first_invidious
+
+
+def test_public_resolver_falls_back_to_invidious_local_proxy(monkeypatch):
+    calls: list[str] = []
+
+    class ProxyFallbackResolver(PublicResolver):
+        async def _fetch_json(self, url: str):
+            calls.append(url)
+            if "/api/v1/videos/" in url:
+                if "local=true" in url:
+                    return invidious_payload(media_prefix="https://inv-proxy.test")
+                return invidious_payload(media_prefix="https://direct.test")
+            raise PublicResolveError("piped blocked")
+
+        async def _media_url_reachable(self, url: str) -> bool:
+            return "inv-proxy.test" in url
+
+    resolver = ProxyFallbackResolver()
+    result = asyncio.run(resolver.resolve("aaaaaaaaaaa"))
+    assert result.provider == "invidious"
+    assert result.proxied is True
+    assert result.height == 720
+    assert result.video.url == "https://inv-proxy.test/720.mp4"
+    assert result.audio.url == "https://inv-proxy.test/audio.m4a"
+    assert any("local=true" in url for url in calls)
+
+    # Local proxy metadata is cached across height retries unless force is set.
+    local_calls = sum("local=true" in url for url in calls)
+    lowered = asyncio.run(resolver.resolve("aaaaaaaaaaa", max_height=480))
+    assert lowered.proxied is True
+    assert lowered.height == 480
+    assert sum("local=true" in url for url in calls) == local_calls
+
+    forced = asyncio.run(resolver.resolve("aaaaaaaaaaa", force=True))
+    assert forced.proxied is True
+    assert sum("local=true" in url for url in calls) > local_calls
 
 
 class FakePublicResolver:

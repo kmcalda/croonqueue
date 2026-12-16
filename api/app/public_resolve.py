@@ -283,6 +283,7 @@ class PublicResolver:
     def __init__(self) -> None:
         self._client: httpx.AsyncClient | None = None
         self._invidious_cache: dict[str, tuple[float, dict[str, Any], str]] = {}
+        self._invidious_local_cache: dict[str, tuple[float, dict[str, Any], str]] = {}
         self._piped_cache: dict[str, tuple[float, dict[str, Any], str]] = {}
         self._cooldowns: dict[str, float] = {}
 
@@ -290,6 +291,7 @@ class PublicResolver:
         if self._client is None:
             self._client = httpx.AsyncClient(
                 timeout=FETCH_TIMEOUT_SECONDS,
+                follow_redirects=True,
                 headers={
                     "User-Agent": (
                         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -349,6 +351,59 @@ class PublicResolver:
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
 
+    async def _media_url_reachable(self, url: str) -> bool:
+        if not _is_http_url(url):
+            return False
+        try:
+            async with self._http().stream(
+                "GET",
+                url,
+                headers={"Range": "bytes=0-1023"},
+                timeout=FETCH_TIMEOUT_SECONDS,
+            ) as response:
+                return response.status_code in {200, 206}
+        except Exception:  # noqa: BLE001
+            return False
+
+    async def _result_media_reachable(self, result: PublicResolveResponse) -> bool:
+        urls = (
+            [result.video.url]
+            if result.muxed or result.video.url == result.audio.url
+            else [result.video.url, result.audio.url]
+        )
+        checks = await asyncio.gather(*(self._media_url_reachable(url) for url in urls))
+        return all(checks)
+
+    async def _invidious_metadata(
+        self,
+        video_id: str,
+        *,
+        max_height: int,
+        force: bool,
+        local: bool,
+    ) -> tuple[dict[str, Any], str]:
+        cache = self._invidious_local_cache if local else self._invidious_cache
+        if force:
+            cache.pop(video_id, None)
+        cached = cache.get(video_id)
+        if cached and cached[0] > time.time():
+            return cached[1], cached[2]
+        if cached:
+            cache.pop(video_id, None)
+
+        suffix = "?local=true" if local else ""
+
+        async def fetch_one(instance: str) -> dict[str, Any]:
+            data = await self._fetch_json(
+                f"{instance}/api/v1/videos/{video_id}{suffix}"
+            )
+            parse_invidious_video(data, video_id, instance, max_height=max_height)
+            return data
+
+        data, instance = await self._race_instances(list(INVIDIOUS_INSTANCES), fetch_one)
+        cache[video_id] = (time.time() + CACHE_TTL_SECONDS, data, instance)
+        return data, instance
+
     async def _resolve_invidious(
         self,
         video_id: str,
@@ -356,27 +411,31 @@ class PublicResolver:
         max_height: int,
         force: bool,
     ) -> PublicResolveResponse:
-        now = time.time()
-        cached = self._invidious_cache.get(video_id)
-        if not force and cached and cached[0] > now:
-            return parse_invidious_video(cached[1], video_id, cached[2], max_height=max_height)
-        if cached:
-            self._invidious_cache.pop(video_id, None)
-
-        async def fetch_one(instance: str) -> dict[str, Any]:
-            data = await self._fetch_json(
-                f"{instance}/api/v1/videos/{video_id}"
-            )
-            parse_invidious_video(data, video_id, instance, max_height=max_height)
-            return data
-
-        data, instance = await self._race_instances(list(INVIDIOUS_INSTANCES), fetch_one)
-        self._invidious_cache[video_id] = (
-            time.time() + CACHE_TTL_SECONDS,
-            data,
-            instance,
+        data, instance = await self._invidious_metadata(
+            video_id,
+            max_height=max_height,
+            force=force,
+            local=False,
         )
-        return parse_invidious_video(data, video_id, instance, max_height=max_height)
+        result = parse_invidious_video(data, video_id, instance, max_height=max_height)
+        if await self._result_media_reachable(result):
+            return result
+
+        local_data, local_instance = await self._invidious_metadata(
+            video_id,
+            max_height=max_height,
+            force=force,
+            local=True,
+        )
+        local_result = parse_invidious_video(
+            local_data,
+            video_id,
+            local_instance,
+            max_height=max_height,
+        )
+        if await self._result_media_reachable(local_result):
+            return local_result.model_copy(update={"proxied": True})
+        raise PublicResolveError("Invidious media URLs unavailable")
 
     async def _resolve_piped(
         self,
@@ -434,6 +493,7 @@ class PublicResolver:
     ) -> PublicResolveResponse:
         if force:
             self._invidious_cache.pop(video_id, None)
+            self._invidious_local_cache.pop(video_id, None)
             self._piped_cache.pop(video_id, None)
 
         attempts = [

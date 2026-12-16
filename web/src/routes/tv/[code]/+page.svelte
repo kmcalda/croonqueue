@@ -22,6 +22,7 @@
 	import { clearRoomSessions, getTvToken } from '#lib/session';
 	import type {
 		ActivityEvent,
+		ResolvedStreamsResult,
 		ResolveStreamsOptions,
 		RoomSnapshot,
 		WsMessage
@@ -82,10 +83,13 @@
 	let directFailureCount = 0;
 	let directSessionDisabled = false;
 	let activeResolverSource: 'server' | 'invidious' | 'piped' | null = null;
+	let activeResolverRelayed = false;
 	const RETRY_MAX_HEIGHTS = [480, 360];
+	let requestMaxHeight = 720;
 	let playbackAttemptVideoId: string | null = null;
 	let directRetryStep = 0;
 	let iframeRetryUsedFor: string | null = null;
+	let relayRetryAttemptedFor: string | null = null;
 	let roomMenuDialog: HTMLDialogElement | null = $state(null);
 	let roomMenuError = $state('');
 	let endingRoom = $state(false);
@@ -555,6 +559,8 @@
 			playbackAttemptVideoId = videoId;
 			directRetryStep = 0;
 			iframeRetryUsedFor = null;
+			relayRetryAttemptedFor = null;
+			requestMaxHeight = 720;
 		}
 		engine = 'direct';
 		errorSentFor = null;
@@ -579,8 +585,10 @@
 			skipServer?: boolean;
 			allowIframeFallback?: boolean;
 			maxHeight?: number;
+			preferRelay?: boolean;
 		} = {}
 	) {
+		requestMaxHeight = options.maxHeight ?? 720;
 		const allowServer =
 			!options.skipServer &&
 			directPlaybackEnabled &&
@@ -590,7 +598,7 @@
 			try {
 				const streams = await api.resolveDirectStreams(code, tvToken, videoId);
 				if (token !== playRequestToken) return;
-				startDirectPlayback(videoId, streams, positionMs, paused, 'server');
+				startDirectPlayback(videoId, streams, positionMs, paused, 'server', false);
 				return;
 			} catch {
 				if (token !== playRequestToken) return;
@@ -599,26 +607,43 @@
 		}
 		if (browserResolverEnabled) {
 			try {
-				const relay =
-					publicRelayEnabled && tvToken
-						? (relayVideoId: string, relayOptions: ResolveStreamsOptions) =>
-								api.resolvePublicStreamsViaServer(code, tvToken, relayVideoId, {
-									force: relayOptions.force,
-									maxHeight: relayOptions.maxHeight
-								})
-						: undefined;
-				const resolved = await resolvePublicStreams(videoId, {
-					force: options.force,
-					maxHeight: options.maxHeight,
-					relay
-				});
+				let resolved: ResolvedStreamsResult;
+				if (options.preferRelay && publicRelayEnabled && tvToken) {
+					try {
+						resolved = await api.resolvePublicStreamsViaServer(code, tvToken, videoId, {
+							force: options.force,
+							maxHeight: options.maxHeight
+						});
+					} catch {
+						if (token !== playRequestToken) return;
+						resolved = await resolvePublicStreams(videoId, {
+							force: options.force,
+							maxHeight: options.maxHeight
+						});
+					}
+				} else {
+					const relay =
+						publicRelayEnabled && tvToken
+							? (relayVideoId: string, relayOptions: ResolveStreamsOptions) =>
+									api.resolvePublicStreamsViaServer(code, tvToken, relayVideoId, {
+										force: relayOptions.force,
+										maxHeight: relayOptions.maxHeight
+									})
+							: undefined;
+					resolved = await resolvePublicStreams(videoId, {
+						force: options.force,
+						maxHeight: options.maxHeight,
+						relay
+					});
+				}
 				if (token !== playRequestToken) return;
 				startDirectPlayback(
 					videoId,
 					resolved.streams,
 					positionMs,
 					paused,
-					resolved.provider
+					resolved.provider,
+					Boolean(resolved.relayed)
 				);
 				return;
 			} catch {
@@ -639,7 +664,8 @@
 		streams: Awaited<ReturnType<typeof api.resolveDirectStreams>>,
 		positionMs: number,
 		paused: boolean,
-		source: 'server' | 'invidious' | 'piped'
+		source: 'server' | 'invidious' | 'piped',
+		relayed: boolean
 	) {
 		initDirectPlayer();
 		if (!directPlayer) {
@@ -647,6 +673,7 @@
 			return;
 		}
 		activeResolverSource = source;
+		activeResolverRelayed = relayed;
 		engine = 'direct';
 		currentVideoId = videoId;
 		directPlayer.load(videoId, streams, positionMs / 1000, paused);
@@ -664,6 +691,7 @@
 		}
 		forceIframeFor = videoId;
 		activeResolverSource = null;
+		activeResolverRelayed = false;
 		if (directPlayer) directPlayer.stop();
 		engine = 'iframe';
 		currentVideoId = videoId;
@@ -719,9 +747,12 @@
 		stopProgress();
 		if (directPlayer) directPlayer.stop();
 		activeResolverSource = null;
+		activeResolverRelayed = false;
+		requestMaxHeight = 720;
 		playbackAttemptVideoId = null;
 		directRetryStep = 0;
 		iframeRetryUsedFor = null;
+		relayRetryAttemptedFor = null;
 		forceIframeFor = null;
 		engine = null;
 		if (player && playerReady) {
@@ -864,6 +895,7 @@
 		if (browserResolverEnabled && iframeRetryUsedFor !== videoId) {
 			iframeRetryUsedFor = videoId;
 			directRetryStep = 0;
+			relayRetryAttemptedFor = videoId;
 			const token = ++playRequestToken;
 			pendingIframePlay = null;
 			pendingPauseAfterLoad = false;
@@ -879,6 +911,7 @@
 			void resolveAndPlayDirect(token, videoId, 0, false, {
 				force: true,
 				skipServer: true,
+				preferRelay: publicRelayEnabled && Boolean(tvToken),
 				allowIframeFallback: false
 			});
 			return;
@@ -915,6 +948,24 @@
 			}
 		}
 
+		if (
+			browserResolverEnabled &&
+			publicRelayEnabled &&
+			Boolean(tvToken) &&
+			!activeResolverRelayed &&
+			relayRetryAttemptedFor !== videoId
+		) {
+			relayRetryAttemptedFor = videoId;
+			const token = ++playRequestToken;
+			void resolveAndPlayDirect(token, videoId, positionMs, false, {
+				force: true,
+				skipServer: true,
+				maxHeight: requestMaxHeight,
+				preferRelay: true,
+				allowIframeFallback: iframeRetryUsedFor !== videoId
+			});
+			return;
+		}
 		if (browserResolverEnabled && directRetryStep < RETRY_MAX_HEIGHTS.length) {
 			const maxHeight = RETRY_MAX_HEIGHTS[directRetryStep];
 			directRetryStep += 1;
@@ -923,6 +974,7 @@
 				force: true,
 				skipServer: true,
 				maxHeight,
+				preferRelay: publicRelayEnabled && Boolean(tvToken),
 				allowIframeFallback: iframeRetryUsedFor !== videoId
 			});
 			return;

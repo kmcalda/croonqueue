@@ -98,6 +98,7 @@ export type PublicResolveResponse = DirectStreamsResponse & {
 	instance: string;
 	height: number;
 	muxed: boolean;
+	proxied?: boolean;
 };
 
 export interface ResolveStreamsOptions {
@@ -112,6 +113,7 @@ export interface ResolvedStreamsResult {
 	instance: string;
 	height: number;
 	muxed: boolean;
+	relayed?: boolean;
 }
 
 export interface HostState {

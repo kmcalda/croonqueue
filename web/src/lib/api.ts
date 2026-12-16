@@ -228,7 +228,8 @@ export async function resolvePublicStreamsViaServer(
 		provider: body.provider === 'piped' ? 'piped' : 'invidious',
 		instance: body.instance,
 		height: body.height,
-		muxed: Boolean(body.muxed)
+		muxed: Boolean(body.muxed),
+		relayed: true
 	};
 }
 
