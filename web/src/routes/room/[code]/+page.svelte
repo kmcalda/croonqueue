@@ -111,11 +111,34 @@
 			}
 		);
 		socket.connect();
+		document.addEventListener('visibilitychange', revalidateOnResume);
+		window.addEventListener('focus', revalidateOnResume);
+		window.addEventListener('online', revalidateOnResume);
 		return () => {
 			if (toastTimer) clearTimeout(toastTimer);
+			document.removeEventListener('visibilitychange', revalidateOnResume);
+			window.removeEventListener('focus', revalidateOnResume);
+			window.removeEventListener('online', revalidateOnResume);
 			socket?.close();
 		};
 	});
+
+	let fatalHandled = false;
+	let revalidating = false;
+
+	async function revalidateOnResume() {
+		if (fatalHandled || revalidating || !token || document.visibilityState !== 'visible') return;
+		revalidating = true;
+		try {
+			room = await api.getRoom(code, token);
+		} catch (err) {
+			if (err instanceof api.ApiError && (err.status === 404 || err.status === 401)) {
+				handleFatal(err.status === 404 ? 4404 : 4401);
+			}
+		} finally {
+			revalidating = false;
+		}
+	}
 
 	function handleMessage(message: Record<string, unknown>) {
 		if (message.type === 'snapshot' && message.room) {
@@ -124,7 +147,10 @@
 	}
 
 	function handleFatal(closeCode: number) {
+		if (fatalHandled) return;
+		fatalHandled = true;
 		clearGuestToken(code);
+		socket?.close();
 		if (closeCode === 4404) {
 			goto(`/join/${code}?missing=1`, { replaceState: true });
 		} else {

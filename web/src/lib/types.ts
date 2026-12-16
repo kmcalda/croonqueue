@@ -159,5 +159,6 @@ export interface WsMessage {
 	playback?: string;
 	message?: string;
 	error?: string;
+	reason?: string;
 	[key: string]: unknown;
 }

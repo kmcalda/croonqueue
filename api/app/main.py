@@ -109,6 +109,13 @@ class Hub:
     async def _close_clients(self, clients: list[WsClient]) -> None:
         async def close_one(client: WsClient) -> None:
             with suppress(Exception):
+                await asyncio.wait_for(
+                    client.websocket.send_json(
+                        {"type": "room_closed", "reason": "Room ended"}
+                    ),
+                    timeout=1.0,
+                )
+            with suppress(Exception):
                 await client.websocket.close(code=4404, reason="Room not found")
 
         await asyncio.gather(*(close_one(client) for client in clients), return_exceptions=True)

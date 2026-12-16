@@ -239,15 +239,22 @@ def test_close_room_auth(client: TestClient):
 
 def test_hub_close_room_does_not_wait_for_socket_close_timeouts():
     class SlowCloseWebSocket:
+        def __init__(self) -> None:
+            self.sent: list[dict] = []
+
+        async def send_json(self, payload: dict) -> None:
+            self.sent.append(payload)
+
         async def close(self, code: int | None = None, reason: str | None = None) -> None:
             await asyncio.sleep(0.5)
 
     service = RoomService(FakeSearchProvider())
     hub = Hub(service)
     room = service.create_room()
+    slow = SlowCloseWebSocket()
     hub.add(
         room.code,
-        WsClient(websocket=SlowCloseWebSocket(), role="tv", token=room.tv_token),  # type: ignore[arg-type]
+        WsClient(websocket=slow, role="tv", token=room.tv_token),  # type: ignore[arg-type]
     )
 
     async def scenario() -> None:
@@ -257,7 +264,8 @@ def test_hub_close_room_does_not_wait_for_socket_close_timeouts():
         elapsed = asyncio.get_running_loop().time() - start
         assert elapsed < 0.05
         assert room.code not in hub.connections
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0.02)
+        assert slow.sent == [{"type": "room_closed", "reason": "Room ended"}]
 
     asyncio.run(scenario())
 
@@ -278,9 +286,14 @@ def test_close_room_closes_connected_sockets(client: TestClient):
         assert closed.status_code == 204
         assert client.get(f"/api/rooms/{code}").status_code == 404
         for ws in (tv, host):
+            saw_room_closed = False
             with pytest.raises(WebSocketDisconnect) as exc:
-                for _ in range(20):
-                    ws.receive_json()
+                for _ in range(30):
+                    message = ws.receive_json()
+                    if message.get("type") == "room_closed":
+                        assert message["reason"] == "Room ended"
+                        saw_room_closed = True
+            assert saw_room_closed
             assert exc.value.code == 4404
 
 

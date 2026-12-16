@@ -52,7 +52,31 @@ export class RoomSocket {
 				return;
 			}
 			if (payload && typeof payload === 'object') {
-				this.handlers.onMessage(payload as WsMessage);
+				const message = payload as WsMessage;
+				if (message.type === 'room_closed') {
+					if (this.stopped) return;
+					this.stopped = true;
+					this.stopPing();
+					if (this.reconnectTimer !== null) {
+						clearTimeout(this.reconnectTimer);
+						this.reconnectTimer = null;
+					}
+					const active = this.ws;
+					this.ws = null;
+					const reason =
+						typeof message.reason === 'string' && message.reason
+							? message.reason
+							: 'Room ended';
+					this.handlers.onStatus?.('closed');
+					this.handlers.onFatal?.(4404, reason);
+					try {
+						active?.close();
+					} catch {
+						// ignore
+					}
+					return;
+				}
+				this.handlers.onMessage(message);
 			}
 		};
 		socket.onclose = (event) => {

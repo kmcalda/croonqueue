@@ -60,7 +60,7 @@ Countdown state includes `countdown_seconds` and `countdown_total`; pausing stor
 - Host: `X-Host-Pin` header (or `?pin=`).
 - Guest: `X-Guest-Token` header or `Authorization: Bearer <token>`.
 - TV: `X-TV-Token` header.
-- Room close (`DELETE /api/rooms/{code}`) accepts either a valid TV token or valid host PIN. `Hub.close_room` removes and pops room connections immediately and closes sockets concurrently in a background task, so `DELETE` returns `204` without waiting on WebSocket close-handshake timeouts (each client receives close code `4404`).
+- Room close (`DELETE /api/rooms/{code}`) accepts either a valid TV token or valid host PIN. `Hub.close_room` removes and pops room connections immediately and closes sockets concurrently in a background task, so `DELETE` returns `204` without waiting on WebSocket close-handshake timeouts. Before closing (`4404`), it sends each client `{"type": "room_closed", "reason": "Room ended"}`; `RoomSocket` treats that as fatal `4404` so clients disconnect reliably even when the proxy delays close frames.
 - WebSocket close codes: `4404` room gone, `4401` expired/invalid token or kicked guest, `4400` bad request/unknown role. Guest fatal `4404` redirects to join missing; kicked guest (`4401`) is sent back to join and their token is cleared.
 
 ## REST API
@@ -105,6 +105,7 @@ Server → client:
 
 - `snapshot` — personalized room snapshot
 - `activity` — ephemeral notification event for TV/host sockets (`id`, `kind`: `guest_joined` | `song_added`, `message`, `actor`, optional `title`); sent on successful joins and queue adds, never replayed
+- `room_closed` — sent to all connected clients just before a room is deleted (`reason`), handled as fatal `4404` so guests immediately leave the room
 - `sync` — sent to a reconnecting TV mid-song (`phase`, `playback`, `video_id`, `position_ms`)
 - `command` — TV playback commands (`play`, `pause`, `stop`, etc.; drained from `room.outbox`)
 
@@ -150,7 +151,7 @@ Both direct resolvers feed `web/src/lib/directPlayer.ts`: video-only muted in `<
   - Score page mirrors high-energy score card: count-up (500ms delay, 1.5s eased), sequential faceted star reveal, badge reveal at 2.2s, canvas confetti at 2.3s for 2.5s, applause/chime via `scoreSounds.ts`. Reduced motion skips animations.
   - Leaving TV sends keepalive pause request; resumed paused room shows controls with Play.
 - Host panel: authenticated header (copy code, Live, TV connected/offline, playback mode, Lock panel), 3-tab bottom nav (`Home`, `Search`, `Guests`), grouped transport/utility controls, Now playing with requester/score icons, Guests list with Kick and clear sessions, invite QR/link/PIN, TV display toggles/End room. Uses native confirm `<dialog>` and no `window.confirm`.
-- Guest remote: header shows `Joined as <name>`; Home/Search/Favorites tabs; favorites stored in `localStorage` under `croonqueue.favorites`; search result and favorite buttons show Playing/Queued with fixed action column; active sessions resumable from home.
+- Guest remote: header shows `Joined as <name>`; Home/Search/Favorites tabs; favorites stored in `localStorage` under `croonqueue.favorites`; search result and favorite buttons show Playing/Queued with fixed action column; active sessions resumable from home. Guest page revalidates room state on `visibilitychange`/`focus`/`online` so mobile doesn’t stay stuck on stale playback after the room ends.
 - Activity notifications: shared `ActivityToasts.svelte` renders stacked, auto-dismissing join/add toasts on TV and host panel (last 3 kept, ~4s each, `pointer-events: none`, reduced-motion friendly). Server emits `activity` events to `tv`/`host` sockets only (host add notifies TV only; guest remotes stay quiet).
 - Shared UI: `ConfirmDialog.svelte` (`showModal`, `closedby="any"` with fallback, safe action focused), `Icon.svelte` inline SVGs, `Marquee.svelte` (ResizeObserver, overflow-only, pauses on hover, reduced motion), `ConfettiBurst.svelte` canvas.
 - Typography: self-hosted Plus Jakarta Sans variable WOFF2 (OFL) preloaded; FastAPI serves `/fonts/*.woff2` with immutable cache. Browser baseline 2024; `modern-web-guidance` legacy scan is clean.
