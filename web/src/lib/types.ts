@@ -124,6 +124,7 @@ export interface HostState {
 	direct_playback: boolean;
 	browser_resolver: boolean;
 	public_relay: boolean;
+	iframe_first?: boolean;
 }
 
 export type HostCommandName =

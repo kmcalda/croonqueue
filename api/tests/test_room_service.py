@@ -202,6 +202,19 @@ def test_phase_lifecycle_and_player_events():
     assert room.playback_position_ms == 5000
     assert room.playback_duration_ms == 200000
 
+    # An ad-length duration or out-of-range position must not glitch the timer.
+    service.on_player_state(
+        room,
+        {
+            "state": "PLAYING",
+            "video_id": first.video_id,
+            "position_ms": 999999,
+            "duration_ms": 15000,
+        },
+    )
+    assert room.playback_duration_ms == 200000
+    assert room.playback_position_ms == 200000
+
     service.handle_host_command(room, HostCommand(command="pause"))
     assert room.playback == "PAUSED"
     assert room.outbox[-1]["command"] == "pause"

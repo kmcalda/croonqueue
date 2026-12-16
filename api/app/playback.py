@@ -27,6 +27,11 @@ def browser_resolver_enabled() -> bool:
     return value not in {"iframe", "off", "0", "false", "disabled", "no"}
 
 
+def iframe_first_enabled() -> bool:
+    value = os.environ.get("IFRAME_FIRST", "1").strip().lower()
+    return value not in {"off", "0", "false", "disabled", "no"}
+
+
 def _is_none(value: Any) -> bool:
     return value is None or str(value).lower() in {"none", ""}
 
@@ -82,7 +87,7 @@ def select_direct_streams(video_id: str, info: dict[str, Any]) -> DirectStreamsR
         raise PlaybackResolveError("No usable video/audio streams found")
 
     preferred_video = [
-        fmt for fmt in video_candidates if not fmt.get("height") or int(fmt["height"]) <= 720
+        fmt for fmt in video_candidates if not fmt.get("height") or int(fmt["height"]) <= 1080
     ]
     video = max(preferred_video or video_candidates, key=_video_score)
     audio = max(audio_candidates, key=_audio_score)
@@ -104,13 +109,44 @@ def select_direct_streams(video_id: str, info: dict[str, Any]) -> DirectStreamsR
     )
 
 
+def _preflight_direct_streams(response: DirectStreamsResponse) -> None:
+    """Verify googlevideo accepts the same open-ended Range media elements send."""
+    import httpx
+
+    chrome_ua = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    )
+    urls = [response.video.url]
+    if response.audio.url != response.video.url:
+        urls.append(response.audio.url)
+    try:
+        with httpx.Client(
+            timeout=5.0,
+            follow_redirects=True,
+            headers={"User-Agent": chrome_ua},
+        ) as client:
+            for url in urls:
+                with client.stream("GET", url, headers={"Range": "bytes=0-"}) as probe:
+                    if probe.status_code not in {200, 206}:
+                        raise PlaybackResolveError(
+                            f"Direct media rejected range request ({probe.status_code})"
+                        )
+    except PlaybackResolveError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise PlaybackResolveError(f"Direct media preflight failed: {exc}") from exc
+
+
 class PlaybackResolver:
     """Resolve YouTube video/audio URLs locally via yt-dlp.
 
     Extraction runs from the CroonQueue host's network. On residential IPs
-    this yields direct googlevideo URLs that the TV browser plays without a
-    media proxy. On datacenter IPs (e.g. Render) it will usually fail and the
-    TV falls back to the official IFrame player.
+    this can yield direct googlevideo URLs; URLs that reject the open-ended
+    Range request media elements send are rejected so the TV falls through to
+    the public proxy resolver. On datacenter IPs (e.g. Render) extraction will
+    usually fail and the TV falls back to the official IFrame player.
     """
 
     def __init__(self) -> None:
@@ -145,6 +181,7 @@ class PlaybackResolver:
             if not isinstance(info, dict):
                 raise PlaybackResolveError("No video info returned")
             response = select_direct_streams(video_id, info)
+            _preflight_direct_streams(response)
         except PlaybackResolveError:
             raise
         except Exception as exc:

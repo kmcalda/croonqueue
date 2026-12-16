@@ -26,7 +26,7 @@ CACHE_TTL_SECONDS = 300.0
 INSTANCE_COOLDOWN_SECONDS = 30.0
 FETCH_TIMEOUT_SECONDS = 5.0
 QUALITY_GRACE_SECONDS = 1.2
-DEFAULT_MAX_HEIGHT = 720
+DEFAULT_MAX_HEIGHT = 1080
 INVIDIOUS_COMPANION_BASE_URL = "https://yt.chocolatemoo53.com"
 
 
@@ -50,9 +50,29 @@ def _is_companion_media_url(value: Any) -> bool:
         path = urlsplit(str(value)).path.lower()
     except ValueError:
         return False
-    # Invidious companion SABR segment URLs stream long media reliably; the
-    # legacy /videoplayback proxy truncates long streams around ~4MB.
     return "/companion/" in path
+
+
+def _is_googlevideo_url(value: Any) -> bool:
+    if not _is_http_url(value):
+        return False
+    try:
+        host = (urlsplit(str(value)).hostname or "").lower()
+    except ValueError:
+        return False
+    return host == "googlevideo.com" or host.endswith(".googlevideo.com")
+
+
+def _is_videoplayback_proxy_url(value: Any) -> bool:
+    if not _is_http_url(value):
+        return False
+    if _is_googlevideo_url(value):
+        return False
+    try:
+        path = urlsplit(str(value)).path.lower()
+    except ValueError:
+        return False
+    return "/videoplayback" in path
 
 
 def _parse_int(value: Any) -> int:
@@ -93,20 +113,27 @@ def parse_invidious_video(
     def usable(fmt: Any) -> bool:
         return isinstance(fmt, dict) and _is_http_url(fmt.get("url"))
 
-    def prefer_companion(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def prefer_playable(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        # The legacy Invidious /videoplayback proxy supports Range requests and
+        # full-length streaming; companion SABR URLs can stop after ~60s.
+        proxy = [
+            fmt for fmt in candidates if _is_videoplayback_proxy_url(fmt.get("url"))
+        ]
+        if proxy:
+            return proxy
         companion = [
             fmt for fmt in candidates if _is_companion_media_url(fmt.get("url"))
         ]
         return companion or candidates
 
-    video_candidates = prefer_companion(
+    video_candidates = prefer_playable(
         [
             fmt
             for fmt in formats
             if usable(fmt) and str(fmt.get("type") or "").startswith("video/")
         ]
     )
-    audio_candidates = prefer_companion(
+    audio_candidates = prefer_playable(
         [
             fmt
             for fmt in formats
@@ -147,7 +174,11 @@ def parse_invidious_video(
     ) -> DirectMedia:
         raw_url = str(fmt["url"])
         raw_type = str(fmt.get("type") or fallback_mime)
-        if companion_base and not _is_companion_media_url(raw_url):
+        if (
+            companion_base
+            and not _is_videoplayback_proxy_url(raw_url)
+            and not _is_companion_media_url(raw_url)
+        ):
             query = urlencode(
                 {
                     "video_id": video_id,
@@ -394,9 +425,9 @@ class PublicResolver:
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
 
-    async def _media_url_reachable(self, url: str) -> bool:
+    async def _resolve_media_url(self, url: str) -> str | None:
         if not _is_http_url(url):
-            return False
+            return None
         try:
             async with self._http().stream(
                 "GET",
@@ -404,9 +435,14 @@ class PublicResolver:
                 headers={"Range": "bytes=0-1023"},
                 timeout=FETCH_TIMEOUT_SECONDS,
             ) as response:
-                return response.status_code in {200, 206}
+                if response.status_code in {200, 206}:
+                    return str(response.url)
         except Exception:  # noqa: BLE001
-            return False
+            return None
+        return None
+
+    async def _media_url_reachable(self, url: str) -> bool:
+        return await self._resolve_media_url(url) is not None
 
     async def _result_media_reachable(self, result: PublicResolveResponse) -> bool:
         urls = (
@@ -416,6 +452,8 @@ class PublicResolver:
         )
         checks = await asyncio.gather(*(self._media_url_reachable(url) for url in urls))
         return all(checks)
+
+
 
     async def _invidious_metadata(
         self,
@@ -454,33 +492,9 @@ class PublicResolver:
         max_height: int,
         force: bool,
     ) -> PublicResolveResponse:
-        # Fetch direct metadata and rewrite selected streams through the
-        # Invidious companion SABR endpoint (which streams long media reliably
-        # and with CORS). Direct googlevideo URLs are server-IP-bound and the
-        # legacy /videoplayback proxy truncates long streams around ~4MB.
-        try:
-            data, instance = await self._invidious_metadata(
-                video_id,
-                max_height=max_height,
-                force=force,
-                local=False,
-            )
-            result = parse_invidious_video(
-                data,
-                video_id,
-                instance,
-                max_height=max_height,
-                companion_base=INVIDIOUS_COMPANION_BASE_URL,
-            )
-        except PublicResolveError:
-            result = None
-        if result is not None and await self._result_media_reachable(result):
-            if _is_companion_media_url(result.video.url) or _is_companion_media_url(
-                result.audio.url
-            ):
-                return result.model_copy(update={"proxied": True})
-            return result
-
+        # 1) Invidious /videoplayback proxy from ?local=true metadata supports
+        # Range requests and full-length streaming. Keep the pre-redirect URL
+        # so the TV browser follows the instance redirect itself.
         try:
             local_data, local_instance = await self._invidious_metadata(
                 video_id,
@@ -500,6 +514,52 @@ class PublicResolver:
             local_result
         ):
             return local_result.model_copy(update={"proxied": True})
+
+        # 2) Direct googlevideo URLs from non-local metadata as fallback.
+        direct_data: dict[str, Any] | None = None
+        direct_instance: str | None = None
+        direct_result: PublicResolveResponse | None = None
+        try:
+            direct_data, direct_instance = await self._invidious_metadata(
+                video_id,
+                max_height=max_height,
+                force=force,
+                local=False,
+            )
+            direct_result = parse_invidious_video(
+                direct_data,
+                video_id,
+                direct_instance,
+                max_height=max_height,
+            )
+        except PublicResolveError:
+            direct_result = None
+        if direct_result is not None and await self._result_media_reachable(
+            direct_result
+        ):
+            return direct_result
+
+        # 3) Companion SABR fallback (can stop around the 60s mark, so last).
+        companion_result: PublicResolveResponse | None = None
+        if direct_data is not None and direct_instance is not None:
+            try:
+                companion_result = parse_invidious_video(
+                    direct_data,
+                    video_id,
+                    direct_instance,
+                    max_height=max_height,
+                    companion_base=INVIDIOUS_COMPANION_BASE_URL,
+                )
+            except PublicResolveError:
+                companion_result = None
+        if companion_result is not None and await self._result_media_reachable(
+            companion_result
+        ):
+            if _is_companion_media_url(
+                companion_result.video.url
+            ) or _is_companion_media_url(companion_result.audio.url):
+                return companion_result.model_copy(update={"proxied": True})
+            return companion_result
         raise PublicResolveError("Invidious media URLs unavailable")
 
     async def _resolve_piped(

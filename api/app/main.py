@@ -36,6 +36,7 @@ from .playback import (
     PlaybackResolver,
     browser_resolver_enabled,
     direct_playback_enabled,
+    iframe_first_enabled,
 )
 from .public_resolve import (
     PublicResolveError,
@@ -407,6 +408,7 @@ def create_app(
             direct_playback=direct_playback_enabled(),
             browser_resolver=browser_resolver_enabled(),
             public_relay=public_relay_enabled(),
+            iframe_first=iframe_first_enabled(),
         )
 
     @app.get("/api/rooms/{code}/host/search", response_model=SearchPageResponse)
@@ -483,6 +485,7 @@ def create_app(
             direct_playback=direct_playback_enabled(),
             browser_resolver=browser_resolver_enabled(),
             public_relay=public_relay_enabled(),
+            iframe_first=iframe_first_enabled(),
         )
 
     @app.post("/api/rooms/{code}/tv/pause", status_code=204)
@@ -520,7 +523,7 @@ def create_app(
         code: str,
         video_id: str,
         request: Request,
-        maxHeight: int = Query(default=720),
+        maxHeight: int = Query(default=1080),
         force: bool = Query(default=False),
     ) -> PublicResolveResponse:
         room = service.require_room(code)

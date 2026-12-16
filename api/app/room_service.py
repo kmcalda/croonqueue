@@ -808,13 +808,21 @@ class RoomService:
         position = payload.get("position_ms")
         if isinstance(position, (int, float)):
             position_int = max(0, int(position))
+            if room.playback_duration_ms > 0:
+                position_int = min(position_int, room.playback_duration_ms)
             if position_int != room.playback_position_ms:
                 room.playback_position_ms = position_int
                 changed = True
         duration = payload.get("duration_ms")
         if isinstance(duration, (int, float)) and duration > 0:
             duration_int = int(duration)
-            if duration_int != room.playback_duration_ms:
+            current_duration = room.playback_duration_ms
+            duration_plausible = (
+                current_duration <= 0
+                or abs(duration_int - current_duration)
+                <= max(5000, int(current_duration * 0.25))
+            )
+            if duration_plausible and duration_int != room.playback_duration_ms:
                 room.playback_duration_ms = duration_int
                 changed = True
         if changed:

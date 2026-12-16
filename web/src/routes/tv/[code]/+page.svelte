@@ -45,6 +45,7 @@
 	let directPlaybackEnabled = $state(true);
 	let browserResolverEnabled = $state(true);
 	let publicRelayEnabled = $state(true);
+	let iframeFirst = $state(false);
 	let hudVisible = $state(true);
 	let hudTimer: ReturnType<typeof setTimeout> | null = null;
 	let tvBusy = $state(false);
@@ -84,17 +85,28 @@
 	let directSessionDisabled = false;
 	let activeResolverSource: 'server' | 'invidious' | 'piped' | null = null;
 	let activeResolverRelayed = false;
-	const RETRY_MAX_HEIGHTS = [480, 360];
-	const LOW_BUFFER_THRESHOLD_SECONDS = 3.5;
-	const LOW_BUFFER_TICKS_REQUIRED = 2;
-	let lowBufferTicks = 0;
-	let requestMaxHeight = 720;
-	let preferredMaxHeight = 720;
-	let qualitySwapInFlight = false;
+	const RETRY_MAX_HEIGHTS = [720];
+	let requestMaxHeight = 1080;
+	let preferredMaxHeight = 1080;
 	let playbackAttemptVideoId: string | null = null;
 	let directRetryStep = 0;
 	let iframeRetryUsedFor: string | null = null;
 	let relayRetryAttemptedFor: string | null = null;
+	let browserRetryUsedFor: string | null = null;
+	let browser720RetryUsedFor: string | null = null;
+	let iframeTrackerVideoId: string | null = null;
+	let iframeTrackedPositionMs = 0;
+	let iframeExpectedDurationMs = 0;
+	let displayPositionMs = $state(0);
+	let displayDurationMs = $state(0);
+	let clockAnchorPositionMs = 0;
+	let clockAnchorAt = 0;
+	let clockDurationMs = 0;
+	let clockIsPlaying = false;
+	let clockLastSnapshotPositionMs = -1;
+	let clockLastPlaybackState = '';
+	let clockUnchangedSince: number | null = null;
+	let displayClockTimer: ReturnType<typeof setInterval> | null = null;
 	let roomMenuDialog: HTMLDialogElement | null = $state(null);
 	let roomMenuError = $state('');
 	let endingRoom = $state(false);
@@ -134,14 +146,20 @@
 		Math.min(1, Math.max(0, (room?.countdown_seconds ?? 0) / countdownTotal))
 	);
 	const countdownOffset = $derived(2 * Math.PI * 54 * (1 - countdownProgress));
+	const shownPositionMs = $derived(
+		room && room.phase === 'PLAYBACK' ? displayPositionMs : (room?.playback_position_ms ?? 0)
+	);
+	const shownDurationMs = $derived(
+		room && room.phase === 'PLAYBACK' && displayDurationMs > 0
+			? displayDurationMs
+			: (room?.playback_duration_ms ?? 0)
+	);
 	const progressPercent = $derived(
-		room && room.playback_duration_ms > 0
-			? Math.min(100, (room.playback_position_ms / room.playback_duration_ms) * 100)
+		room && shownDurationMs > 0
+			? Math.min(100, (shownPositionMs / shownDurationMs) * 100)
 			: 0
 	);
-	const remainingMs = $derived(
-		room ? Math.max(0, room.playback_duration_ms - room.playback_position_ms) : 0
-	);
+	const remainingMs = $derived(room ? Math.max(0, shownDurationMs - shownPositionMs) : 0);
 	const showEndPanel = $derived(
 		!!room &&
 			room.phase === 'PLAYBACK' &&
@@ -232,8 +250,10 @@
 				directPlaybackEnabled = state.direct_playback !== false;
 				browserResolverEnabled = state.browser_resolver !== false;
 				publicRelayEnabled = state.public_relay !== false;
+				iframeFirst = state.iframe_first === true;
 				room = state.room;
 				currentPhase = state.room.phase;
+				syncDisplayClock(state.room);
 			})
 			.catch((err) => {
 				if (cancelled) return;
@@ -246,6 +266,7 @@
 			});
 
 		initDirectPlayer();
+		displayClockTimer = setInterval(updateDisplayClock, 200);
 
 		socket = new RoomSocket(
 			api.wsUrl(`/ws/rooms/${encodeURIComponent(code)}?role=tv&token=${encodeURIComponent(token)}`),
@@ -276,6 +297,10 @@
 			pauseTvOnLeave();
 			socket?.close();
 			stopProgress();
+			if (displayClockTimer !== null) {
+				clearInterval(displayClockTimer);
+				displayClockTimer = null;
+			}
 			clearScoreEffects();
 			stopScoreSounds();
 			clearHudTimer();
@@ -543,6 +568,7 @@
 			const previousPhase = currentPhase;
 			room = next;
 			currentPhase = next.phase;
+			syncDisplayClock(next);
 			if (
 				(previousPhase === 'INTRO' || previousPhase === 'NEXT') &&
 				next.phase === 'PLAYBACK'
@@ -585,7 +611,6 @@
 		} else if (command === 'pause') {
 			countdownHold = false;
 			clearCountdownExit();
-			lowBufferTicks = 0;
 			if (engine === 'direct' && directPlayer) {
 				directPlayer.pause();
 				return;
@@ -606,7 +631,18 @@
 
 	function playVideo(videoId: string, positionMs: number, resume: boolean, paused: boolean) {
 		const token = ++playRequestToken;
-		const wantDirect = forceIframeFor !== videoId;
+		currentVideoId = videoId;
+		if (playbackAttemptVideoId !== videoId) {
+			playbackAttemptVideoId = videoId;
+			directRetryStep = 0;
+			iframeRetryUsedFor = null;
+			relayRetryAttemptedFor = null;
+			browserRetryUsedFor = null;
+			browser720RetryUsedFor = null;
+			requestMaxHeight = preferredMaxHeight;
+		}
+		const directAllowed = directPlaybackEnabled || browserResolverEnabled;
+		const wantDirect = forceIframeFor !== videoId && directAllowed && !iframeFirst;
 		if (!wantDirect) {
 			playWithIframe(videoId, positionMs, resume, paused);
 			return;
@@ -615,16 +651,6 @@
 		if (!directPlayer) {
 			playWithIframe(videoId, positionMs, resume, paused);
 			return;
-		}
-		currentVideoId = videoId;
-		qualitySwapInFlight = false;
-		if (playbackAttemptVideoId !== videoId) {
-			playbackAttemptVideoId = videoId;
-			directRetryStep = 0;
-			lowBufferTicks = 0;
-			iframeRetryUsedFor = null;
-			relayRetryAttemptedFor = null;
-			requestMaxHeight = preferredMaxHeight;
 		}
 		engine = 'direct';
 		errorSentFor = null;
@@ -687,19 +713,19 @@
 						});
 					}
 				} else {
-					const relay =
-						publicRelayEnabled && tvToken
-							? (relayVideoId: string, relayOptions: ResolveStreamsOptions) =>
-									api.resolvePublicStreamsViaServer(code, tvToken, relayVideoId, {
-										force: relayOptions.force,
-										maxHeight: relayOptions.maxHeight ?? maxHeight
-									})
-							: undefined;
-					resolved = await resolvePublicStreams(videoId, {
-						force: options.force,
-						maxHeight,
-						relay
-					});
+					try {
+						resolved = await resolvePublicStreams(videoId, {
+							force: options.force,
+							maxHeight
+						});
+					} catch {
+						if (token !== playRequestToken) return;
+						if (!publicRelayEnabled || !tvToken) throw new Error('Public resolvers unavailable');
+						resolved = await api.resolvePublicStreamsViaServer(code, tvToken, videoId, {
+							force: options.force,
+							maxHeight
+						});
+					}
 				}
 				if (token !== playRequestToken) return;
 				startDirectPlayback(
@@ -741,8 +767,6 @@
 		activeResolverRelayed = relayed;
 		engine = 'direct';
 		currentVideoId = videoId;
-		lowBufferTicks = 0;
-		preferredMaxHeight = Math.min(preferredMaxHeight, requestMaxHeight);
 		directPlayer.load(videoId, streams, positionMs / 1000, paused);
 		startProgress();
 	}
@@ -753,14 +777,12 @@
 	}
 
 	function fallbackToIframe(videoId: string, positionMs: number, paused: boolean) {
-		qualitySwapInFlight = false;
 		forceIframeFor = videoId;
 		activeResolverSource = null;
 		activeResolverRelayed = false;
 		if (directPlayer) directPlayer.stop();
 		engine = 'iframe';
 		currentVideoId = videoId;
-		lowBufferTicks = 0;
 		playWithIframe(videoId, positionMs, false, paused);
 	}
 
@@ -773,7 +795,21 @@
 		if (directPlayer) directPlayer.stop();
 		engine = 'iframe';
 		currentVideoId = videoId;
-		lowBufferTicks = 0;
+		if (
+			iframeTrackerVideoId !== videoId ||
+			positionMs === 0 ||
+			Math.abs(positionMs - iframeTrackedPositionMs) > 2000 ||
+			!resume
+		) {
+			iframeTrackerVideoId = videoId;
+			iframeTrackedPositionMs = Math.max(0, Math.round(positionMs || 0));
+			const snapshotDuration =
+				room?.playback_duration_ms && room.playback_duration_ms > 0
+					? room.playback_duration_ms
+					: 0;
+			const songDuration = Math.max(0, Math.round((room?.now_playing?.duration_seconds ?? 0) * 1000));
+			iframeExpectedDurationMs = snapshotDuration || songDuration;
+		}
 		if (!player || !playerReady) {
 			pendingIframePlay = { videoId, positionMs, resume, paused };
 			initPlayer();
@@ -812,16 +848,19 @@
 		errorSentFor = null;
 		endedSentFor = null;
 		stopProgress();
-		lowBufferTicks = 0;
-		qualitySwapInFlight = false;
 		if (directPlayer) directPlayer.stop();
 		activeResolverSource = null;
 		activeResolverRelayed = false;
 		requestMaxHeight = preferredMaxHeight;
 		playbackAttemptVideoId = null;
+		iframeTrackerVideoId = null;
+		iframeTrackedPositionMs = 0;
+		iframeExpectedDurationMs = 0;
 		directRetryStep = 0;
 		iframeRetryUsedFor = null;
 		relayRetryAttemptedFor = null;
+		browserRetryUsedFor = null;
+		browser720RetryUsedFor = null;
 		forceIframeFor = null;
 		engine = null;
 		if (player && playerReady) {
@@ -896,12 +935,62 @@
 				state = override;
 			} else {
 				try {
-					positionMs = Math.max(0, Math.round(Number(player.getCurrentTime?.() ?? 0) * 1000));
-					durationMs = Math.max(0, Math.round(Number(player.getDuration?.() ?? 0) * 1000));
+					const rawState = Number(player.getPlayerState?.() ?? -1);
+					state = override ?? stateName(rawState);
+					const rawTime = Number(player.getCurrentTime?.() ?? 0);
+					const rawDuration = Number(player.getDuration?.() ?? 0);
+					const rawPositionMs = Number.isFinite(rawTime)
+						? Math.max(0, Math.round(rawTime * 1000))
+						: 0;
+					const rawDurationMs =
+						Number.isFinite(rawDuration) && rawDuration > 0
+							? Math.round(rawDuration * 1000)
+							: 0;
+					if (iframeTrackerVideoId !== currentVideoId) {
+						iframeTrackerVideoId = currentVideoId;
+						iframeTrackedPositionMs = 0;
+						iframeExpectedDurationMs =
+							room?.playback_duration_ms && room.playback_duration_ms > 0
+								? room.playback_duration_ms
+								: Math.max(0, Math.round((room?.now_playing?.duration_seconds ?? 0) * 1000));
+					}
+					const expectedDuration =
+						iframeExpectedDurationMs ||
+						(room?.playback_duration_ms && room.playback_duration_ms > 0
+							? room.playback_duration_ms
+							: 0);
+					// During YouTube ads, getDuration() reflects the ad length and
+					// getCurrentTime() can jump/restart. Hold the last stable
+					// content position/duration so the top timer doesn't glitch.
+					const looksLikeAd =
+						rawDurationMs > 0 &&
+						expectedDuration > 5000 &&
+						Math.abs(rawDurationMs - expectedDuration) > Math.max(5000, expectedDuration * 0.25);
+					if (looksLikeAd) {
+						positionMs = iframeTrackedPositionMs;
+						durationMs = expectedDuration;
+					} else {
+						if (rawDurationMs > 0 && iframeExpectedDurationMs <= 0) {
+							iframeExpectedDurationMs = rawDurationMs;
+						}
+						durationMs = expectedDuration || rawDurationMs;
+						if (durationMs > 0 && rawPositionMs > durationMs) {
+							positionMs = durationMs;
+						} else if (
+							iframeTrackedPositionMs > 0 &&
+							rawPositionMs + 250 < iframeTrackedPositionMs
+						) {
+							positionMs = iframeTrackedPositionMs;
+						} else {
+							positionMs = rawPositionMs;
+						}
+						if (state === 'PLAYING' || state === 'PAUSED') {
+							iframeTrackedPositionMs = positionMs;
+						}
+					}
 				} catch {
 					// ignore
 				}
-				state = override ?? stateName(Number(player.getPlayerState?.() ?? -1));
 			}
 		} else {
 			return;
@@ -915,110 +1004,17 @@
 		});
 	}
 
-	function monitorDirectBuffer(): boolean {
+	function monitorDirectEnd(): boolean {
 		if (!directPlayer || !currentVideoId || engine !== 'direct') return false;
-		if (currentPhase !== 'PLAYBACK') {
-			lowBufferTicks = 0;
-			return false;
-		}
-		if (room?.playback === 'PAUSED' || !directPlayer.hasStartedPlayback()) {
-			lowBufferTicks = 0;
-			return false;
-		}
+		if (currentPhase !== 'PLAYBACK') return false;
+		if (room?.playback === 'PAUSED' || !directPlayer.hasStartedPlayback()) return false;
 		const positionMs = directPlayer.getPositionMs();
 		const durationMs = directPlayer.getDurationMs();
 		if (durationMs > 0 && positionMs >= durationMs - 350) {
 			handleDirectEnded(currentVideoId);
 			return true;
 		}
-		if (durationMs > 0 && positionMs >= durationMs - 3000) {
-			lowBufferTicks = 0;
-			return false;
-		}
-		if (qualitySwapInFlight) return false;
-		const state = directPlayer.getState();
-		const ahead = directPlayer.getBufferAheadSeconds();
-		const lowBuffer =
-			state === 'LOADING' || (ahead > 0 && ahead < LOW_BUFFER_THRESHOLD_SECONDS);
-		if (!lowBuffer) {
-			lowBufferTicks = 0;
-			return false;
-		}
-		lowBufferTicks += 1;
-		if (lowBufferTicks < LOW_BUFFER_TICKS_REQUIRED) return false;
-		lowBufferTicks = 0;
-		if (!browserResolverEnabled || directRetryStep >= RETRY_MAX_HEIGHTS.length) {
-			return false;
-		}
-		const videoId = currentVideoId;
-		const maxHeight = RETRY_MAX_HEIGHTS[directRetryStep];
-		directRetryStep += 1;
-		relayRetryAttemptedFor = videoId;
-		qualitySwapInFlight = true;
-		const token = ++playRequestToken;
-		void swapToLowerQuality(token, videoId, maxHeight);
 		return false;
-	}
-
-	async function swapToLowerQuality(token: number, videoId: string, maxHeight: number) {
-		let resolved: ResolvedStreamsResult | null = null;
-		if (browserResolverEnabled) {
-			try {
-				if (publicRelayEnabled && tvToken) {
-					try {
-						resolved = await api.resolvePublicStreamsViaServer(code, tvToken, videoId, {
-							force: true,
-							maxHeight
-						});
-					} catch {
-						if (token !== playRequestToken) return;
-						resolved = await resolvePublicStreams(videoId, { force: true, maxHeight });
-					}
-				} else {
-					const relay =
-						publicRelayEnabled && tvToken
-							? (relayVideoId: string, relayOptions: ResolveStreamsOptions) =>
-									api.resolvePublicStreamsViaServer(code, tvToken, relayVideoId, {
-										force: relayOptions.force,
-										maxHeight: relayOptions.maxHeight
-									})
-							: undefined;
-					resolved = await resolvePublicStreams(videoId, {
-						force: true,
-						maxHeight,
-						relay
-					});
-				}
-			} catch {
-				if (token !== playRequestToken) return;
-				resolved = null;
-			}
-		}
-		if (token !== playRequestToken) return;
-		if (!resolved) {
-			qualitySwapInFlight = false;
-			return;
-		}
-		if (engine !== 'direct' || currentVideoId !== videoId || currentPhase !== 'PLAYBACK') {
-			qualitySwapInFlight = false;
-			return;
-		}
-		const paused = room?.playback === 'PAUSED';
-		const positionMs = directPlayer?.getPositionMs() ?? 0;
-		clearCountdownPlayTimer();
-		qualitySwapInFlight = false;
-		preferredMaxHeight = Math.min(preferredMaxHeight, maxHeight);
-		requestMaxHeight = maxHeight;
-		stopProgress();
-		if (directPlayer) directPlayer.stop();
-		startDirectPlayback(
-			videoId,
-			resolved.streams,
-			positionMs,
-			paused,
-			resolved.provider,
-			Boolean(resolved.relayed)
-		);
 	}
 
 	function startProgress() {
@@ -1031,7 +1027,7 @@
 			}
 			if (engine === 'direct') {
 				if (!directPlayer) return;
-				if (monitorDirectBuffer()) return;
+				if (monitorDirectEnd()) return;
 				reportState();
 				return;
 			}
@@ -1054,6 +1050,85 @@
 		}
 	}
 
+	function syncDisplayClock(next: RoomSnapshot) {
+		if (next.phase !== 'PLAYBACK') {
+			displayPositionMs = 0;
+			displayDurationMs = 0;
+			clockAnchorPositionMs = 0;
+			clockAnchorAt = 0;
+			clockDurationMs = 0;
+			clockIsPlaying = false;
+			clockLastSnapshotPositionMs = -1;
+			clockLastPlaybackState = '';
+			clockUnchangedSince = null;
+			return;
+		}
+		const now = performance.now();
+		const duration = Math.max(0, next.playback_duration_ms || 0);
+		const pos = Math.max(0, next.playback_position_ms || 0);
+		if (duration > 0) displayDurationMs = duration;
+		clockDurationMs = duration || displayDurationMs;
+		const state = next.playback || '';
+		const positionChanged = pos !== clockLastSnapshotPositionMs;
+		const stateChanged = state !== clockLastPlaybackState;
+
+		if (clockLastSnapshotPositionMs < 0 || Math.abs(pos - displayPositionMs) > 1500) {
+			displayPositionMs = pos;
+		}
+		if (positionChanged || stateChanged || clockLastSnapshotPositionMs < 0) {
+			if (clockLastSnapshotPositionMs < 0 || positionChanged) {
+				clockAnchorPositionMs = pos;
+				clockAnchorAt = now;
+				clockLastSnapshotPositionMs = pos;
+				clockUnchangedSince = null;
+			}
+			if (state === 'PLAYING') {
+				clockIsPlaying = true;
+				if (stateChanged) {
+					clockAnchorPositionMs = pos;
+					clockAnchorAt = now;
+					clockUnchangedSince = null;
+				}
+			} else {
+				clockIsPlaying = false;
+				clockAnchorPositionMs = pos;
+				clockAnchorAt = now;
+				displayPositionMs = pos;
+			}
+			clockLastPlaybackState = state;
+			return;
+		}
+
+		if (state === 'PLAYING') {
+			if (clockUnchangedSince === null) {
+				clockUnchangedSince = now;
+			} else if (now - clockUnchangedSince > 1200) {
+				clockIsPlaying = false;
+				clockAnchorPositionMs = pos;
+				clockAnchorAt = now;
+				displayPositionMs = pos;
+			}
+		} else if (state !== 'PAUSED') {
+			clockIsPlaying = false;
+			clockAnchorPositionMs = pos;
+			clockAnchorAt = now;
+			displayPositionMs = pos;
+		}
+	}
+
+	function updateDisplayClock() {
+		if (!room || room.phase !== 'PLAYBACK') return;
+		if (!clockIsPlaying) return;
+		const duration = clockDurationMs || displayDurationMs;
+		let estimated = clockAnchorPositionMs + (performance.now() - clockAnchorAt);
+		if (duration > 0) estimated = Math.min(estimated, duration);
+		estimated = Math.max(0, Math.round(estimated));
+		// Keep small report jitter from stepping the visible timer backwards.
+		if (estimated >= displayPositionMs || displayPositionMs - estimated > 1200) {
+			displayPositionMs = estimated;
+		}
+	}
+
 	function sendPlayerError(message: string) {
 		if (!currentVideoId || errorSentFor === currentVideoId) return;
 		errorSentFor = currentVideoId;
@@ -1070,10 +1145,14 @@
 		if (errorSentFor === currentVideoId) return;
 		clearCountdownPlayTimer();
 		const videoId = currentVideoId;
-		if (browserResolverEnabled && iframeRetryUsedFor !== videoId) {
+		const errorCode = Number(codeValue);
+		const embedBlocked = errorCode === 101 || errorCode === 150;
+		if (embedBlocked && browserResolverEnabled && iframeRetryUsedFor !== videoId) {
 			iframeRetryUsedFor = videoId;
 			directRetryStep = 0;
-			relayRetryAttemptedFor = videoId;
+			relayRetryAttemptedFor = null;
+			browserRetryUsedFor = null;
+			browser720RetryUsedFor = null;
 			const token = ++playRequestToken;
 			pendingIframePlay = null;
 			pendingPauseAfterLoad = false;
@@ -1088,13 +1167,13 @@
 			}
 			void resolveAndPlayDirect(token, videoId, 0, false, {
 				force: true,
-				skipServer: true,
-				preferRelay: publicRelayEnabled && Boolean(tvToken),
+				skipServer: false,
+				preferRelay: false,
 				allowIframeFallback: false
 			});
 			return;
 		}
-		sendPlayerError(youtubeErrorMessage(Number(codeValue)));
+		sendPlayerError(youtubeErrorMessage(errorCode));
 	}
 
 	function handleDirectState(state: DirectPlaybackState) {
@@ -1114,9 +1193,8 @@
 		socket?.send({ type: 'ended', video_id: videoId });
 	}
 
-	function handleDirectError(videoId: string, _message: string) {
+	function handleDirectError(videoId: string, message: string) {
 		if (engine !== 'direct' || currentVideoId !== videoId) return;
-		qualitySwapInFlight = false;
 		clearCountdownPlayTimer();
 		const positionMs = directPlayer?.getPositionMs() ?? 0;
 		if (activeResolverSource === 'server') noteDirectFailure();
@@ -1126,6 +1204,25 @@
 			} catch {
 				// ignore
 			}
+		}
+
+		// A relayed result may be a direct googlevideo URL; retry the same
+		// quality through the browser resolver (Invidious proxy streams) first.
+		if (
+			browserResolverEnabled &&
+			activeResolverRelayed &&
+			browserRetryUsedFor !== videoId
+		) {
+			browserRetryUsedFor = videoId;
+			const token = ++playRequestToken;
+			void resolveAndPlayDirect(token, videoId, positionMs, false, {
+				force: true,
+				skipServer: true,
+				maxHeight: requestMaxHeight,
+				preferRelay: false,
+				allowIframeFallback: iframeRetryUsedFor !== videoId
+			});
+			return;
 		}
 
 		if (
@@ -1159,8 +1256,24 @@
 			});
 			return;
 		}
+		if (
+			browserResolverEnabled &&
+			activeResolverRelayed &&
+			browser720RetryUsedFor !== videoId
+		) {
+			browser720RetryUsedFor = videoId;
+			const token = ++playRequestToken;
+			void resolveAndPlayDirect(token, videoId, positionMs, false, {
+				force: true,
+				skipServer: true,
+				maxHeight: RETRY_MAX_HEIGHTS[0],
+				preferRelay: false,
+				allowIframeFallback: iframeRetryUsedFor !== videoId
+			});
+			return;
+		}
 		if (iframeRetryUsedFor === videoId) {
-			sendPlayerError('Could not play this video');
+			sendPlayerError(message ? `Could not play this video (${message})` : 'Could not play this video');
 			return;
 		}
 		fallbackToIframe(videoId, positionMs, false);
@@ -1316,10 +1429,17 @@
 <div class="tv-page" class:idle={!room || showWaiting} class:end-panel-open={showEndPanel}>
 	<div class="tv-player-layer" class:engine-hidden={!showIframeLayer}>
 		<div id="yt-player"></div>
+		<div class="tv-iframe-shield" aria-hidden="true"></div>
 	</div>
 	<div class="tv-direct-layer" class:active={showDirectLayer}>
 		<div id="direct-player"></div>
 	</div>
+	{#if showPlayback && engine === 'direct' && room?.playback === 'LOADING'}
+		<div class="tv-buffering" role="status">
+			<span class="spinner"></span>
+			<span>Buffering…</span>
+		</div>
+	{/if}
 
 	{#if room && (showIntro || showScore)}
 		<div
@@ -1495,8 +1615,8 @@
 			</div>
 			<div class="tv-progress-wrap">
 				<div class="tv-progress-times">
-					<span>{formatMs(room.playback_position_ms)}</span>
-					<span class="muted">/ {formatMs(room.playback_duration_ms)}</span>
+					<span>{formatMs(shownPositionMs)}</span>
+					<span class="muted">/ {formatMs(shownDurationMs)}</span>
 				</div>
 				<div class="progress tv-progress">
 					<div class="progress-bar" style={`width: ${progressPercent}%`}></div>
@@ -1891,6 +2011,26 @@
 		50% {
 			opacity: 1;
 		}
+	}
+
+	.tv-buffering {
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		transform: translate(-50%, -50%);
+		z-index: 22;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.55rem;
+		padding: 0.65rem 1rem;
+		border-radius: 999px;
+		background: rgba(8, 4, 17, 0.9);
+		border: 1px solid rgba(255, 255, 255, 0.16);
+		color: #fff;
+		font-size: 0.9rem;
+		font-weight: 700;
+		box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+		pointer-events: none;
 	}
 
 	.tv-queue-ready {

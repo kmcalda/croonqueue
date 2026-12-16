@@ -12,7 +12,7 @@ const PIPED_INSTANCES = [
 const RESOLVE_TTL_MS = 5 * 60 * 1000;
 const INSTANCE_COOLDOWN_MS = 30 * 1000;
 const FETCH_TIMEOUT_MS = 5000;
-const DEFAULT_MAX_HEIGHT = 720;
+const DEFAULT_MAX_HEIGHT = 1080;
 
 interface CachedVideo {
 	expiresAt: number;

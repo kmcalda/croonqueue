@@ -105,6 +105,7 @@ class HostState(BaseModel):
     direct_playback: bool = True
     browser_resolver: bool = True
     public_relay: bool = True
+    iframe_first: bool = False
 
 
 class DirectMedia(BaseModel):

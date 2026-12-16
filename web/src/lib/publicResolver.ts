@@ -12,7 +12,7 @@ export interface PublicResolverOptions extends ResolveStreamsOptions {
 }
 
 const QUALITY_GRACE_MS = 1200;
-const DEFAULT_MAX_HEIGHT = 720;
+const DEFAULT_MAX_HEIGHT = 1080;
 
 /**
  * Tries the public browser resolvers (and optional server relay) in parallel
@@ -28,7 +28,7 @@ export async function resolvePublicStreams(
 	const maxHeight = options.maxHeight ?? DEFAULT_MAX_HEIGHT;
 	const baseOptions: ResolveStreamsOptions = {
 		force: options.force,
-		maxHeight: options.maxHeight,
+		maxHeight,
 		allowMuxed: options.allowMuxed
 	};
 	const attempts = [

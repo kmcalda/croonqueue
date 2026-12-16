@@ -127,18 +127,18 @@ docker run --rm -p 8000:8000 -e PUBLIC_BASE_URL="http://<LAN-IP>:8000" croonqueu
 - **Kicking a guest** from the host Guests tab removes their session and queued songs and disconnects their phone.
 - **Stopping playback** clears the current song but keeps the queued songs. The TV waiting screen then shows a **Queue ready** card in place of the “Scan. Pick a song. Start singing.” headline, with scrolling song titles and a **Play queued songs** button (or Host panel’s Start now) to start the queue again.
 - **Rooms are in-memory** — a server restart, deploy, or Render free-tier spin-down clears rooms. The UI handles this by showing room-unavailable / returning guests to join.
-- **Playback** tries a local ad-free resolver, then public Invidious/Piped browser resolvers plus a server-side public-resolver metadata relay in parallel (preferring 720p adaptive streams), then the official YouTube IFrame fallback. The relay only fetches resolver metadata; video/audio bytes still load directly in the TV browser (from googlevideo or, when direct URLs are rejected, via the public Invidious instance's proxy). After a direct media error it retries through the validated relay at the same quality, then steps down (720p → 480p → 360p) before falling back. Ads/YouTube UI may appear on the IFrame fallback.
+- **Playback** defaults to the official YouTube IFrame player first (`IFRAME_FIRST=1`; ads/YouTube UI may appear). If YouTube reports embedding is blocked (errors 101/150), the TV retries direct playback: on local/LAN runs (`PLAYBACK_MODE=auto`, default) it first uses the local server's yt-dlp resolver (fast direct googlevideo streams from the host's IP), then the public Invidious/Piped resolver and server relay (1080p cap, same-quality source retry and one 720p error retry) as needed, instead of skipping. On Render (`PLAYBACK_MODE=iframe`) server extraction is off, so the browser-probed Invidious proxy URLs + relay are used. The relay only fetches resolver metadata; video/audio bytes still load directly in the TV browser (from googlevideo or a public Invidious proxy).
 
 ## Troubleshooting
 
 - **Phone can’t reach the TV URL** — ensure both are on the same Wi-Fi/LAN, use the LAN URL printed by `run-lan.ps1`, and allow TCP port 8000 through Windows Firewall. Guest networks with AP/client isolation block phone-to-PC connections.
 - **No sound on TV** — click **Tap to enable sound** once; browsers block autoplay audio before a user gesture.
-- **Video won’t play** — the TV automatically falls back to IFrame; if a video is embed-disabled it is skipped with a notice.
+- **Video won’t play** — if embedding is blocked (101/150), the TV automatically retries through the public resolver; if that also fails it is skipped with a notice.
 - **Room disappeared** — the server restarted or the room was ended; start a new room.
 
 ## Deploying to Render
 
-`render.yaml` defines a single Docker web service with health check `/health` and `PLAYBACK_MODE=iframe` (Render’s datacenter IP is blocked for server-side yt-dlp extraction). The TV still uses the public Invidious/Piped browser resolvers when available and falls back to YouTube IFrame. Keep the service single-instance and one worker; room state is process-local. Optional `PUBLIC_BASE_URL` overrides the origin used in QR/join links.
+`render.yaml` defines a single Docker web service with health check `/health` and `PLAYBACK_MODE=iframe` (Render’s datacenter IP is blocked for server-side yt-dlp extraction), `IFRAME_FIRST=1` (play in YouTube IFrame first), and the public Invidious/Piped resolver + metadata relay enabled only as the embed-blocked fallback. Keep the service single-instance and one worker; room state is process-local. Optional `PUBLIC_BASE_URL` overrides the origin used in QR/join links.
 
 See [`ARCHITECTURE.md`](ARCHITECTURE.md) for resolver details and deployment constraints.
 

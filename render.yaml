@@ -9,7 +9,13 @@ services:
     envVars:
       - key: PYTHONUNBUFFERED
         value: "1"
-      # Server-side yt-dlp is blocked from Render's datacenter IP. The TV still
-      # tries the public Invidious browser resolver, then falls back to IFrame.
+      # Experimental iframe-first mode: YouTube IFrame plays directly and the
+      # public resolver is only used when embedding is blocked (errors 101/150).
       - key: PLAYBACK_MODE
         value: "iframe"
+      - key: IFRAME_FIRST
+        value: "1"
+      - key: BROWSER_RESOLVER
+        value: "1"
+      - key: PUBLIC_RELAY
+        value: "1"

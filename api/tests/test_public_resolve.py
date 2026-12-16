@@ -105,9 +105,9 @@ def test_parse_invidious_video_quality_and_cap():
     )
     assert result.provider == "invidious"
     assert result.instance == "https://inv.test"
-    assert result.height == 720
+    assert result.height == 1080
     assert result.muxed is False
-    assert result.video.url == "https://media.test/720.mp4"
+    assert result.video.url == "https://media.test/1080.mp4"
     assert result.audio.url == "https://media.test/audio.m4a"
     assert result.duration_ms == 201000
     assert result.video.mime_type == "video/mp4"
@@ -128,6 +128,54 @@ def companion_payload() -> dict:
             f"?video_id=aaaaaaaaaaa&itag={fmt['itag']}"
         )
     return payload
+
+
+def local_proxy_payload(instance: str = "https://inv.test") -> dict:
+    payload = invidious_payload()
+    for fmt in payload["adaptiveFormats"]:
+        fmt["url"] = f"{instance}/videoplayback?itag={fmt['itag']}&local=true"
+    return payload
+
+
+def test_parse_invidious_video_prefers_local_proxy_urls():
+    payload = local_proxy_payload()
+    payload["adaptiveFormats"][0]["url"] = "https://direct.test/1080.mp4?source=direct"
+    payload["adaptiveFormats"][4]["url"] = "https://direct.test/audio.m4a?source=direct"
+    result = parse_invidious_video(
+        payload,
+        "aaaaaaaaaaa",
+        "https://inv.test",
+        companion_base="https://yt.chocolatemoo53.com",
+    )
+    assert result.height == 720
+    assert result.video.url.startswith("https://inv.test/videoplayback?")
+    assert result.audio.url.startswith("https://inv.test/videoplayback?")
+    assert "companion" not in result.video.url
+    assert "companion" not in result.audio.url
+
+
+def test_parse_invidious_video_keeps_googlevideo_direct_urls():
+    payload = invidious_payload()
+    for fmt in payload["adaptiveFormats"]:
+        fmt["url"] = (
+            f"https://rr1---sn-test.googlevideo.com/videoplayback?itag={fmt['itag']}"
+        )
+    direct = parse_invidious_video(payload, "aaaaaaaaaaa", "https://inv.test")
+    assert direct.video.url.startswith(
+        "https://rr1---sn-test.googlevideo.com/videoplayback?"
+    )
+    wrapped = parse_invidious_video(
+        payload,
+        "aaaaaaaaaaa",
+        "https://inv.test",
+        companion_base="https://yt.chocolatemoo53.com",
+    )
+    assert wrapped.video.url.startswith(
+        "https://yt.chocolatemoo53.com/companion/sabr-segment?"
+    )
+    assert "sabr_url=https%3A%2F%2Frr1---sn-test.googlevideo.com%2Fvideoplayback" in (
+        wrapped.video.url
+    )
 
 
 def test_parse_invidious_video_prefers_companion_urls():
@@ -160,10 +208,10 @@ def test_parse_invidious_video_builds_companion_urls():
     assert result.video.url.startswith(
         "https://yt.chocolatemoo53.com/companion/sabr-segment?"
     )
-    assert "itag=136" in result.video.url
+    assert "itag=137" in result.video.url
     assert "is_audio=0" in result.video.url
-    assert "sabr_url=https%3A%2F%2Fmedia.test%2F720.mp4" in result.video.url
-    assert "mime=video%2Fmp4%3B+codecs%3D%22avc1.4D401F%22" in result.video.url
+    assert "sabr_url=https%3A%2F%2Fmedia.test%2F1080.mp4" in result.video.url
+    assert "mime=video%2Fmp4%3B+codecs%3D%22avc1.640028%22" in result.video.url
     assert "itag=140" in result.audio.url
     assert "is_audio=1" in result.audio.url
 
@@ -184,23 +232,27 @@ def test_public_resolver_constructs_companion_urls_from_direct_metadata():
         async def _fetch_json(self, url: str):
             calls.append(url)
             if "/api/v1/videos/" in url:
+                if "local=true" in url:
+                    raise PublicResolveError("local proxy metadata unavailable")
                 return invidious_payload(media_prefix="https://direct.test")
             raise PublicResolveError("piped blocked")
 
-        async def _media_url_reachable(self, url: str) -> bool:
-            return "/companion/sabr-segment" in url
+        async def _resolve_media_url(self, url: str) -> str | None:
+            return url if "/companion/sabr-segment" in url else None
 
     resolver = CompanionResolver()
     result = asyncio.run(resolver.resolve("aaaaaaaaaaa"))
     assert result.provider == "invidious"
     assert result.proxied is True
-    assert result.height == 720
+    assert result.height == 1080
     assert result.video.url.startswith(
         "https://yt.chocolatemoo53.com/companion/sabr-segment?"
     )
-    assert "sabr_url=https%3A%2F%2Fdirect.test%2F720.mp4" in result.video.url
-    assert any("/api/v1/videos/aaaaaaaaaaa" in url for url in calls)
-    assert not any("local=true" in url for url in calls)
+    assert "sabr_url=https%3A%2F%2Fdirect.test%2F1080.mp4" in result.video.url
+    assert any("local=true" in url for url in calls)
+    assert any(
+        "/api/v1/videos/aaaaaaaaaaa" in url and "local=true" not in url for url in calls
+    )
 
 
 def test_parse_piped_video_adaptive_muxed_and_filters():
@@ -235,8 +287,8 @@ def test_public_resolver_quality_race_and_force_cache(monkeypatch):
                 return invidious_payload()
             raise PublicResolveError("piped blocked")
 
-        async def _media_url_reachable(self, url: str) -> bool:
-            return True
+        async def _resolve_media_url(self, url: str) -> str | None:
+            return url
 
     def invidious_calls() -> int:
         return sum("/api/v1/videos/" in url for url in calls)
@@ -244,7 +296,7 @@ def test_public_resolver_quality_race_and_force_cache(monkeypatch):
     resolver = FakeResolver()
     first = asyncio.run(resolver.resolve("aaaaaaaaaaa"))
     assert first.provider == "invidious"
-    assert first.height == 720
+    assert first.height == 1080
     first_invidious = invidious_calls()
     assert first_invidious >= 1
     assert any("/streams/" in url for url in calls)
@@ -258,29 +310,62 @@ def test_public_resolver_quality_race_and_force_cache(monkeypatch):
     assert invidious_calls() > first_invidious
 
 
-def test_public_resolver_falls_back_to_invidious_local_proxy(monkeypatch):
+def test_public_resolver_falls_back_to_direct_googlevideo_when_proxy_unreachable():
     calls: list[str] = []
 
-    class ProxyFallbackResolver(PublicResolver):
+    class DirectResolver(PublicResolver):
         async def _fetch_json(self, url: str):
             calls.append(url)
             if "/api/v1/videos/" in url:
                 if "local=true" in url:
-                    return invidious_payload(media_prefix="https://inv-proxy.test")
+                    return invidious_payload(media_prefix="https://dead-proxy.test")
+                return invidious_payload(
+                    media_prefix="https://rr1---sn-test.googlevideo.com"
+                )
+            raise PublicResolveError("piped blocked")
+
+        async def _resolve_media_url(self, url: str) -> str | None:
+            return url if "googlevideo.com" in url else None
+
+    resolver = DirectResolver()
+    result = asyncio.run(resolver.resolve("aaaaaaaaaaa"))
+    assert result.provider == "invidious"
+    assert result.proxied is False
+    assert result.height == 1080
+    assert result.video.url.startswith("https://rr1---sn-test.googlevideo.com/")
+    assert result.audio.url.startswith("https://rr1---sn-test.googlevideo.com/")
+    assert any("local=true" in url for url in calls)
+    assert any(
+        "/api/v1/videos/aaaaaaaaaaa" in url and "local=true" not in url for url in calls
+    )
+
+
+def test_public_resolver_prefers_invidious_local_proxy():
+    calls: list[str] = []
+
+    class ProxyResolver(PublicResolver):
+        async def _fetch_json(self, url: str):
+            calls.append(url)
+            if "/api/v1/videos/" in url:
+                if "local=true" in url:
+                    return local_proxy_payload("https://inv-proxy.test")
                 return invidious_payload(media_prefix="https://direct.test")
             raise PublicResolveError("piped blocked")
 
-        async def _media_url_reachable(self, url: str) -> bool:
-            return "inv-proxy.test" in url
+        async def _resolve_media_url(self, url: str) -> str | None:
+            return url if "inv-proxy.test/videoplayback" in url else None
 
-    resolver = ProxyFallbackResolver()
+    resolver = ProxyResolver()
     result = asyncio.run(resolver.resolve("aaaaaaaaaaa"))
     assert result.provider == "invidious"
     assert result.proxied is True
-    assert result.height == 720
-    assert result.video.url == "https://inv-proxy.test/720.mp4"
-    assert result.audio.url == "https://inv-proxy.test/audio.m4a"
+    assert result.height == 1080
+    assert result.video.url.startswith("https://inv-proxy.test/videoplayback?")
+    assert result.audio.url.startswith("https://inv-proxy.test/videoplayback?")
     assert any("local=true" in url for url in calls)
+    assert not any(
+        "/api/v1/videos/aaaaaaaaaaa" in url and "local=true" not in url for url in calls
+    )
 
     # Local proxy metadata is cached across height retries unless force is set.
     local_calls = sum("local=true" in url for url in calls)
@@ -294,6 +379,35 @@ def test_public_resolver_falls_back_to_invidious_local_proxy(monkeypatch):
     assert sum("local=true" in url for url in calls) > local_calls
 
 
+def test_public_resolver_falls_back_to_companion_when_direct_and_proxy_unreachable():
+    calls: list[str] = []
+
+    class CompanionOnlyResolver(PublicResolver):
+        async def _fetch_json(self, url: str):
+            calls.append(url)
+            if "/api/v1/videos/" in url:
+                if "local=true" in url:
+                    return local_proxy_payload("https://dead-proxy.test")
+                return invidious_payload(media_prefix="https://direct.test")
+            raise PublicResolveError("piped blocked")
+
+        async def _resolve_media_url(self, url: str) -> str | None:
+            return url if "/companion/sabr-segment" in url else None
+
+    resolver = CompanionOnlyResolver()
+    result = asyncio.run(resolver.resolve("aaaaaaaaaaa"))
+    assert result.provider == "invidious"
+    assert result.proxied is True
+    assert result.height == 1080
+    assert result.video.url.startswith(
+        "https://yt.chocolatemoo53.com/companion/sabr-segment?"
+    )
+    assert any("local=true" in url for url in calls)
+    assert any(
+        "/api/v1/videos/aaaaaaaaaaa" in url and "local=true" not in url for url in calls
+    )
+
+
 class FakePublicResolver:
     def __init__(self, *, fail: bool = False):
         self.fail = fail
@@ -304,7 +418,7 @@ class FakePublicResolver:
         self,
         video_id: str,
         *,
-        max_height: int = 720,
+        max_height: int = 1080,
         allow_muxed: bool = True,
         force: bool = False,
     ) -> PublicResolveResponse:
@@ -341,6 +455,8 @@ def _make_client(tmp_path, fake: FakePublicResolver):
 
 
 def test_resolve_public_endpoint_auth_success_and_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("BROWSER_RESOLVER", "1")
+    monkeypatch.setenv("PUBLIC_RELAY", "1")
     fake = FakePublicResolver()
     app = _make_client(tmp_path, fake)
     with TestClient(app) as client:

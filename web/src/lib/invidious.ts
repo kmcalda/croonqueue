@@ -14,7 +14,8 @@ const RESOLVE_TTL_MS = 5 * 60 * 1000;
 const INSTANCES_TTL_MS = 60 * 60 * 1000;
 const INSTANCE_COOLDOWN_MS = 30 * 1000;
 const FETCH_TIMEOUT_MS = 5000;
-const DEFAULT_MAX_HEIGHT = 720;
+const PROBE_TIMEOUT_MS = 5000;
+const DEFAULT_MAX_HEIGHT = 1080;
 const COMPANION_BASE_URL = 'https://yt.chocolatemoo53.com';
 
 interface CachedVideo {
@@ -56,6 +57,8 @@ async function discoverInstances(): Promise<string[]> {
 	if (instanceListCache && instanceListCache.expiresAt > now) {
 		return instanceListCache.instances;
 	}
+	// Never block playback on the third-party instance directory: start with
+	// the known instances and merge discovered ones in the background.
 	if (!instanceListPromise) {
 		instanceListPromise = (async () => {
 			const discovered: string[] = [];
@@ -101,36 +104,95 @@ async function discoverInstances(): Promise<string[]> {
 			instanceListPromise = null;
 		});
 	}
-	return instanceListPromise;
+	return DEFAULT_INSTANCES;
+}
+
+async function probeMediaUrl(url: string): Promise<string | null> {
+	try {
+		// Use the same open-ended Range media elements send, then return the
+		// final redirected URL so the video/audio requests hit the exact node
+		// that passed this browser-side probe.
+		const response = await fetchWithTimeout(
+			url,
+			{ headers: { Range: 'bytes=0-' }, cache: 'no-store' },
+			PROBE_TIMEOUT_MS
+		);
+		const ok = response.status === 200 || response.status === 206;
+		try {
+			await response.body?.cancel();
+		} catch {
+			// ignore
+		}
+		return ok ? response.url : null;
+	} catch {
+		return null;
+	}
+}
+
+async function probeStreams(
+	streams: DirectStreamsResponse,
+	muxed: boolean
+): Promise<{ video: string; audio: string } | null> {
+	const shared = muxed || streams.video.url === streams.audio.url;
+	const [videoUrl, audioUrl] = await Promise.all([
+		probeMediaUrl(streams.video.url),
+		shared ? Promise.resolve(null) : probeMediaUrl(streams.audio.url)
+	]);
+	if (!videoUrl) return null;
+	if (shared) return { video: videoUrl, audio: videoUrl };
+	if (!audioUrl) return null;
+	return { video: videoUrl, audio: audioUrl };
 }
 
 function isHttpUrl(value: unknown): value is string {
 	return typeof value === 'string' && (value.startsWith('https://') || value.startsWith('http://'));
 }
 
+function isGooglevideoUrl(value: unknown): value is string {
+	if (!isHttpUrl(value)) return false;
+	try {
+		const host = new URL(value).hostname.toLowerCase();
+		return host === 'googlevideo.com' || host.endsWith('.googlevideo.com');
+	} catch {
+		return false;
+	}
+}
+
+function isProxyUrl(value: unknown): value is string {
+	if (!isHttpUrl(value)) return false;
+	if (isGooglevideoUrl(value)) return false;
+	try {
+		return new URL(value).pathname.toLowerCase().includes('/videoplayback');
+	} catch {
+		return false;
+	}
+}
+
 function isCompanionUrl(value: unknown): value is string {
 	if (!isHttpUrl(value)) return false;
 	try {
-		// Invidious companion SABR segment URLs stream long media reliably;
-		// legacy /videoplayback proxy URLs truncate long streams.
 		return new URL(value).pathname.toLowerCase().includes('/companion/');
 	} catch {
 		return false;
 	}
 }
 
-function preferCompanion<T extends { url?: string }>(formats: T[]): T[] {
+function preferPlayable<T extends { url?: string }>(formats: T[]): T[] {
+	// The Invidious /videoplayback proxy supports Range requests and full
+	// playback; companion SABR URLs can stop serving around ~60 seconds.
+	const proxy = formats.filter((format) => isProxyUrl(format.url));
+	if (proxy.length > 0) return proxy;
 	const companion = formats.filter((format) => isCompanionUrl(format.url));
 	return companion.length > 0 ? companion : formats;
 }
 
-function companionMediaUrl(
+function mediaUrl(
 	videoId: string,
 	format: InvidiousFormat,
 	kind: 'video' | 'audio'
 ): string {
 	const rawUrl = String(format.url);
-	if (isCompanionUrl(rawUrl)) return rawUrl;
+	if (isGooglevideoUrl(rawUrl) || isProxyUrl(rawUrl) || isCompanionUrl(rawUrl)) return rawUrl;
 	const params = new URLSearchParams({
 		video_id: videoId,
 		itag: String(format.itag ?? ''),
@@ -169,12 +231,12 @@ export function parseInvidiousVideo(
 		throw new Error('No adaptive formats from public resolver');
 	}
 	const maxHeight = options.maxHeight ?? DEFAULT_MAX_HEIGHT;
-	const videoCandidates = preferCompanion(
+	const videoCandidates = preferPlayable(
 		formats.filter(
 			(format) => isHttpUrl(format.url) && String(format.type || '').startsWith('video/')
 		)
 	);
-	const audioCandidates = preferCompanion(
+	const audioCandidates = preferPlayable(
 		formats.filter(
 			(format) => isHttpUrl(format.url) && String(format.type || '').startsWith('audio/')
 		)
@@ -217,7 +279,7 @@ export function parseInvidiousVideo(
 	const durationMs = Number.isFinite(length) && length > 0 ? Math.round(length * 1000) : 0;
 
 	const toMedia = (format: InvidiousFormat, kind: 'video' | 'audio'): DirectMedia => ({
-		url: companionMediaUrl(videoId, format, kind),
+		url: mediaUrl(videoId, format, kind),
 		mime_type: mimeType(format, kind === 'video' ? 'video/mp4' : 'audio/mp4')
 	});
 
@@ -257,18 +319,33 @@ export async function resolveInvidiousStreams(
 		streamCache.delete(videoId);
 	} else {
 		const cached = streamCache.get(videoId);
-		if (cached && cached.expiresAt > now) return buildResult(videoId, cached, options);
-		if (cached) streamCache.delete(videoId);
+		if (cached && cached.expiresAt <= now) streamCache.delete(videoId);
 	}
 
 	const instances = await discoverInstances();
 	const healthy = instances.filter((instance) => (instanceCooldowns.get(instance) ?? 0) <= Date.now());
 	const candidates = healthy.length > 0 ? healthy : instances;
+	const cachedEntry = streamCache.get(videoId);
+	if (cachedEntry && cachedEntry.expiresAt > Date.now()) {
+		const cachedResult = buildResult(videoId, cachedEntry, options);
+		const probed = await probeStreams(cachedResult.streams, cachedResult.muxed);
+		if (probed) {
+			return {
+				...cachedResult,
+				streams: {
+					...cachedResult.streams,
+					video: { ...cachedResult.streams.video, url: probed.video },
+					audio: { ...cachedResult.streams.audio, url: probed.audio }
+				}
+			};
+		}
+		streamCache.delete(videoId);
+	}
 
 	const attempts = candidates.map(async (instance) => {
 		try {
 			const response = await fetchWithTimeout(
-				`${instance}/api/v1/videos/${encodeURIComponent(videoId)}`,
+				`${instance}/api/v1/videos/${encodeURIComponent(videoId)}?local=true`,
 				{ headers: { Accept: 'application/json' }, cache: 'no-store' },
 				FETCH_TIMEOUT_MS
 			);
@@ -280,9 +357,20 @@ export async function resolveInvidiousStreams(
 				instance
 			};
 			const result = buildResult(videoId, cached, options);
+			const probed = await probeStreams(result.streams, result.muxed);
+			if (!probed) {
+				throw new Error('Public media URL unavailable');
+			}
 			streamCache.set(videoId, cached);
 			instanceCooldowns.delete(instance);
-			return result;
+			return {
+				...result,
+				streams: {
+					...result.streams,
+					video: { ...result.streams.video, url: probed.video },
+					audio: { ...result.streams.audio, url: probed.audio }
+				}
+			};
 		} catch (err) {
 			instanceCooldowns.set(instance, Date.now() + INSTANCE_COOLDOWN_MS);
 			throw err;

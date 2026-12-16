@@ -822,6 +822,14 @@ img {
 	width: 100% !important;
 	height: 100% !important;
 	border: 0;
+	pointer-events: none;
+}
+
+.tv-iframe-shield {
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	cursor: default;
 }
 
 .tv-direct-layer {
@@ -1982,34 +1990,28 @@ body::before {
 	align-items: center;
 }
 
-.landing-hero {
+.landing .landing-hero {
 	align-items: flex-start;
 	text-align: left;
 	gap: 0.78rem;
 }
 
-.landing-hero .logo-halo {
+.landing .landing-hero .logo-halo {
 	border-radius: 2.25rem;
 }
 
-.landing-hero .logo-halo .logo {
-	width: 7.6rem;
-	height: 7.6rem;
-	border-radius: 2rem;
-}
-
-.landing-hero h1 {
+.landing .landing-hero h1 {
 	font-size: clamp(3.1rem, 5.4vw, 4.5rem);
 	line-height: 0.98;
 }
 
-.landing-hero p {
+.landing .landing-hero p {
 	font-size: clamp(1rem, 1.35vw, 1.14rem);
 	max-width: 46ch;
 	line-height: 1.55;
 }
 
-.landing-badges {
+.landing .landing-badges {
 	justify-content: flex-start;
 }
 
@@ -2042,34 +2044,28 @@ body::before {
 		gap: 1.25rem;
 	}
 
-	.landing-hero {
+	.landing .landing-hero {
 		align-items: center;
 		text-align: center;
 		gap: 0.68rem;
 	}
 
-	.landing-hero .logo-halo {
+	.landing .landing-hero .logo-halo {
 		border-radius: 1.95rem;
 	}
 
-	.landing-hero .logo-halo .logo {
-		width: 6.2rem;
-		height: 6.2rem;
-		border-radius: 1.6rem;
-	}
-
-	.landing-hero h1 {
+	.landing .landing-hero h1 {
 		font-size: clamp(2.35rem, 8vw, 3.15rem);
 		line-height: 1.05;
 	}
 
-	.landing-hero p {
+	.landing .landing-hero p {
 		font-size: 0.95rem;
 		max-width: 36ch;
 		line-height: 1.45;
 	}
 
-	.landing-badges {
+	.landing .landing-badges {
 		justify-content: center;
 	}
 
@@ -2150,6 +2146,29 @@ body::before {
 	.landing .landing-hero .logo-halo .logo {
 		width: 11.5rem;
 	}
+}
+
+/* Join / host auth screens use a compact centered hero on all viewports */
+.center-screen .compact-card .landing-hero {
+	align-items: center;
+	text-align: center;
+	gap: 0.68rem;
+}
+
+.center-screen .compact-card .landing-hero .logo-halo .logo {
+	width: clamp(7.5rem, 14vw, 9.25rem);
+	height: auto;
+}
+
+.center-screen .compact-card .landing-hero h1 {
+	font-size: clamp(2.1rem, 4.5vw, 2.75rem);
+	line-height: 1.05;
+}
+
+.center-screen .compact-card .landing-hero p {
+	font-size: 0.95rem;
+	max-width: 36ch;
+	line-height: 1.45;
 }
 
 /* TV score page (BiritBox-style backdrop, count-up, stars, badge, confetti) */

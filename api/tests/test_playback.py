@@ -86,7 +86,7 @@ def test_select_direct_streams_prefers_browser_friendly_formats():
     assert result.video_id == "aaaaaaaaaaa"
     assert result.title == "Karaoke Test"
     assert result.duration_ms == 185500
-    assert result.video.url == "https://example.test/video-720.mp4"
+    assert result.video.url == "https://example.test/video-1080.mp4"
     assert result.audio.url == "https://example.test/audio.m4a"
     assert result.video.mime_type == "video/mp4"
     assert result.audio.mime_type == "audio/m4a"
@@ -128,6 +128,7 @@ def create_room(client: TestClient):
 
 def test_resolve_endpoint_auth_success_and_failure(client, monkeypatch):
     test_client, app = client
+    monkeypatch.setenv("PLAYBACK_MODE", "auto")
     created = create_room(test_client)
     code = created["code"]
     video_id = "dQw4w9WgXcQ"
@@ -164,6 +165,7 @@ def test_resolve_endpoint_auth_success_and_failure(client, monkeypatch):
 def test_iframe_mode_disables_direct_playback(client, monkeypatch):
     test_client, _app = client
     monkeypatch.setenv("PLAYBACK_MODE", "iframe")
+    monkeypatch.setenv("BROWSER_RESOLVER", "1")
     created = create_room(test_client)
     code = created["code"]
     state = test_client.get(
