@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 class RoomSettings(BaseModel):
     qr_visible: bool = True
     joins_locked: bool = False
+    strict_join: bool = False
     ad_free: bool = False
     guest_song_limit: int = 4
     songs_per_turn: int = 2
@@ -48,12 +49,18 @@ class HistoryEntry(BaseModel):
     score: int | None = None
 
 
+class JoinRequestInfo(BaseModel):
+    id: str
+    name: str
+
+
 class RoomSnapshot(BaseModel):
     code: str
     now_playing: QueueItem | None = None
     queue: list[QueueItem] = Field(default_factory=list)
     rotation_turns: list[RotationTurn] = Field(default_factory=list)
     history: list[HistoryEntry] | None = None
+    join_requests: list[JoinRequestInfo] | None = None
     settings: RoomSettings = Field(default_factory=RoomSettings)
     muted: bool = False
     guest_count: int = 0
@@ -91,8 +98,22 @@ class JoinRequest(BaseModel):
 
 
 class JoinResponse(BaseModel):
+    status: str = "joined"
     token: str
     room: RoomSnapshot
+
+
+class JoinPendingResponse(BaseModel):
+    status: str = "pending"
+    request_id: str
+    name: str
+
+
+class JoinRequestStatusResponse(BaseModel):
+    status: str
+    request_id: str
+    token: str | None = None
+    room: RoomSnapshot | None = None
 
 
 class SearchResult(BaseModel):
@@ -132,6 +153,7 @@ class HostCommand(BaseModel):
     guest_song_limit: int | None = None
     songs_per_turn: int | None = None
     first_come_first_served: bool | None = None
+    strict_join: bool | None = None
     muted: bool | None = None
 
 

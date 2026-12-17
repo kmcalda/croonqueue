@@ -72,7 +72,9 @@ Room/session:
 - `POST /api/rooms` — create room (`code`, `tv_token`, `host_pin`, snapshot)
 - `GET /api/rooms/{code}` — snapshot (optional guest token personalizes it)
 - `DELETE /api/rooms/{code}` — close room (TV token or host PIN)
-- `POST /api/rooms/{code}/join` — join as guest
+- `POST /api/rooms/{code}/join` — join as guest (or `{status:"pending", request_id, name}` when `settings.strict_join` is on)
+- `GET /api/rooms/{code}/join-requests/{request_id}` — poll pending request (`pending`/`approved`/`denied`/`expired`)
+- `DELETE /api/rooms/{code}/join-requests/{request_id}` — cancel a pending request
 - `DELETE /api/rooms/{code}/guest` — leave as guest
 - `GET /api/rooms/{code}/qr.svg` — join QR SVG
 
@@ -90,8 +92,10 @@ Host:
 - `GET /api/rooms/{code}/host/search` — host search (60/min)
 - `GET /api/rooms/{code}/host/suggest` — host suggestions (120/min)
 - `POST /api/rooms/{code}/host/queue` — host queue song
-- `POST /api/rooms/{code}/host/command` — play/pause/continue/skip/stop/remove/clear_queue/shuffle/set_qr/set_lock/clear_guests/pause_countdown
+- `POST /api/rooms/{code}/host/command` — play/pause/continue/skip/stop/remove/clear_queue/shuffle/set_qr/set_lock/set_strict_join/set_ad_free/set_song_limit/set_songs_per_turn/set_first_come_first_served/set_muted/clear_guests/pause_countdown
 - `DELETE /api/rooms/{code}/host/guests/{guest_id}` — kick guest
+- `POST /api/rooms/{code}/join-requests/{request_id}/approve` — admit pending guest (creates guest, emits guest_joined)
+- `POST /api/rooms/{code}/join-requests/{request_id}/deny` — deny pending guest
 
 TV:
 
@@ -107,6 +111,7 @@ Super admin (signed admin cookie required; `503` when OAuth env is missing):
 - `GET /api/admin/rooms/{code}` — room detail (host snapshot + history, host PIN, join URL, guests with connected status, connection counts)
 - `POST /api/admin/rooms/{code}/command` — host commands without host PIN (play/pause/skip/stop/set_muted/clear_queue/etc.)
 - `DELETE /api/admin/rooms/{code}/guests/{guest_id}` — kick guest
+- `POST /api/admin/rooms/{code}/join-requests/{request_id}/approve|deny` — admit/deny pending join request
 - `DELETE /api/admin/rooms/{code}/host` — kick host panel, disconnect it (`4401`), rotate host PIN, return updated detail
 - `DELETE /api/admin/rooms/{code}` — end room and disconnect all clients
 

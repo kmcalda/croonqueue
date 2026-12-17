@@ -1,10 +1,29 @@
 export interface RoomSettings {
 	qr_visible: boolean;
 	joins_locked: boolean;
+	strict_join?: boolean;
 	ad_free?: boolean;
 	guest_song_limit?: number;
 	songs_per_turn?: number;
 	first_come_first_served?: boolean;
+}
+
+export interface JoinRequestInfo {
+	id: string;
+	name: string;
+}
+
+export interface JoinPendingResponse {
+	status: 'pending';
+	request_id: string;
+	name: string;
+}
+
+export interface JoinRequestStatusResponse {
+	status: 'pending' | 'approved' | 'denied' | 'expired' | string;
+	request_id: string;
+	token?: string | null;
+	room?: RoomSnapshot | null;
 }
 
 export interface GuestInfo {
@@ -51,6 +70,7 @@ export interface RoomSnapshot {
 	queue: QueueItem[];
 	rotation_turns?: RotationTurn[];
 	history?: HistoryEntry[] | null;
+	join_requests?: JoinRequestInfo[] | null;
 	settings: RoomSettings;
 	muted?: boolean;
 	guest_count: number;
@@ -175,6 +195,7 @@ export type HostCommandName =
 	| 'set_song_limit'
 	| 'set_songs_per_turn'
 	| 'set_first_come_first_served'
+	| 'set_strict_join'
 	| 'set_muted'
 	| 'clear_guests'
 	| 'pause_countdown';
@@ -190,6 +211,7 @@ export interface HostCommand {
 	guest_song_limit?: number | null;
 	songs_per_turn?: number | null;
 	first_come_first_served?: boolean | null;
+	strict_join?: boolean | null;
 	muted?: boolean | null;
 }
 

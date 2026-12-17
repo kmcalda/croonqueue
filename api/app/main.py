@@ -49,7 +49,9 @@ from .models import (
     EmbeddableResponse,
     HostCommand,
     HostState,
+    JoinPendingResponse,
     JoinRequest,
+    JoinRequestStatusResponse,
     JoinResponse,
     PublicResolveResponse,
     RoomSnapshot,
@@ -428,22 +430,40 @@ def create_app(
         guest = service.require_guest(room, token) if token else None
         return service.snapshot_for(room, guest)
 
-    @app.post("/api/rooms/{code}/join", response_model=JoinResponse)
-    async def join_room(code: str, body: JoinRequest) -> JoinResponse:
+    @app.post("/api/rooms/{code}/join", response_model=JoinResponse | JoinPendingResponse)
+    async def join_room(code: str, body: JoinRequest) -> JoinResponse | JoinPendingResponse:
         room = service.require_room(code)
-        result = service.join_guest(room, body.name)
+        result = service.request_join(room, body.name)
         await hub.broadcast_room(room.code)
-        guest_name = result.room.guest_name or body.name.strip()[:24]
-        await hub.broadcast_activity(
-            room.code,
-            _activity_event(
-                "guest_joined",
-                f"{guest_name} joined the room",
-                actor=guest_name,
-            ),
-            roles={"tv", "host"},
-        )
+        if isinstance(result, JoinResponse):
+            guest_name = result.room.guest_name or body.name.strip()[:24]
+            await hub.broadcast_activity(
+                room.code,
+                _activity_event(
+                    "guest_joined",
+                    f"{guest_name} joined the room",
+                    actor=guest_name,
+                ),
+                roles={"tv", "host"},
+            )
         return result
+
+    @app.get(
+        "/api/rooms/{code}/join-requests/{request_id}",
+        response_model=JoinRequestStatusResponse,
+    )
+    async def join_request_status(
+        code: str, request_id: str
+    ) -> JoinRequestStatusResponse:
+        room = service.require_room(code)
+        return service.join_request_status(room, request_id)
+
+    @app.delete("/api/rooms/{code}/join-requests/{request_id}", status_code=204)
+    async def cancel_join_request(code: str, request_id: str) -> Response:
+        room = service.require_room(code)
+        service.cancel_join_request(room, request_id)
+        await hub.broadcast_room(room.code)
+        return Response(status_code=204)
 
     @app.delete("/api/rooms/{code}/guest", status_code=204)
     async def leave_room(
@@ -613,6 +633,41 @@ def create_app(
         room = service.require_room(code)
         service.require_host(room, _host_pin(request))
         service.host_kick_guest(room, guest_id)
+        await hub.broadcast_room(room.code)
+        return service.snapshot_for(room, host=True)
+
+    @app.post(
+        "/api/rooms/{code}/join-requests/{request_id}/approve",
+        response_model=RoomSnapshot,
+    )
+    async def host_approve_join(
+        code: str, request_id: str, request: Request
+    ) -> RoomSnapshot:
+        room = service.require_room(code)
+        service.require_host(room, _host_pin(request))
+        guest = service.approve_join_request(room, request_id)
+        await hub.broadcast_room(room.code)
+        await hub.broadcast_activity(
+            room.code,
+            _activity_event(
+                "guest_joined",
+                f"{guest.name} joined the room",
+                actor=guest.name,
+            ),
+            roles={"tv", "host"},
+        )
+        return service.snapshot_for(room, host=True)
+
+    @app.post(
+        "/api/rooms/{code}/join-requests/{request_id}/deny",
+        response_model=RoomSnapshot,
+    )
+    async def host_deny_join(
+        code: str, request_id: str, request: Request
+    ) -> RoomSnapshot:
+        room = service.require_room(code)
+        service.require_host(room, _host_pin(request))
+        service.deny_join_request(room, request_id)
         await hub.broadcast_room(room.code)
         return service.snapshot_for(room, host=True)
 
@@ -919,6 +974,41 @@ def create_app(
         _require_admin(request)
         room = service.require_room(code)
         service.handle_host_command(room, body)
+        await hub.broadcast_room(room.code)
+        return _admin_room_detail(room, request)
+
+    @app.post(
+        "/api/admin/rooms/{code}/join-requests/{request_id}/approve",
+        response_model=AdminRoomDetail,
+    )
+    async def admin_approve_join(
+        code: str, request_id: str, request: Request
+    ) -> AdminRoomDetail:
+        _require_admin(request)
+        room = service.require_room(code)
+        guest = service.approve_join_request(room, request_id)
+        await hub.broadcast_room(room.code)
+        await hub.broadcast_activity(
+            room.code,
+            _activity_event(
+                "guest_joined",
+                f"{guest.name} joined the room",
+                actor=guest.name,
+            ),
+            roles={"tv", "host"},
+        )
+        return _admin_room_detail(room, request)
+
+    @app.post(
+        "/api/admin/rooms/{code}/join-requests/{request_id}/deny",
+        response_model=AdminRoomDetail,
+    )
+    async def admin_deny_join(
+        code: str, request_id: str, request: Request
+    ) -> AdminRoomDetail:
+        _require_admin(request)
+        room = service.require_room(code)
+        service.deny_join_request(room, request_id)
         await hub.broadcast_room(room.code)
         return _admin_room_detail(room, request)
 

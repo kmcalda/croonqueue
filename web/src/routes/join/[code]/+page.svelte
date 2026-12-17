@@ -1,7 +1,13 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { getRoom, joinRoom } from '#lib/api';
+	import {
+		ApiError,
+		cancelJoinRequest,
+		getRoom,
+		joinRequestStatus,
+		joinRoom
+	} from '#lib/api';
 	import Icon from '#lib/components/Icon.svelte';
 	import RoomCodeChanger from '#lib/components/RoomCodeChanger.svelte';
 	import type { RoomSnapshot } from '#lib/types';
@@ -15,6 +21,8 @@
 	let joining = $state(false);
 	let missing = $state(false);
 	let error = $state('');
+	let pendingRequest = $state<{ id: string; name: string } | null>(null);
+	let cancelling = $state(false);
 
 	$effect(() => {
 		const currentCode = code;
@@ -55,7 +63,52 @@
 		};
 	});
 
+	$effect(() => {
+		const request = pendingRequest;
+		const currentCode = code;
+		if (!request) return;
+		let cancelled = false;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		const poll = async () => {
+			if (cancelled) return;
+			try {
+				const result = await joinRequestStatus(currentCode, request.id);
+				if (cancelled) return;
+				if (result.status === 'approved' && result.token) {
+					setGuestToken(currentCode, result.token);
+					pendingRequest = null;
+					await goto(`/room/${currentCode}`);
+					return;
+				}
+				if (result.status === 'denied') {
+					pendingRequest = null;
+					error = 'Host declined your request. You can try again.';
+					return;
+				}
+				if (result.status === 'expired') {
+					pendingRequest = null;
+					error = 'Join request expired. Try again.';
+					return;
+				}
+			} catch (err) {
+				if (cancelled) return;
+				if (err instanceof ApiError && (err.status === 404 || err.status === 401)) {
+					pendingRequest = null;
+					error = 'This room is no longer available.';
+					return;
+				}
+			}
+			if (!cancelled) timer = setTimeout(poll, 1500);
+		};
+		timer = setTimeout(poll, 800);
+		return () => {
+			cancelled = true;
+			if (timer) clearTimeout(timer);
+		};
+	});
+
 	async function changeCode(nextCode: string) {
+		pendingRequest = null;
 		await goto(`/join/${nextCode}`);
 	}
 
@@ -70,12 +123,31 @@
 		error = '';
 		try {
 			const joined = await joinRoom(code, clean);
-			setGuestToken(code, joined.token);
-			await goto(`/room/${code}`);
+			if ('token' in joined) {
+				setGuestToken(code, joined.token);
+				await goto(`/room/${code}`);
+			} else {
+				pendingRequest = { id: joined.request_id, name: joined.name };
+			}
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Could not join room';
 		} finally {
 			joining = false;
+		}
+	}
+
+	async function cancelPending() {
+		const request = pendingRequest;
+		if (!request || cancelling) return;
+		cancelling = true;
+		pendingRequest = null;
+		error = '';
+		try {
+			await cancelJoinRequest(code, request.id);
+		} catch {
+			// Best effort; the request expires on its own.
+		} finally {
+			cancelling = false;
 		}
 	}
 </script>
@@ -118,32 +190,54 @@
 					<div class="notice-box">The host has locked this room. Ask them to unlock joins.</div>
 				{:else if room.guest_count >= room.max_guests}
 					<div class="notice-box">This room is full right now.</div>
+				{:else if room.settings.strict_join && !pendingRequest}
+					<div class="notice-box small">This room requires host approval before you can join.</div>
 				{/if}
-				<form class="stack" onsubmit={submit}>
-					<label class="small muted" for="guest-name">Your name</label>
-					<input
-						id="guest-name"
-						class="input"
-						bind:value={name}
-						placeholder="Display name"
-						maxlength="24"
-						autocomplete="nickname"
-						enterkeyhint="go"
-						disabled={joining || room.settings.joins_locked || room.guest_count >= room.max_guests}
-					/>
-					{#if error}
-						<div class="error-box" role="alert">{error}</div>
-					{/if}
-					<button
-						class="btn btn-primary btn-block btn-large"
-						type="submit"
-						disabled={joining || room.settings.joins_locked || room.guest_count >= room.max_guests}
-					>
-						{#if joining}<span class="spinner"></span> Joining…{:else}
-							<Icon name="mic" size={17} /> Join room
+				{#if pendingRequest}
+					<div class="stack join-waiting">
+						<div class="row-wrap" style="justify-content: center">
+							<span class="pill yellow"><span class="pulse-dot"></span> Waiting for approval</span>
+						</div>
+						<div class="small muted" style="text-align: center">
+							Waiting for the host to admit <strong>{pendingRequest.name}</strong>…
+						</div>
+						<button
+							class="btn btn-ghost btn-block"
+							type="button"
+							onclick={cancelPending}
+							disabled={cancelling}
+						>
+							{#if cancelling}<span class="spinner"></span> Cancelling…{:else}Cancel request{/if}
+						</button>
+					</div>
+				{:else}
+					<form class="stack" onsubmit={submit}>
+						<label class="small muted" for="guest-name">Your name</label>
+						<input
+							id="guest-name"
+							class="input"
+							bind:value={name}
+							placeholder="Display name"
+							maxlength="24"
+							autocomplete="nickname"
+							enterkeyhint="go"
+							disabled={joining || room.settings.joins_locked || room.guest_count >= room.max_guests}
+						/>
+						{#if error}
+							<div class="error-box" role="alert">{error}</div>
 						{/if}
-					</button>
-				</form>
+						<button
+							class="btn btn-primary btn-block btn-large"
+							type="submit"
+							disabled={joining || room.settings.joins_locked || room.guest_count >= room.max_guests}
+						>
+							{#if joining}<span class="spinner"></span> Joining…{:else}
+								<Icon name="mic" size={17} />
+								{room.settings.strict_join ? 'Request to join' : 'Join room'}
+							{/if}
+						</button>
+					</form>
+				{/if}
 			</div>
 		{/if}
 	</div>
@@ -159,6 +253,10 @@
 		display: flex;
 		align-items: flex-start;
 		gap: 0.55rem;
+	}
+
+	.join-waiting {
+		padding: 0.5rem 0 0.15rem;
 	}
 
 	.missing-room-icon {

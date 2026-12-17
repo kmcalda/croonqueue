@@ -241,3 +241,39 @@ def test_admin_disabled_without_oauth_config(tmp_path, monkeypatch):
             == 503
         )
         assert client.get("/api/admin/overview").status_code == 503
+
+def test_admin_join_approval_controls(admin_client: TestClient, monkeypatch):
+    client = admin_client
+    _login_as_kmcalda(client, monkeypatch)
+    created = client.post("/api/rooms").json()
+    code = created["code"]
+    toggled = client.post(
+        f"/api/admin/rooms/{code}/command",
+        json={"command": "set_strict_join", "strict_join": True},
+    )
+    assert toggled.status_code == 200
+    assert toggled.json()["room"]["settings"]["strict_join"] is True
+
+    pending = client.post(f"/api/rooms/{code}/join", json={"name": "Alice"}).json()
+    assert pending["status"] == "pending"
+    request_id = pending["request_id"]
+    detail = client.get(f"/api/admin/rooms/{code}").json()
+    assert detail["room"]["join_requests"] == [{"id": request_id, "name": "Alice"}]
+
+    approved = client.post(
+        f"/api/admin/rooms/{code}/join-requests/{request_id}/approve"
+    )
+    assert approved.status_code == 200
+    assert [guest["name"] for guest in approved.json()["guests"]] == ["Alice"]
+    assert approved.json()["room"]["join_requests"] == []
+
+    bob = client.post(f"/api/rooms/{code}/join", json={"name": "Bob"}).json()
+    denied = client.post(
+        f"/api/admin/rooms/{code}/join-requests/{bob['request_id']}/deny"
+    )
+    assert denied.status_code == 200
+    assert denied.json()["room"]["join_requests"] == []
+    bob_status = client.get(
+        f"/api/rooms/{code}/join-requests/{bob['request_id']}"
+    ).json()
+    assert bob_status["status"] == "denied"

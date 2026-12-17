@@ -170,7 +170,7 @@ def test_guest_quota_counts_playing_song_and_unknown_video():
         page = asyncio.run(service.guest_search(room, a, "q9", None))
         service.add_song(room, a, page.results[0].video_id)
     assert exc.value.code == 409
-    assert exc.value.message == f"You already have {DEFAULT_SONGS_PER_GUEST} songs"
+    assert exc.value.message == "You've reached your song limit."
 
     other = join(service, room, "Other")
     with pytest.raises(RoomError) as exc:
@@ -207,7 +207,7 @@ def test_custom_queue_limits_first_come_and_bounds():
     with pytest.raises(RoomError) as exc:
         page = asyncio.run(service.guest_search(room, a, "extra", None))
         service.add_song(room, a, page.results[0].video_id)
-    assert exc.value.message == "You already have 2 songs"
+    assert exc.value.message == "You've reached your song limit."
     for i in range(2):
         search_and_add(service, room, b, f"b{i}")
     assert [s.title for s in room.queue] == [

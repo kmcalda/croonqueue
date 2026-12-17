@@ -15,6 +15,9 @@ from .models import (
     GuestInfo,
     HistoryEntry,
     HostCommand,
+    JoinPendingResponse,
+    JoinRequestInfo,
+    JoinRequestStatusResponse,
     JoinResponse,
     QueueItem,
     RoomSettings,
@@ -40,6 +43,9 @@ DEFAULT_SONGS_PER_TURN = 2
 MAX_SONGS_PER_TURN = 5
 MAX_QUEUE = 100
 MAX_HISTORY = 50
+MAX_PENDING_JOIN_REQUESTS = 30
+JOIN_REQUEST_TTL_SECONDS = 300
+JOIN_DECISION_TTL_SECONDS = 120
 INTRO_SECONDS = 10
 NEXT_SECONDS = 5
 SCORE_SECONDS = 5
@@ -90,6 +96,16 @@ class Song:
 
 
 @dataclass
+class PendingJoin:
+    id: str
+    name: str
+    created_at: float
+    status: str = "pending"
+    token: str | None = None
+    decided_at: float | None = None
+
+
+@dataclass
 class KnownVideo:
     result: SearchResult
 
@@ -110,6 +126,7 @@ class Room:
     tv_token: str
     settings: RoomSettings = field(default_factory=RoomSettings)
     guests: dict[str, Guest] = field(default_factory=dict)  # token -> Guest
+    join_requests: dict[str, PendingJoin] = field(default_factory=dict)
     now_playing: Song | None = None
     queue: list[Song] = field(default_factory=list)
     history: list[HistoryEntry] = field(default_factory=list)
@@ -275,6 +292,15 @@ class RoomService:
                 if host
                 else None
             ),
+            join_requests=(
+                [
+                    JoinRequestInfo(id=request.id, name=request.name)
+                    for request in room.join_requests.values()
+                    if request.status == "pending"
+                ]
+                if host
+                else None
+            ),
             settings=room.settings.model_copy(deep=True),
             muted=room.muted,
             guest_count=len(room.guests),
@@ -338,7 +364,18 @@ class RoomService:
         del room.history[MAX_HISTORY:]
 
     # ------------------------------------------------------------------- guests
-    def join_guest(self, room: Room, requested_name: str) -> JoinResponse:
+    def _prune_join_requests(self, room: Room) -> None:
+        now = self._clock()
+        for request_id, request in list(room.join_requests.items()):
+            if request.status == "pending":
+                if now - request.created_at > JOIN_REQUEST_TTL_SECONDS:
+                    room.join_requests.pop(request_id, None)
+            else:
+                decided_at = request.decided_at or request.created_at
+                if now - decided_at > JOIN_DECISION_TTL_SECONDS:
+                    room.join_requests.pop(request_id, None)
+
+    def _create_guest(self, room: Room, requested_name: str) -> Guest:
         if room.settings.joins_locked:
             raise RoomError("This room is locked", 403)
         if len(room.guests) >= MAX_GUESTS:
@@ -350,7 +387,91 @@ class RoomService:
         guest = Guest(id=uuid.uuid4().hex, token=token, name=name)
         room.guests[token] = guest
         room.dirty = True
-        return JoinResponse(token=token, room=self.snapshot_for(room, guest))
+        return guest
+
+    def join_guest(self, room: Room, requested_name: str) -> JoinResponse:
+        guest = self._create_guest(room, requested_name)
+        return JoinResponse(token=guest.token, room=self.snapshot_for(room, guest))
+
+    def request_join(
+        self, room: Room, requested_name: str
+    ) -> JoinResponse | JoinPendingResponse:
+        if not room.settings.strict_join:
+            return self.join_guest(room, requested_name)
+        if room.settings.joins_locked:
+            raise RoomError("This room is locked", 403)
+        if len(room.guests) >= MAX_GUESTS:
+            raise RoomError(f"Room is full ({MAX_GUESTS} guests)", 409)
+        name = requested_name.strip()[:24]
+        if not name:
+            raise RoomError("Enter a display name", 400)
+        self._prune_join_requests(room)
+        pending_count = sum(
+            1 for request in room.join_requests.values() if request.status == "pending"
+        )
+        if pending_count >= MAX_PENDING_JOIN_REQUESTS:
+            raise RoomError("Too many pending join requests", 409)
+        request_id = secrets.token_urlsafe(24)
+        room.join_requests[request_id] = PendingJoin(
+            id=request_id, name=name, created_at=self._clock()
+        )
+        room.dirty = True
+        return JoinPendingResponse(request_id=request_id, name=name)
+
+    def join_request_status(
+        self, room: Room, request_id: str
+    ) -> JoinRequestStatusResponse:
+        self._prune_join_requests(room)
+        request = room.join_requests.get(request_id)
+        if request is None:
+            return JoinRequestStatusResponse(status="expired", request_id=request_id)
+        if request.status == "pending":
+            return JoinRequestStatusResponse(status="pending", request_id=request_id)
+        if request.status == "denied":
+            return JoinRequestStatusResponse(status="denied", request_id=request_id)
+        guest = room.guests.get(request.token or "")
+        if guest is None:
+            room.join_requests.pop(request_id, None)
+            return JoinRequestStatusResponse(status="expired", request_id=request_id)
+        return JoinRequestStatusResponse(
+            status="approved",
+            request_id=request_id,
+            token=guest.token,
+            room=self.snapshot_for(room, guest),
+        )
+
+    def cancel_join_request(self, room: Room, request_id: str) -> None:
+        request = room.join_requests.get(request_id)
+        if request is not None and request.status == "pending":
+            room.join_requests.pop(request_id, None)
+            room.dirty = True
+
+    def approve_join_request(
+        self, room: Room, request_id: str, now: float | None = None
+    ) -> Guest:
+        self._prune_join_requests(room)
+        request = room.join_requests.get(request_id)
+        if request is None or request.status != "pending":
+            raise RoomError("Join request not found", 404)
+        guest = self._create_guest(room, request.name)
+        now = self._clock() if now is None else now
+        request.status = "approved"
+        request.token = guest.token
+        request.decided_at = now
+        room.dirty = True
+        return guest
+
+    def deny_join_request(
+        self, room: Room, request_id: str, now: float | None = None
+    ) -> None:
+        self._prune_join_requests(room)
+        request = room.join_requests.get(request_id)
+        if request is None or request.status != "pending":
+            raise RoomError("Join request not found", 404)
+        now = self._clock() if now is None else now
+        request.status = "denied"
+        request.decided_at = now
+        room.dirty = True
 
     def leave_guest(self, room: Room, guest: Guest) -> None:
         room.guests.pop(guest.token, None)
@@ -553,8 +674,7 @@ class RoomService:
             ):
                 active_songs += 1
             if active_songs >= limit:
-                unit = "song" if limit == 1 else "songs"
-                raise RoomError(f"You already have {limit} {unit}", 409)
+                raise RoomError("You've reached your song limit.", 409)
         return self._add_song_for(room, guest.id, guest.name, video_id)
 
     def host_add_song(self, room: Room, video_id: str) -> Song:
@@ -917,6 +1037,23 @@ class RoomService:
             room.settings.first_come_first_served = command.first_come_first_served
             room.rotation_locked = False
             self._resequence(room)
+            room.dirty = True
+        elif name == "set_strict_join":
+            if command.strict_join is None:
+                raise RoomError("Missing join approval value", 400)
+            room.settings.strict_join = command.strict_join
+            if not command.strict_join:
+                self._prune_join_requests(room)
+                for request in room.join_requests.values():
+                    if request.status != "pending":
+                        continue
+                    try:
+                        guest = self._create_guest(room, request.name)
+                    except RoomError:
+                        continue
+                    request.status = "approved"
+                    request.token = guest.token
+                    request.decided_at = now
             room.dirty = True
         elif name == "set_muted":
             if command.muted is None:

@@ -637,3 +637,87 @@ def test_websocket_activity_notifications(client: TestClient):
         )
         host_seen = _read_until_snapshot(host, lambda r: not r["settings"]["joins_locked"])
         assert all(message.get("type") != "activity" for message in host_seen)
+
+def test_strict_join_approval_deny_and_auto_admit(client: TestClient):
+    created = client.post("/api/rooms").json()
+    code = created["code"]
+    pin = created["host_pin"]
+
+    enabled = client.post(
+        f"/api/rooms/{code}/host/command",
+        json={"command": "set_strict_join", "strict_join": True},
+        headers={"X-Host-Pin": pin},
+    )
+    assert enabled.status_code == 200
+    assert enabled.json()["settings"]["strict_join"] is True
+
+    pending = client.post(f"/api/rooms/{code}/join", json={"name": "Bob"})
+    assert pending.status_code == 200
+    pending_body = pending.json()
+    assert pending_body["status"] == "pending"
+    assert "token" not in pending_body
+    request_id = pending_body["request_id"]
+
+    host_state = client.get(
+        f"/api/rooms/{code}/host/state", headers={"X-Host-Pin": pin}
+    ).json()
+    assert host_state["room"]["guest_count"] == 0
+    assert host_state["room"]["join_requests"] == [{"id": request_id, "name": "Bob"}]
+
+    poll = client.get(f"/api/rooms/{code}/join-requests/{request_id}").json()
+    assert poll["status"] == "pending"
+
+    assert (
+        client.post(f"/api/rooms/{code}/join-requests/{request_id}/approve").status_code
+        == 401
+    )
+    approved = client.post(
+        f"/api/rooms/{code}/join-requests/{request_id}/approve",
+        headers={"X-Host-Pin": pin},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["guest_count"] == 1
+    assert approved.json()["join_requests"] == []
+
+    poll = client.get(f"/api/rooms/{code}/join-requests/{request_id}").json()
+    assert poll["status"] == "approved"
+    bob_token = poll["token"]
+    assert bob_token
+    room = client.get(
+        f"/api/rooms/{code}", headers={"X-Guest-Token": bob_token}
+    ).json()
+    assert room["guest_name"] == "Bob"
+
+    # Turning strict join off auto-admits still-pending requests.
+    carol = client.post(f"/api/rooms/{code}/join", json={"name": "Carol"}).json()
+    assert carol["status"] == "pending"
+    disabled = client.post(
+        f"/api/rooms/{code}/host/command",
+        json={"command": "set_strict_join", "strict_join": False},
+        headers={"X-Host-Pin": pin},
+    )
+    assert disabled.status_code == 200
+    assert disabled.json()["guest_count"] == 2
+    carol_status = client.get(
+        f"/api/rooms/{code}/join-requests/{carol['request_id']}"
+    ).json()
+    assert carol_status["status"] == "approved"
+    assert carol_status["token"]
+
+    # Deny flow.
+    client.post(
+        f"/api/rooms/{code}/host/command",
+        json={"command": "set_strict_join", "strict_join": True},
+        headers={"X-Host-Pin": pin},
+    )
+    dave = client.post(f"/api/rooms/{code}/join", json={"name": "Dave"}).json()
+    denied = client.post(
+        f"/api/rooms/{code}/join-requests/{dave['request_id']}/deny",
+        headers={"X-Host-Pin": pin},
+    )
+    assert denied.status_code == 200
+    assert denied.json()["join_requests"] == []
+    dave_status = client.get(
+        f"/api/rooms/{code}/join-requests/{dave['request_id']}"
+    ).json()
+    assert dave_status["status"] == "denied"

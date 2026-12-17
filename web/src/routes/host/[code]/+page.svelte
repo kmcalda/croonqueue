@@ -367,6 +367,42 @@
 		});
 	}
 
+	async function toggleStrictJoin() {
+		if (!room) return;
+		await runCommand({
+			command: 'set_strict_join',
+			strict_join: !room.settings.strict_join
+		});
+	}
+
+	async function approveJoin(requestId: string, name: string) {
+		if (!pin || busy) return;
+		busy = true;
+		error = '';
+		try {
+			room = await api.hostApproveJoin(code, pin, requestId);
+			showToast(`${name} admitted`);
+		} catch (err) {
+			showError(err instanceof Error ? err.message : 'Could not admit guest');
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function denyJoin(requestId: string, name: string) {
+		if (!pin || busy) return;
+		busy = true;
+		error = '';
+		try {
+			room = await api.hostDenyJoin(code, pin, requestId);
+			showToast(`Declined ${name}`);
+		} catch (err) {
+			showError(err instanceof Error ? err.message : 'Could not decline request');
+		} finally {
+			busy = false;
+		}
+	}
+
 	function askConfirm(
 		title: string,
 		message: string,
@@ -978,6 +1014,48 @@
 		{:else}
 			<div class="host-grid">
 				<div class="stack">
+					{#if room?.settings.strict_join || (room?.join_requests?.length ?? 0) > 0}
+						<section class="card stack">
+							<div class="card-title">
+								<span class="row"><Icon name="shield" size={16} /> Join requests</span>
+								<span class="pill">{room?.join_requests?.length ?? 0}</span>
+							</div>
+							{#if !room?.join_requests?.length}
+								<div class="empty">
+									<div class="empty-icon"><Icon name="users" size={24} /></div>
+									No one waiting to join.
+								</div>
+							{:else}
+								<div class="host-guest-list">
+									{#each room.join_requests ?? [] as request (request.id)}
+										<div class="queue-item host-guest-item">
+											<span class="guest-avatar" aria-hidden="true">{guestInitial(request.name)}</span>
+											<div class="grow">
+												<div class="title strong">{request.name}</div>
+												<div class="meta">Waiting for approval</div>
+											</div>
+											<div class="row host-join-actions">
+												<button
+													class="btn btn-success btn-small icon-label"
+													onclick={() => approveJoin(request.id, request.name)}
+													disabled={busy}
+												>
+													<Icon name="check" size={14} /> Admit
+												</button>
+												<button
+													class="btn btn-danger btn-small icon-label"
+													onclick={() => denyJoin(request.id, request.name)}
+													disabled={busy}
+												>
+													<Icon name="x" size={14} /> Deny
+												</button>
+											</div>
+										</div>
+									{/each}
+								</div>
+							{/if}
+						</section>
+					{/if}
 					<section class="card stack">
 						<div class="card-title">
 							<span class="row"><Icon name="users" size={16} /> Guests</span>
@@ -1028,6 +1106,20 @@
 					</section>
 					<section class="card stack">
 						<div class="card-title"><span class="row"><Icon name="users" size={16} /> Queue rules</span></div>
+						<div class="toggle-row">
+							<div>
+								<div class="strong small">Require join approval</div>
+								<div class="tiny muted">Guests wait until you or an admin admits them</div>
+							</div>
+							<button
+								class="switch"
+								class:on={room?.settings.strict_join}
+								aria-label="Toggle join approval"
+								aria-pressed={!!room?.settings.strict_join}
+								onclick={toggleStrictJoin}
+								disabled={busy}
+							></button>
+						</div>
 						<div class="toggle-row">
 							<div>
 								<div class="strong small">First come, first served</div>
@@ -1211,6 +1303,15 @@
 
 	.host-guest-item .btn {
 		margin-left: auto;
+	}
+
+	.host-join-actions {
+		flex: 0 0 auto;
+		gap: 0.4rem;
+	}
+
+	.host-guest-item .host-join-actions .btn {
+		margin-left: 0;
 	}
 
 	.host-guest-status {

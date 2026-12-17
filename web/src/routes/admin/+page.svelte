@@ -277,6 +277,44 @@
 		}
 	}
 
+	async function toggleStrictJoin() {
+		if (!selectedCode || busy || !activeDetail) return;
+		await runCommand({
+			command: 'set_strict_join',
+			strict_join: !activeDetail.room.settings.strict_join
+		});
+	}
+
+	async function approveJoin(requestId: string, name: string) {
+		if (!selectedCode || busy) return;
+		busy = true;
+		error = '';
+		try {
+			applyDetail(await api.adminApproveJoin(selectedCode, requestId));
+			applyOverview(await api.adminOverview());
+			showToast(`${name} admitted`);
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Could not admit guest';
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function denyJoin(requestId: string, name: string) {
+		if (!selectedCode || busy) return;
+		busy = true;
+		error = '';
+		try {
+			applyDetail(await api.adminDenyJoin(selectedCode, requestId));
+			applyOverview(await api.adminOverview());
+			showToast(`Declined ${name}`);
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Could not decline request';
+		} finally {
+			busy = false;
+		}
+	}
+
 	function askKickHost() {
 		if (!selectedCode) return;
 		const code = selectedCode;
@@ -364,6 +402,8 @@
 				return 'Skipped song';
 			case 'stop':
 				return 'Playback stopped';
+			case 'set_strict_join':
+				return command.strict_join ? 'Join approval required' : 'Open joining restored';
 			case 'set_muted':
 				return command.muted ? 'TV muted' : 'TV unmuted';
 			case 'clear_queue':
@@ -459,6 +499,14 @@
 	function initial(name: string): string {
 		return (name.trim()[0] || '?').toUpperCase();
 	}
+
+	function avatarVariant(seed: string): number {
+		let hash = 0;
+		for (let index = 0; index < seed.length; index += 1) {
+			hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
+		}
+		return hash % 4;
+	}
 </script>
 
 <svelte:head><title>Admin — CroonQueue</title></svelte:head>
@@ -519,6 +567,7 @@
 		{#if error}<div class="error-box" role="alert">{error}</div>{/if}
 
 		<div class="admin-layout" class:has-selection={!!selectedCode}>
+			<div class="stack admin-side">
 			<section class="card stack admin-rooms-card">
 				<div class="card-title">
 					<span class="row"><Icon name="tv" size={16} /> Active rooms</span>
@@ -560,18 +609,20 @@
 											})}
 										</span>
 										{#if item.muted}<span class="pill red"><Icon name="volume-off" size={12} /> Muted</span>{/if}
-										<span class="mini-conn" class:on={item.tv_connected}>TV {item.tv_connections}</span>
-										<span class="mini-conn" class:on={item.host_connected}>Host {item.host_connections}</span>
+										<span class="mini-conn" class:on={item.tv_connected}>TV</span>
+										<span class="mini-conn" class:on={item.host_connected}>Host</span>
 										<span class="mini-conn" class:on={item.guest_connections > 0}>Guests {item.guest_connections}</span>
 									</span>
 									<span class="admin-room-now">
 										{#if item.now_playing_title}
 											<span class="admin-room-now-title">
-												<Marquee text={item.now_playing_title} speed={30} />
+												<Marquee
+													text={item.now_playing_singer
+														? `${item.now_playing_title} · ${item.now_playing_singer}`
+														: item.now_playing_title}
+													speed={30}
+												/>
 											</span>
-											{#if item.now_playing_singer}
-												<span class="admin-room-singer muted">{item.now_playing_singer}</span>
-											{/if}
 										{:else}
 											<span class="muted">Nothing playing</span>
 										{/if}
@@ -586,6 +637,36 @@
 					</div>
 				{/if}
 			</section>
+			{#if activeDetail}
+				<section class="card stack admin-invite-side">
+					<div class="card-title">
+						<span class="row"><Icon name="qr" size={16} /> Invite guests</span>
+					</div>
+					<div class="admin-invite-grid">
+						<div
+							class="qr-frame"
+							class:hidden-qr={!activeDetail.room.settings.qr_visible}
+						>
+							<img
+								src={`/api/rooms/${activeDetail.code}/qr.svg`}
+								alt={`QR code to join room ${activeDetail.code}`}
+							/>
+						</div>
+						<div class="admin-invite-info">
+							<div class="small muted">
+								{#if activeDetail.room.settings.qr_visible}
+									Scan to join the room.
+								{:else}
+									TV QR is hidden. Joins are {activeDetail.room.settings.joins_locked
+										? 'locked'
+										: 'still open'}.
+								{/if}
+							</div>
+						</div>
+					</div>
+				</section>
+			{/if}
+			</div>
 
 			{#if activeDetail}
 				<section class="card stack admin-detail">
@@ -621,12 +702,8 @@
 							<Icon name={activeDetail.room.muted ? 'volume-off' : 'volume'} size={12} />
 							{activeDetail.room.muted ? 'Muted' : 'Sound on'}
 						</span>
-						<span class="pill" class:green={activeDetail.connections.tv > 0}>
-							TV {activeDetail.connections.tv}
-						</span>
-						<span class="pill" class:green={activeDetail.connections.host > 0}>
-							Host {activeDetail.connections.host}
-						</span>
+						<span class="pill" class:green={activeDetail.connections.tv > 0}>TV</span>
+						<span class="pill" class:green={activeDetail.connections.host > 0}>Host</span>
 						<span class="pill" class:green={activeDetail.connections.guest > 0}>
 							Guest sockets {activeDetail.connections.guest}
 						</span>
@@ -794,14 +871,16 @@
 									<span class="pin-display">{copiedPin ? 'Copied!' : activeDetail.host_pin}</span>
 									<Icon name={copiedPin ? 'check' : 'copy'} size={14} />
 								</button>
-								<button
-									type="button"
-									class="btn btn-danger btn-small icon-label"
-									onclick={askKickHost}
-									disabled={busy}
-								>
-									<Icon name="logout" size={13} /> Kick host
-								</button>
+								{#if activeDetail.connections.host > 0}
+									<button
+										type="button"
+										class="btn btn-danger btn-small icon-label"
+										onclick={askKickHost}
+										disabled={busy}
+									>
+										<Icon name="logout" size={13} /> Kick host
+									</button>
+								{/if}
 							</div>
 						</div>
 						<div class="row spread">
@@ -814,10 +893,74 @@
 						<div class="tiny muted break-all">{activeDetail.join_url}</div>
 					</div>
 					{:else if roomTab === 'guests'}
-					<div class="admin-section">
+					{#if activeDetail.room.settings.strict_join || (activeDetail.room.join_requests?.length ?? 0) > 0}
+						<section class="admin-invite-card stack">
+							<div class="card-title">
+								<span class="row"><Icon name="shield" size={16} /> Join requests</span>
+								<span class="pill">{activeDetail.room.join_requests?.length ?? 0}</span>
+							</div>
+							{#if !activeDetail.room.join_requests?.length}
+								<div class="empty">
+									<div class="empty-icon"><Icon name="users" size={24} /></div>
+									No one waiting to join.
+								</div>
+							{:else}
+								<div class="admin-list">
+									{#each activeDetail.room.join_requests ?? [] as request (request.id)}
+										<div class="admin-guest-row">
+											<span
+												class="guest-avatar variant-{avatarVariant(`${request.id}${request.name}`)} online"
+												aria-hidden="true"
+											>
+												{initial(request.name)}
+											</span>
+											<div class="grow">
+												<div class="strong small">{request.name}</div>
+												<div class="tiny muted">Waiting for approval</div>
+											</div>
+											<div class="row admin-join-actions">
+												<button
+													type="button"
+													class="btn btn-success btn-small icon-label"
+													onclick={() => approveJoin(request.id, request.name)}
+													disabled={busy}
+												>
+													<Icon name="check" size={13} /> Admit
+												</button>
+												<button
+													type="button"
+													class="btn btn-danger btn-small icon-label"
+													onclick={() => denyJoin(request.id, request.name)}
+													disabled={busy}
+												>
+													<Icon name="x" size={13} /> Deny
+												</button>
+											</div>
+										</div>
+									{/each}
+								</div>
+							{/if}
+						</section>
+					{/if}
+					<section class="admin-invite-card stack">
 						<div class="card-title">
 							<span class="row"><Icon name="users" size={16} /> Guests</span>
 							<span class="pill">{activeDetail.room.guest_count}/{activeDetail.room.max_guests}</span>
+						</div>
+						<div class="toggle-row">
+							<div>
+								<div class="strong small">Require join approval</div>
+								<div class="tiny muted">Guests wait until host or admin admits them</div>
+							</div>
+							<button
+								type="button"
+								class="switch"
+								class:on={activeDetail.room.settings.strict_join}
+								aria-label="Toggle join approval"
+								aria-pressed={!!activeDetail.room.settings.strict_join}
+								onclick={toggleStrictJoin}
+								disabled={busy}
+							></button>
 						</div>
 						{#if activeDetail.guests.length === 0}
 							<div class="empty">
@@ -828,7 +971,15 @@
 							<div class="admin-list">
 								{#each activeDetail.guests as guest (guest.id)}
 									<div class="admin-guest-row">
-										<span class="guest-avatar" aria-hidden="true">{initial(guest.name)}</span>
+										<span
+											class="guest-avatar variant-{avatarVariant(`${guest.id}${guest.name}`)}"
+											class:online={guest.connected}
+											class:singing={guest.singing}
+											aria-hidden="true"
+										>
+											{initial(guest.name)}
+											<span class="guest-avatar-status" class:on={guest.connected}></span>
+										</span>
 										<div class="grow">
 											<div class="strong small">
 												{guest.name}
@@ -863,8 +1014,8 @@
 								{/each}
 							</div>
 						{/if}
-					</div>
-					<section class="admin-invite-card stack">
+					</section>
+					<section class="admin-invite-card stack admin-invite-mobile">
 						<div class="card-title">
 							<span class="row"><Icon name="qr" size={16} /> Invite guests</span>
 						</div>
@@ -892,7 +1043,7 @@
 						</div>
 					</section>
 					{:else if roomTab === 'queue'}
-					<div class="admin-section">
+					<section class="admin-invite-card stack">
 						<div class="card-title">
 							<span class="row"><Icon name="music" size={16} /> Up next</span>
 							<span class="pill">{activeDetail.room.queue.length} queued</span>
@@ -950,9 +1101,9 @@
 								{/if}
 							</div>
 						{/if}
-					</div>
+					</section>
 					{:else}
-					<div class="admin-section">
+					<section class="admin-invite-card stack">
 						<div class="card-title">
 							<span class="row"><Icon name="history" size={16} /> Recently played</span>
 							<span class="pill">{activeDetail.room.history?.length ?? 0} played</span>
@@ -988,7 +1139,7 @@
 								{/each}
 							</div>
 						{/if}
-					</div>
+					</section>
 					{/if}
 				</section>
 			{:else if selectedSummary}
@@ -1268,27 +1419,16 @@
 	}
 
 	.admin-room-now {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
 		min-width: 0;
 		font-size: 0.82rem;
 		font-weight: 650;
 	}
 
 	.admin-room-now-title {
-		flex: 1 1 auto;
+		display: block;
+		width: 100%;
 		min-width: 0;
 		overflow: hidden;
-	}
-
-	.admin-room-singer {
-		flex: 0 1 auto;
-		max-width: 42%;
-		font-size: 0.7rem;
-		overflow: hidden;
-		white-space: nowrap;
-		text-overflow: ellipsis;
 	}
 
 	.mini-conn {
@@ -1386,12 +1526,6 @@
 		flex-wrap: wrap;
 	}
 
-	.admin-section {
-		display: flex;
-		flex-direction: column;
-		gap: 0.45rem;
-	}
-
 	.admin-invite-card {
 		padding: 0.85rem;
 		gap: 0.7rem;
@@ -1404,16 +1538,28 @@
 		margin-bottom: 0;
 	}
 
+	.admin-side {
+		min-width: 0;
+	}
+
+	.admin-invite-side {
+		min-width: 0;
+	}
+
+	.admin-invite-mobile {
+		display: none;
+	}
+
 	.admin-invite-grid {
-		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
-		gap: 1rem;
-		align-items: start;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.75rem;
 	}
 
 	.admin-invite-grid .qr-frame {
-		margin: 0;
-		width: 10.5rem;
+		margin: 0 auto;
+		width: min(11rem, 100%);
 	}
 
 	.admin-invite-info {
@@ -1424,10 +1570,6 @@
 		gap: 0.5rem;
 		min-width: 0;
 		text-align: center;
-	}
-
-	.admin-section .card-title {
-		margin-bottom: 0;
 	}
 
 	.admin-list {
@@ -1442,6 +1584,78 @@
 		gap: 0.55rem;
 		padding: 0.45rem 0;
 		border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+	}
+
+	.guest-avatar {
+		position: relative;
+		width: 2.45rem;
+		height: 2.45rem;
+		border-radius: 999px;
+		display: grid;
+		place-items: center;
+		flex: 0 0 auto;
+		font-weight: 850;
+		font-size: 0.95rem;
+		color: #fff;
+		border: 1px solid rgba(255, 255, 255, 0.16);
+		box-shadow:
+			0 6px 16px rgba(0, 0, 0, 0.22),
+			inset 0 1px 0 rgba(255, 255, 255, 0.16);
+		opacity: 0.55;
+		filter: saturate(0.7);
+		transition:
+			opacity 0.15s ease,
+			filter 0.15s ease,
+			box-shadow 0.15s ease;
+	}
+
+	.guest-avatar.variant-0 {
+		background: linear-gradient(145deg, rgba(255, 79, 163, 0.34), rgba(139, 92, 246, 0.2));
+	}
+
+	.guest-avatar.variant-1 {
+		background: linear-gradient(145deg, rgba(139, 92, 246, 0.34), rgba(99, 102, 241, 0.18));
+	}
+
+	.guest-avatar.variant-2 {
+		background: linear-gradient(145deg, rgba(49, 217, 245, 0.28), rgba(139, 92, 246, 0.18));
+	}
+
+	.guest-avatar.variant-3 {
+		background: linear-gradient(145deg, rgba(255, 79, 163, 0.26), rgba(168, 85, 247, 0.16));
+	}
+
+	.guest-avatar.online {
+		opacity: 1;
+		filter: none;
+	}
+
+	.guest-avatar.singing {
+		box-shadow:
+			0 0 0 2px rgba(74, 222, 128, 0.45),
+			0 0 10px rgba(74, 222, 128, 0.2),
+			inset 0 1px 0 rgba(255, 255, 255, 0.16);
+	}
+
+	.guest-avatar-status {
+		position: absolute;
+		right: -0.06rem;
+		bottom: -0.06rem;
+		width: 0.68rem;
+		height: 0.68rem;
+		border-radius: 999px;
+		background: #6b7280;
+		border: 2px solid #1a1328;
+	}
+
+	.guest-avatar-status.on {
+		background: var(--green);
+		box-shadow: 0 0 8px rgba(74, 222, 128, 0.65);
+	}
+
+	.admin-join-actions {
+		flex: 0 0 auto;
+		gap: 0.4rem;
 	}
 
 	.admin-guest-meta {
@@ -1565,6 +1779,14 @@
 			display: none;
 		}
 
+		.admin-layout.has-selection .admin-side {
+			display: none;
+		}
+
+		.admin-invite-mobile {
+			display: flex;
+		}
+
 		.admin-rooms-card,
 		.admin-detail {
 			padding: 0.8rem;
@@ -1617,14 +1839,14 @@
 		}
 
 		.admin-room-row {
-			align-items: flex-start;
+			align-items: center;
 			padding: 0.65rem 0.6rem;
 			gap: 0.55rem;
 		}
 
 		.admin-room-code {
 			font-size: 0.8rem;
-			padding-top: 0.1rem;
+			align-self: center;
 		}
 
 		.admin-room-chevron {

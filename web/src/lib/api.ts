@@ -7,6 +7,8 @@ import type {
 	EmbeddableResponse,
 	HostCommand,
 	HostState,
+	JoinPendingResponse,
+	JoinRequestStatusResponse,
 	JoinResponse,
 	PublicResolveResponse,
 	ResolvedStreamsResult,
@@ -75,11 +77,33 @@ export function getRoom(code: string, guestToken?: string | null): Promise<RoomS
 	);
 }
 
-export function joinRoom(code: string, name: string): Promise<JoinResponse> {
-	return request<JoinResponse>(`/api/rooms/${encodeURIComponent(code)}/join`, {
-		method: 'POST',
-		body: JSON.stringify({ name })
-	});
+export function joinRoom(
+	code: string,
+	name: string
+): Promise<JoinResponse | JoinPendingResponse> {
+	return request<JoinResponse | JoinPendingResponse>(
+		`/api/rooms/${encodeURIComponent(code)}/join`,
+		{
+			method: 'POST',
+			body: JSON.stringify({ name })
+		}
+	);
+}
+
+export function joinRequestStatus(
+	code: string,
+	requestId: string
+): Promise<JoinRequestStatusResponse> {
+	return request<JoinRequestStatusResponse>(
+		`/api/rooms/${encodeURIComponent(code)}/join-requests/${encodeURIComponent(requestId)}`
+	);
+}
+
+export function cancelJoinRequest(code: string, requestId: string): Promise<void> {
+	return request<void>(
+		`/api/rooms/${encodeURIComponent(code)}/join-requests/${encodeURIComponent(requestId)}`,
+		{ method: 'DELETE' }
+	);
 }
 
 export function leaveRoom(
@@ -328,6 +352,30 @@ export function hostCommand(
 	);
 }
 
+export function hostApproveJoin(
+	code: string,
+	pin: string,
+	requestId: string
+): Promise<RoomSnapshot> {
+	return request<RoomSnapshot>(
+		`/api/rooms/${encodeURIComponent(code)}/join-requests/${encodeURIComponent(requestId)}/approve`,
+		{ method: 'POST' },
+		{ 'X-Host-Pin': pin }
+	);
+}
+
+export function hostDenyJoin(
+	code: string,
+	pin: string,
+	requestId: string
+): Promise<RoomSnapshot> {
+	return request<RoomSnapshot>(
+		`/api/rooms/${encodeURIComponent(code)}/join-requests/${encodeURIComponent(requestId)}/deny`,
+		{ method: 'POST' },
+		{ 'X-Host-Pin': pin }
+	);
+}
+
 export function wsUrl(path: string): string {
 	const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 	return `${scheme}//${window.location.host}${path}`;
@@ -367,6 +415,20 @@ export function adminKickHost(code: string): Promise<AdminRoomDetail> {
 	return request<AdminRoomDetail>(`/api/admin/rooms/${encodeURIComponent(code)}/host`, {
 		method: 'DELETE'
 	});
+}
+
+export function adminApproveJoin(code: string, requestId: string): Promise<AdminRoomDetail> {
+	return request<AdminRoomDetail>(
+		`/api/admin/rooms/${encodeURIComponent(code)}/join-requests/${encodeURIComponent(requestId)}/approve`,
+		{ method: 'POST' }
+	);
+}
+
+export function adminDenyJoin(code: string, requestId: string): Promise<AdminRoomDetail> {
+	return request<AdminRoomDetail>(
+		`/api/admin/rooms/${encodeURIComponent(code)}/join-requests/${encodeURIComponent(requestId)}/deny`,
+		{ method: 'POST' }
+	);
 }
 
 export function adminEndRoom(code: string): Promise<void> {
