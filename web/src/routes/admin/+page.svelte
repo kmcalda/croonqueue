@@ -83,7 +83,7 @@
 		const params = new URLSearchParams(window.location.search);
 		const urlError = params.get('error');
 		if (urlError === 'forbidden') {
-			authNotice = 'That GitHub account is not authorized for the super-admin panel.';
+			authNotice = 'That GitHub account is not authorized for the admin panel.';
 			window.history.replaceState({}, '', '/admin');
 		} else if (urlError === 'github') {
 			authNotice = 'GitHub login was cancelled or failed.';
@@ -461,20 +461,22 @@
 	}
 </script>
 
-<svelte:head><title>Super admin — CroonQueue</title></svelte:head>
+<svelte:head><title>Admin — CroonQueue</title></svelte:head>
 
 <main class="admin-shell" class:has-room-tabs={!!activeDetail}>
 	<header class="admin-header">
-		<a class="brand admin-brand" href="/" aria-label="CroonQueue home">
-			<img src="/app-mark.png" alt="" />
-			<span>CroonQueue</span>
-		</a>
-		<span class="pill pink"><Icon name="shield" size={13} /> Super admin</span>
+		<div class="admin-header-left">
+			<a class="brand admin-brand" href="/" aria-label="CroonQueue home">
+				<img src="/app-mark.png" alt="" />
+				<span>CroonQueue</span>
+			</a>
+			<span class="pill pink"><Icon name="shield" size={13} /> Admin</span>
+		</div>
 		{#if me?.authenticated}
-			<div class="row admin-account">
-				<span class="small muted">Signed in as <strong>{me.login}</strong></span>
+			<div class="admin-header-right">
+				<span class="small muted admin-signed-in">Signed in as <strong>{me.login}</strong></span>
 				<button type="button" class="btn btn-ghost btn-small icon-label" onclick={logout}>
-					<Icon name="logout" size={14} /> Log out
+					<Icon name="logout" size={14} /> Leave
 				</button>
 			</div>
 		{/if}
@@ -492,7 +494,7 @@
 			</div>
 			<p class="small muted">
 				Set <code>GITHUB_OAUTH_CLIENT_ID</code>, <code>GITHUB_OAUTH_CLIENT_SECRET</code>, and
-				<code>SUPER_ADMIN_SESSION_SECRET</code> to enable super-admin access.
+				<code>SUPER_ADMIN_SESSION_SECRET</code> to enable admin access.
 			</p>
 			{#if error}<div class="error-box" role="alert">{error}</div>{/if}
 			<a class="btn btn-ghost btn-block" href="/">Back to CroonQueue</a>
@@ -500,7 +502,7 @@
 	{:else if !me.authenticated}
 		<div class="card stack admin-login-card">
 			<div class="card-title">
-				<span class="row"><Icon name="shield" size={16} /> Super-admin access</span>
+				<span class="row"><Icon name="shield" size={16} /> Admin access</span>
 			</div>
 			<p class="small muted">
 				Sign in with the authorized GitHub account to inspect active rooms, sessions, guests,
@@ -862,6 +864,33 @@
 							</div>
 						{/if}
 					</div>
+					<section class="admin-invite-card stack">
+						<div class="card-title">
+							<span class="row"><Icon name="qr" size={16} /> Invite guests</span>
+						</div>
+						<div class="admin-invite-grid">
+							<div
+								class="qr-frame"
+								class:hidden-qr={!activeDetail.room.settings.qr_visible}
+							>
+								<img
+									src={`/api/rooms/${activeDetail.code}/qr.svg`}
+									alt={`QR code to join room ${activeDetail.code}`}
+								/>
+							</div>
+							<div class="admin-invite-info">
+								<div class="small muted">
+									{#if activeDetail.room.settings.qr_visible}
+										Scan to join the room.
+									{:else}
+										TV QR is hidden. Joins are {activeDetail.room.settings.joins_locked
+											? 'locked'
+											: 'still open'}.
+									{/if}
+								</div>
+							</div>
+						</div>
+					</section>
 					{:else if roomTab === 'queue'}
 					<div class="admin-section">
 						<div class="card-title">
@@ -1100,11 +1129,26 @@
 	}
 
 	.admin-header {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 0.65rem 0.8rem;
+		padding: 0.35rem 0.15rem 0.4rem;
+	}
+
+	.admin-header-left {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
+		gap: 0.65rem;
 		flex-wrap: wrap;
-		padding: 0.35rem 0.15rem 0.4rem;
+		min-width: 0;
+	}
+
+	.admin-header-right {
+		display: flex;
+		align-items: center;
+		gap: 0.55rem;
+		justify-self: end;
 	}
 
 	.admin-brand {
@@ -1115,11 +1159,6 @@
 		width: 1.9rem;
 		height: 1.9rem;
 		border-radius: 0.6rem;
-	}
-
-	.admin-account {
-		margin-left: auto;
-		gap: 0.6rem;
 	}
 
 	.admin-center {
@@ -1353,6 +1392,40 @@
 		gap: 0.45rem;
 	}
 
+	.admin-invite-card {
+		padding: 0.85rem;
+		gap: 0.7rem;
+		border-radius: 0.9rem;
+		border: 1px solid rgba(255, 255, 255, 0.1);
+		background: rgba(255, 255, 255, 0.035);
+	}
+
+	.admin-invite-card .card-title {
+		margin-bottom: 0;
+	}
+
+	.admin-invite-grid {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 1rem;
+		align-items: start;
+	}
+
+	.admin-invite-grid .qr-frame {
+		margin: 0;
+		width: 10.5rem;
+	}
+
+	.admin-invite-info {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		min-width: 0;
+		text-align: center;
+	}
+
 	.admin-section .card-title {
 		margin-bottom: 0;
 	}
@@ -1506,10 +1579,6 @@
 			display: none;
 		}
 
-		.admin-account {
-			margin-left: 0;
-		}
-
 		.admin-controls {
 			display: grid;
 			grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1531,17 +1600,15 @@
 
 	@media (max-width: 600px) {
 		.admin-header {
-			gap: 0.55rem;
-		}
-
-		.admin-header > .pill {
-			margin-left: auto;
-		}
-
-		.admin-account {
-			width: 100%;
-			justify-content: space-between;
 			gap: 0.5rem;
+		}
+
+		.admin-header-left {
+			gap: 0.45rem;
+		}
+
+		.admin-signed-in {
+			display: none;
 		}
 
 		.admin-login-card {
@@ -1590,6 +1657,15 @@
 		.admin-credentials .pin-copy,
 		.admin-credentials .room-code-chip {
 			min-height: 1.95rem;
+		}
+
+		.admin-invite-grid {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 0.7rem;
+		}
+
+		.admin-invite-grid .qr-frame {
+			margin: 0 auto;
 		}
 
 		.admin-host-row {
