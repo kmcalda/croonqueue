@@ -23,6 +23,7 @@ class QueueItem(BaseModel):
     added_by: str
     can_remove: bool = False
     owned_by_viewer: bool = False
+    embeddable: bool | None = None
 
 
 class RoomSnapshot(BaseModel):
@@ -86,6 +87,11 @@ class SuggestResponse(BaseModel):
 
 class AddSongRequest(BaseModel):
     video_id: str
+
+
+class EmbeddableResponse(BaseModel):
+    video_id: str
+    embeddable: bool | None = None
 
 
 class HostCommand(BaseModel):

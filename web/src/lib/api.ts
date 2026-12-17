@@ -1,6 +1,7 @@
 import type {
 	CreateRoomResponse,
 	DirectStreamsResponse,
+	EmbeddableResponse,
 	HostCommand,
 	HostState,
 	JoinResponse,
@@ -78,10 +79,16 @@ export function joinRoom(code: string, name: string): Promise<JoinResponse> {
 	});
 }
 
-export function leaveRoom(code: string, token: string): Promise<void> {
+export function leaveRoom(
+	code: string,
+	token: string,
+	options: { keepalive?: boolean } = {}
+): Promise<void> {
+	const init: RequestInit = { method: 'DELETE' };
+	if (options.keepalive) init.keepalive = true;
 	return request<void>(
 		`/api/rooms/${encodeURIComponent(code)}/guest`,
-		{ method: 'DELETE' },
+		init,
 		{ 'X-Guest-Token': token }
 	);
 }
@@ -188,6 +195,31 @@ export function getTvState(code: string, tvToken: string): Promise<HostState> {
 		{},
 		{ 'X-TV-Token': tvToken }
 	);
+}
+
+export async function checkEmbeddable(
+	code: string,
+	tvToken: string,
+	videoId: string
+): Promise<boolean | null> {
+	const body = await request<EmbeddableResponse>(
+		`/api/rooms/${encodeURIComponent(code)}/embeddable/${encodeURIComponent(videoId)}`,
+		{},
+		{ 'X-TV-Token': tvToken }
+	);
+	return body.embeddable ?? null;
+}
+
+export function prefetchVideo(
+	code: string,
+	tvToken: string,
+	videoId: string
+): Promise<void> {
+	return request<void>(
+		`/api/rooms/${encodeURIComponent(code)}/prefetch/${encodeURIComponent(videoId)}`,
+		{ method: 'POST' },
+		{ 'X-TV-Token': tvToken }
+	).then(() => undefined);
 }
 
 export function resolveDirectStreams(

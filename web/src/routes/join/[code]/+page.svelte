@@ -18,10 +18,12 @@
 
 	$effect(() => {
 		const currentCode = code;
+		const cached = (page.state as { croonqueueJoinRoom?: RoomSnapshot } | null)?.croonqueueJoinRoom;
+		const hasCachedRoom = Boolean(cached && cached.code === currentCode);
 		let cancelled = false;
-		loading = true;
+		loading = !hasCachedRoom;
 		missing = false;
-		room = null;
+		room = hasCachedRoom && cached ? cached : null;
 		error = '';
 		(async () => {
 			const existing = getGuestToken(currentCode);
@@ -38,9 +40,12 @@
 			}
 			try {
 				const snapshot = await getRoom(currentCode);
-				if (!cancelled) room = snapshot;
+				if (!cancelled) {
+					room = snapshot;
+					missing = false;
+				}
 			} catch {
-				if (!cancelled) missing = true;
+				if (!cancelled && !hasCachedRoom) missing = true;
 			} finally {
 				if (!cancelled) loading = false;
 			}

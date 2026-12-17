@@ -20,6 +20,7 @@ export interface QueueItem {
 	added_by: string;
 	can_remove: boolean;
 	owned_by_viewer: boolean;
+	embeddable?: boolean | null;
 }
 
 export interface RoomSnapshot {
@@ -100,6 +101,11 @@ export type PublicResolveResponse = DirectStreamsResponse & {
 	muxed: boolean;
 	proxied?: boolean;
 };
+
+export interface EmbeddableResponse {
+	video_id: string;
+	embeddable: boolean | null;
+}
 
 export interface ResolveStreamsOptions {
 	force?: boolean;

@@ -64,6 +64,7 @@ class Song:
     added_by: str
     owner_guest_id: str
     added_order: int
+    embeddable: bool | None = None
 
     def to_item(self, can_remove: bool = False, owned_by_viewer: bool = False) -> QueueItem:
         return QueueItem(
@@ -76,6 +77,7 @@ class Song:
             added_by=self.added_by,
             can_remove=can_remove,
             owned_by_viewer=owned_by_viewer,
+            embeddable=self.embeddable,
         )
 
 
@@ -526,6 +528,24 @@ class RoomService:
             self._begin_song(room, "INTRO", now)
         room.dirty = True
         return song
+
+    def set_embeddable(
+        self, room: Room, video_id: str, value: bool | None
+    ) -> bool:
+        if value is None:
+            return False
+        changed = False
+        songs: list[Song] = []
+        if room.now_playing is not None:
+            songs.append(room.now_playing)
+        songs.extend(room.queue)
+        for song in songs:
+            if song.video_id == video_id and song.embeddable != value:
+                song.embeddable = value
+                changed = True
+        if changed:
+            room.dirty = True
+        return changed
 
     def _resequence(self, room: Room) -> None:
         if room.rotation_locked or not room.queue:

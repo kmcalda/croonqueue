@@ -13,15 +13,25 @@ from typing import Any
 
 import qrcode
 import qrcode.image.svg
-from fastapi import FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import (
+    BackgroundTasks,
+    FastAPI,
+    Query,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from .embeddable import EmbeddableChecker
 from .errors import RoomError
 from .models import (
     AddSongRequest,
     CreateRoomResponse,
     DirectStreamsResponse,
+    EmbeddableResponse,
     HostCommand,
     HostState,
     JoinRequest,
@@ -86,7 +96,12 @@ class Hub:
             if client.role == "guest":
                 guest = room.guests.get(client.token or "")
                 if guest is None:
-                    await client.websocket.close(code=4401, reason="Guest session expired")
+                    await asyncio.wait_for(
+                        client.websocket.close(
+                            code=4401, reason="Guest session expired"
+                        ),
+                        timeout=1.0,
+                    )
                     return False
                 client.guest = guest
                 snapshot = self.service.snapshot_for(room, guest)
@@ -97,8 +112,11 @@ class Hub:
             snapshot = snapshot.model_copy(
                 update={"tv_connected": self.tv_connected(room.code)}
             )
-            await client.websocket.send_json(
-                {"type": "snapshot", "room": snapshot.model_dump(mode="json")}
+            await asyncio.wait_for(
+                client.websocket.send_json(
+                    {"type": "snapshot", "room": snapshot.model_dump(mode="json")}
+                ),
+                timeout=2.0,
             )
             return True
         except Exception:
@@ -136,17 +154,22 @@ class Hub:
         commands = room.outbox[:]
         room.outbox.clear()
         room.dirty = False
-        for client in clients:
+
+        async def send_to(client: WsClient) -> None:
             ok = await self.send_client(client, room)
             if not ok:
                 self.remove(code, client)
-                continue
+                return
             if client.role == "tv" and commands:
                 try:
                     for command in commands:
-                        await client.websocket.send_json(command)
+                        await asyncio.wait_for(
+                            client.websocket.send_json(command), timeout=2.0
+                        )
                 except Exception:
                     self.remove(code, client)
+
+        await asyncio.gather(*(send_to(client) for client in clients), return_exceptions=True)
 
     async def broadcast_activity(
         self,
@@ -226,12 +249,52 @@ def create_app(
     search_provider: SearchProvider | None = None,
     static_dir: Path | str | None = None,
     public_resolver: PublicResolver | None = None,
+    embeddable_checker: EmbeddableChecker | None = None,
 ) -> FastAPI:
     provider = search_provider or InnerTubeSearchProvider()
     service = RoomService(provider)
     hub = Hub(service)
     resolver = PlaybackResolver()
     relay_resolver = public_resolver or PublicResolver()
+    embeddable = embeddable_checker or EmbeddableChecker()
+    prefetch_inflight: set[tuple[str, str]] = set()
+
+    def prefetch_relevant(room: Room, video_id: str) -> bool:
+        if room.now_playing is not None and room.now_playing.video_id == video_id:
+            return True
+        return bool(room.queue and room.queue[0].video_id == video_id)
+
+    async def prefetch_video_task(room: Room, video_id: str) -> None:
+        key = (room.code, video_id)
+        try:
+            value = await app.state.embeddable_checker.check(video_id)
+            service.set_embeddable(room, video_id, value)
+            if value is not False:
+                return
+            if not prefetch_relevant(room, video_id):
+                return
+            warmed = False
+            if direct_playback_enabled():
+                try:
+                    await run_in_threadpool(app.state.resolver.resolve, video_id)
+                    warmed = True
+                except Exception as exc:  # noqa: BLE001
+                    logger.info("Prefetch direct resolve failed for %s: %s", video_id, exc)
+            if (
+                not warmed
+                and public_relay_enabled()
+                and browser_resolver_enabled()
+            ):
+                try:
+                    await app.state.public_resolver.resolve(
+                        video_id, max_height=1080, allow_muxed=True
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.info("Prefetch public resolve failed for %s: %s", video_id, exc)
+        except Exception as exc:  # noqa: BLE001
+            logger.info("Prefetch failed for %s: %s", video_id, exc)
+        finally:
+            prefetch_inflight.discard(key)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -256,12 +319,16 @@ def create_app(
             relay_close = getattr(relay_resolver, "close", None)
             if relay_close is not None:
                 await relay_close()
+            embeddable_close = getattr(embeddable, "close", None)
+            if embeddable_close is not None:
+                await embeddable_close()
 
     app = FastAPI(title="CroonQueue", lifespan=lifespan)
     app.state.service = service
     app.state.hub = hub
     app.state.resolver = resolver
     app.state.public_resolver = relay_resolver
+    app.state.embeddable_checker = embeddable
 
     @app.exception_handler(RoomError)
     async def room_error_handler(_request: Request, exc: RoomError) -> JSONResponse:
@@ -306,11 +373,13 @@ def create_app(
         return result
 
     @app.delete("/api/rooms/{code}/guest", status_code=204)
-    async def leave_room(code: str, request: Request) -> Response:
+    async def leave_room(
+        code: str, request: Request, background_tasks: BackgroundTasks
+    ) -> Response:
         room = service.require_room(code)
         guest = service.require_guest(room, _guest_token(request))
         service.leave_guest(room, guest)
-        await hub.broadcast_room(room.code)
+        background_tasks.add_task(hub.broadcast_room, room.code)
         return Response(status_code=204)
 
     @app.delete("/api/rooms/{code}", status_code=204)
@@ -495,6 +564,38 @@ def create_app(
         if service.pause_for_tv_leave(room):
             await hub.broadcast_room(room.code)
         return Response(status_code=204)
+
+    @app.get(
+        "/api/rooms/{code}/embeddable/{video_id}",
+        response_model=EmbeddableResponse,
+    )
+    async def check_embeddable(
+        code: str, video_id: str, request: Request
+    ) -> EmbeddableResponse:
+        room = service.require_room(code)
+        service.require_tv(room, _tv_token(request))
+        if not VIDEO_ID_RE.fullmatch(video_id):
+            raise RoomError("Invalid video", 400)
+        value = await app.state.embeddable_checker.check(video_id)
+        service.set_embeddable(room, video_id, value)
+        return EmbeddableResponse(video_id=video_id, embeddable=value)
+
+    @app.post("/api/rooms/{code}/prefetch/{video_id}", status_code=202)
+    async def prefetch_video(
+        code: str,
+        video_id: str,
+        request: Request,
+        background_tasks: BackgroundTasks,
+    ) -> Response:
+        room = service.require_room(code)
+        service.require_tv(room, _tv_token(request))
+        if not VIDEO_ID_RE.fullmatch(video_id):
+            raise RoomError("Invalid video", 400)
+        key = (room.code, video_id)
+        if key not in prefetch_inflight:
+            prefetch_inflight.add(key)
+            background_tasks.add_task(prefetch_video_task, room, video_id)
+        return Response(status_code=202)
 
     @app.get(
         "/api/rooms/{code}/resolve/{video_id}",

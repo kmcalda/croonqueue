@@ -208,15 +208,22 @@
 		);
 	}
 
-	async function doLeave() {
-		try {
-			if (token) await api.leaveRoom(code, token);
-		} catch {
-			// The room may already be gone; always clear local state.
-		}
+	function doLeave() {
+		const leaveToken = token;
+		const snapshot = room;
 		clearGuestToken(code);
 		socket?.close();
-		await goto(`/join/${code}`, { replaceState: true });
+		void goto(`/join/${code}`, {
+			replaceState: true,
+			state: { croonqueueJoinRoom: snapshot }
+		});
+		if (leaveToken) {
+			void api
+				.leaveRoom(code, leaveToken, { keepalive: true })
+				.catch(() => {
+					// Best effort: local session is already cleared and the room may be gone.
+				});
+		}
 	}
 
 	async function skip() {

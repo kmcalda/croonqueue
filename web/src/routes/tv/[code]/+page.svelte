@@ -107,6 +107,17 @@
 	let clockLastPlaybackState = '';
 	let clockUnchangedSince: number | null = null;
 	let displayClockTimer: ReturnType<typeof setInterval> | null = null;
+	const PREFETCH_TTL_MS = 180_000;
+	const PREFETCH_DEBOUNCE_MS = 750;
+	const embeddableByVideo = new Map<string, boolean>();
+	const pendingEmbeddable = new Set<string>();
+	const prefetchedAt = new Map<string, number>();
+	const browserPrefetchedAt = new Map<string, number>();
+	let trackedNowPlayingId: string | null = null;
+	let currentPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
+	let currentPrefetchVideoId: string | null = null;
+	let nextPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
+	let nextPrefetchVideoId: string | null = null;
 	let roomMenuDialog: HTMLDialogElement | null = $state(null);
 	let roomMenuError = $state('');
 	let endingRoom = $state(false);
@@ -254,6 +265,7 @@
 				room = state.room;
 				currentPhase = state.room.phase;
 				syncDisplayClock(state.room);
+				maybeSchedulePrefetch(state.room);
 			})
 			.catch((err) => {
 				if (cancelled) return;
@@ -300,6 +312,14 @@
 			if (displayClockTimer !== null) {
 				clearInterval(displayClockTimer);
 				displayClockTimer = null;
+			}
+			if (currentPrefetchTimer !== null) {
+				clearTimeout(currentPrefetchTimer);
+				currentPrefetchTimer = null;
+			}
+			if (nextPrefetchTimer !== null) {
+				clearTimeout(nextPrefetchTimer);
+				nextPrefetchTimer = null;
 			}
 			clearScoreEffects();
 			stopScoreSounds();
@@ -569,6 +589,7 @@
 			room = next;
 			currentPhase = next.phase;
 			syncDisplayClock(next);
+			maybeSchedulePrefetch(next);
 			if (
 				(previousPhase === 'INTRO' || previousPhase === 'NEXT') &&
 				next.phase === 'PLAYBACK'
@@ -642,7 +663,9 @@
 			requestMaxHeight = preferredMaxHeight;
 		}
 		const directAllowed = directPlaybackEnabled || browserResolverEnabled;
-		const wantDirect = forceIframeFor !== videoId && directAllowed && !iframeFirst;
+		const knownNonEmbeddable = embeddableByVideo.get(videoId) === false;
+		const wantDirect =
+			forceIframeFor !== videoId && directAllowed && (!iframeFirst || knownNonEmbeddable);
 		if (!wantDirect) {
 			playWithIframe(videoId, positionMs, resume, paused);
 			return;
@@ -1113,6 +1136,124 @@
 			clockAnchorPositionMs = pos;
 			clockAnchorAt = now;
 			displayPositionMs = pos;
+		}
+	}
+
+	function recordEmbeddableSnapshot(next: RoomSnapshot) {
+		const items = next.now_playing ? [next.now_playing, ...next.queue] : next.queue;
+		for (const item of items) {
+			if (typeof item.embeddable === 'boolean') {
+				embeddableByVideo.set(item.video_id, item.embeddable);
+			}
+		}
+	}
+
+	function schedulePrefetch(videoId: string) {
+		if (!videoId || !tvToken) return;
+		const now = Date.now();
+		if (now - (prefetchedAt.get(videoId) ?? 0) < PREFETCH_TTL_MS) return;
+		prefetchedAt.set(videoId, now);
+		void api.prefetchVideo(code, tvToken, videoId).catch(() => {});
+	}
+
+	function scheduleBrowserPrefetch(videoId: string) {
+		if (!videoId || directPlaybackEnabled || !browserResolverEnabled) return;
+		const now = Date.now();
+		if (now - (browserPrefetchedAt.get(videoId) ?? 0) < PREFETCH_TTL_MS) return;
+		browserPrefetchedAt.set(videoId, now);
+		void resolvePublicStreams(videoId, { maxHeight: preferredMaxHeight }).catch(() => {});
+	}
+
+	function clearPrefetchTimer(role: 'current' | 'next') {
+		if (role === 'current') {
+			if (currentPrefetchTimer !== null) clearTimeout(currentPrefetchTimer);
+			currentPrefetchTimer = null;
+			currentPrefetchVideoId = null;
+		} else {
+			if (nextPrefetchTimer !== null) clearTimeout(nextPrefetchTimer);
+			nextPrefetchTimer = null;
+			nextPrefetchVideoId = null;
+		}
+	}
+
+	function firePrefetch(role: 'current' | 'next', videoId: string) {
+		if (!room || !tvToken) return;
+		const item = role === 'current' ? room.now_playing : room.queue[0];
+		if (!item || item.video_id !== videoId) return;
+		const known = item.embeddable ?? embeddableByVideo.get(videoId);
+		if (known === true) return;
+		if (role === 'current' && known !== false) return;
+		schedulePrefetch(videoId);
+		if (known === false) scheduleBrowserPrefetch(videoId);
+	}
+
+	function scheduleDebouncedPrefetch(role: 'current' | 'next', videoId: string) {
+		if (!videoId || !tvToken) return;
+		if (role === 'current') {
+			if (currentPrefetchTimer !== null) clearTimeout(currentPrefetchTimer);
+			currentPrefetchVideoId = videoId;
+			currentPrefetchTimer = setTimeout(() => {
+				currentPrefetchTimer = null;
+				const target = currentPrefetchVideoId;
+				currentPrefetchVideoId = null;
+				if (target === videoId) firePrefetch('current', videoId);
+			}, PREFETCH_DEBOUNCE_MS);
+		} else {
+			if (nextPrefetchTimer !== null) clearTimeout(nextPrefetchTimer);
+			nextPrefetchVideoId = videoId;
+			nextPrefetchTimer = setTimeout(() => {
+				nextPrefetchTimer = null;
+				const target = nextPrefetchVideoId;
+				nextPrefetchVideoId = null;
+				if (target === videoId) firePrefetch('next', videoId);
+			}, PREFETCH_DEBOUNCE_MS);
+		}
+	}
+
+	async function checkEmbeddableFor(videoId: string) {
+		if (!videoId || !tvToken) return;
+		if (embeddableByVideo.has(videoId) || pendingEmbeddable.has(videoId)) return;
+		pendingEmbeddable.add(videoId);
+		try {
+			const value = await api.checkEmbeddable(code, tvToken, videoId);
+			if (value !== null) embeddableByVideo.set(videoId, value);
+			if (value === false) {
+				if (room?.now_playing?.video_id === videoId) {
+					scheduleDebouncedPrefetch('current', videoId);
+				} else if (room?.queue[0]?.video_id === videoId) {
+					scheduleDebouncedPrefetch('next', videoId);
+				}
+			}
+		} catch {
+			// Probe failures keep the normal iframe-first flow.
+		} finally {
+			pendingEmbeddable.delete(videoId);
+		}
+	}
+
+	function maybeSchedulePrefetch(next: RoomSnapshot) {
+		if (!next || !tvToken) return;
+		recordEmbeddableSnapshot(next);
+		const currentId = next.now_playing?.video_id ?? null;
+		if (currentId && currentId !== trackedNowPlayingId) {
+			trackedNowPlayingId = currentId;
+			if (!embeddableByVideo.has(currentId)) void checkEmbeddableFor(currentId);
+		}
+		if (currentId && embeddableByVideo.get(currentId) === false) {
+			scheduleDebouncedPrefetch('current', currentId);
+		} else {
+			clearPrefetchTimer('current');
+		}
+		const nextItem = next.queue[0];
+		if (nextItem) {
+			const nextKnown = nextItem.embeddable ?? embeddableByVideo.get(nextItem.video_id);
+			if (nextKnown === true) {
+				clearPrefetchTimer('next');
+			} else {
+				scheduleDebouncedPrefetch('next', nextItem.video_id);
+			}
+		} else {
+			clearPrefetchTimer('next');
 		}
 	}
 
