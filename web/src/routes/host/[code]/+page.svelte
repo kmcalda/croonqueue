@@ -495,6 +495,57 @@
 		showToast('Added to the queue');
 	}
 
+	async function requeueHistory(videoId: string) {
+		if (busy) return;
+		busy = true;
+		try {
+			room = await api.hostAddSong(code, pin, videoId);
+			showToast('Added to the queue');
+		} catch (err) {
+			showError(err instanceof Error ? err.message : 'Could not re-queue song');
+		} finally {
+			busy = false;
+		}
+	}
+
+	function historyReason(reason: string): string {
+		switch (reason) {
+			case 'completed':
+				return 'Played';
+			case 'skipped':
+				return 'Skipped';
+			case 'stopped':
+				return 'Stopped';
+			case 'failed':
+				return 'Playback failed';
+			default:
+				return reason;
+		}
+	}
+
+	const queueTurns = $derived.by(() => {
+		const queue = room?.queue ?? [];
+		if (!queue.length) return [];
+		const turns = room?.rotation_turns?.length
+			? room.rotation_turns
+			: [{ singer: '', count: queue.length, song_ids: queue.map((item) => item.id) }];
+		const indexById = new Map(queue.map((item, index) => [item.id, index]));
+		const result: {
+			singer: string;
+			count: number;
+			items: { item: (typeof queue)[number]; index: number }[];
+		}[] = [];
+		for (const turn of turns) {
+			const items: { item: (typeof queue)[number]; index: number }[] = [];
+			for (const songId of turn.song_ids) {
+				const index = indexById.get(songId);
+				if (index !== undefined) items.push({ item: queue[index], index });
+			}
+			if (items.length) result.push({ singer: turn.singer, count: turn.count, items });
+		}
+		return result;
+	});
+
 	const canPlayIdle = $derived(!!room && room.phase === 'IDLE' && room.queue.length > 0);
 	const showPause = $derived(!!room && room.phase === 'PLAYBACK' && room.playback !== 'PAUSED');
 	const showPlay = $derived(
@@ -756,32 +807,41 @@
 						</div>
 					{:else}
 						<div>
-							{#each room.queue as item, index (item.id)}
-								<div class="queue-item">
-									<span class="queue-index">{index + 1}</span>
-									<img
-										class="thumbnail"
-										src={item.thumbnail_url}
-										alt=""
-										loading="lazy"
-										onerror={(event) => {
-											(event.currentTarget as HTMLImageElement).style.visibility = 'hidden';
-										}}
-									/>
-									<div class="grow">
-										<div class="title"><Marquee text={item.title} speed={32} /></div>
-										<div class="meta">{item.channel} · by {item.added_by}</div>
-									</div>
-									<button
-										class="icon-btn btn btn-ghost btn-small"
-										onclick={() => removeSong(item.id)}
-										disabled={busy}
-										title="Remove song"
-										aria-label="Remove song"
-									>
-										<Icon name="x" size={15} />
-									</button>
+							{#each queueTurns as turn, turnIndex (turnIndex)}
+								<div class="turn-head">
+									<span class="turn-chip">
+										{turn.singer}
+										<span class="turn-count">×{turn.count}</span>
+									</span>
+									<span class="tiny muted">Turn {turnIndex + 1}</span>
 								</div>
+								{#each turn.items as entry (entry.item.id)}
+									<div class="queue-item">
+										<span class="queue-index">{entry.index + 1}</span>
+										<img
+											class="thumbnail"
+											src={entry.item.thumbnail_url}
+											alt=""
+											loading="lazy"
+											onerror={(event) => {
+												(event.currentTarget as HTMLImageElement).style.visibility = 'hidden';
+											}}
+										/>
+										<div class="grow">
+											<div class="title"><Marquee text={entry.item.title} speed={32} /></div>
+											<div class="meta">{entry.item.channel} · by {entry.item.added_by}</div>
+										</div>
+										<button
+											class="icon-btn btn btn-ghost btn-small"
+											onclick={() => removeSong(entry.item.id)}
+											disabled={busy}
+											title="Remove song"
+											aria-label="Remove song"
+										>
+											<Icon name="x" size={15} />
+										</button>
+									</div>
+								{/each}
 							{/each}
 						</div>
 					{/if}
@@ -839,6 +899,48 @@
 						<div class="tiny muted">
 							{status === 'open' ? 'Connected to room updates.' : 'Reconnecting to room updates…'}
 						</div>
+					</section>
+					<section class="card">
+						<div class="card-title">
+							<span class="row"><Icon name="history" size={16} /> Recently played</span>
+							<span class="pill">{room?.history?.length ?? 0}</span>
+						</div>
+						{#if !room?.history?.length}
+							<div class="small muted">Finished songs will appear here.</div>
+						{:else}
+							<div>
+								{#each room.history as entry (entry.id)}
+									<div class="queue-item history-item">
+										<img
+											class="thumbnail"
+											src={entry.thumbnail_url}
+											alt=""
+											loading="lazy"
+											onerror={(event) => {
+												(event.currentTarget as HTMLImageElement).style.visibility = 'hidden';
+											}}
+										/>
+										<div class="grow">
+											<div class="title"><Marquee text={entry.title} speed={32} /></div>
+											<div class="meta">
+												{entry.added_by} · {historyReason(entry.reason)}
+												{#if entry.score !== null && entry.score !== undefined}
+													· {entry.score} pts
+												{/if}
+											</div>
+										</div>
+										<button
+											class="btn btn-small icon-label"
+											onclick={() => requeueHistory(entry.video_id)}
+											disabled={busy}
+											title="Re-queue song"
+										>
+											<Icon name="play" size={13} /> Re-queue
+										</button>
+									</div>
+								{/each}
+							</div>
+						{/if}
 					</section>
 				</div>
 			</div>

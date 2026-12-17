@@ -122,6 +122,9 @@
 	{:else if name === 'timer'}
 		<circle cx="12" cy="13" r="8" />
 		<path d="M12 9v4l2.5 2M9 2h6M12 2v3" />
+	{:else if name === 'history'}
+		<path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+		<path d="M3 3v5h5M12 7v5l3 2" />
 	{:else if name === 'volume'}
 		<path d="M11 5 6 9H3v6h3l5 4z" />
 		<path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />

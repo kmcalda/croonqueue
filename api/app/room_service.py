@@ -13,11 +13,13 @@ from typing import Any
 from .errors import RoomError
 from .models import (
     GuestInfo,
+    HistoryEntry,
     HostCommand,
     JoinResponse,
     QueueItem,
     RoomSettings,
     RoomSnapshot,
+    RotationTurn,
     SearchPageResponse,
     SearchResult,
 )
@@ -37,6 +39,7 @@ MIN_SONGS_PER_TURN = 1
 DEFAULT_SONGS_PER_TURN = 2
 MAX_SONGS_PER_TURN = 5
 MAX_QUEUE = 100
+MAX_HISTORY = 50
 INTRO_SECONDS = 10
 NEXT_SECONDS = 5
 SCORE_SECONDS = 5
@@ -109,6 +112,7 @@ class Room:
     guests: dict[str, Guest] = field(default_factory=dict)  # token -> Guest
     now_playing: Song | None = None
     queue: list[Song] = field(default_factory=list)
+    history: list[HistoryEntry] = field(default_factory=list)
     phase: str = "IDLE"
     playback: str = "IDLE"
     muted: bool = False
@@ -259,6 +263,12 @@ class RoomService:
             code=room.code,
             now_playing=now_playing,
             queue=queue_items,
+            rotation_turns=self._rotation_turns(room),
+            history=(
+                [entry.model_copy(deep=True) for entry in room.history]
+                if host
+                else None
+            ),
             settings=room.settings.model_copy(deep=True),
             muted=room.muted,
             guest_count=len(room.guests),
@@ -280,6 +290,45 @@ class RoomService:
             playback_error=room.playback_error,
             notice=room.notice,
         )
+
+    def _rotation_turns(self, room: Room) -> list[RotationTurn]:
+        turns: list[RotationTurn] = []
+        last_owner: str | None = None
+        for song in room.queue:
+            if turns and last_owner == song.owner_guest_id:
+                turns[-1].count += 1
+                turns[-1].song_ids.append(song.id)
+            else:
+                turns.append(
+                    RotationTurn(singer=song.added_by, count=1, song_ids=[song.id])
+                )
+            last_owner = song.owner_guest_id
+        return turns
+
+    def _record_history(
+        self,
+        room: Room,
+        song: Song,
+        reason: str,
+        score: int | None = None,
+    ) -> None:
+        if room.history and room.history[0].id == song.id:
+            return
+        room.history.insert(
+            0,
+            HistoryEntry(
+                id=song.id,
+                video_id=song.video_id,
+                title=song.title,
+                channel=song.channel,
+                thumbnail_url=song.thumbnail_url,
+                duration_seconds=song.duration_seconds,
+                added_by=song.added_by,
+                reason=reason,
+                score=score,
+            ),
+        )
+        del room.history[MAX_HISTORY:]
 
     # ------------------------------------------------------------------- guests
     def join_guest(self, room: Room, requested_name: str) -> JoinResponse:
@@ -685,6 +734,7 @@ class RoomService:
         room.countdown_paused = False
         room.last_countdown_display = SCORE_SECONDS
         room.playback_error = None
+        self._record_history(room, room.now_playing, "completed", score)
         room.outbox.append({"type": "command", "command": "stop"})
         room.dirty = True
 
@@ -706,6 +756,8 @@ class RoomService:
 
     def _stop_to_idle(self, room: Room) -> None:
         had_song = room.now_playing is not None or room.phase != "IDLE"
+        if room.now_playing is not None:
+            self._record_history(room, room.now_playing, "stopped")
         room.now_playing = None
         room.phase = "IDLE"
         room.playback = "IDLE"
@@ -730,6 +782,7 @@ class RoomService:
             raise RoomError("Nothing is playing", 409)
         if guest is not None and room.now_playing.owner_guest_id != guest.id:
             raise RoomError("You can only skip your own song", 403)
+        self._record_history(room, room.now_playing, "skipped")
         self._advance(room, now, "INTRO")
 
     def _set_countdown_paused(self, room: Room, paused: bool, now: float) -> None:
@@ -933,6 +986,7 @@ class RoomService:
         message = str(payload.get("message") or "Could not play this video")
         room.playback = "ERROR"
         room.playback_error = message
+        self._record_history(room, room.now_playing, "failed")
         self._advance(room, now, "INTRO")
         room.notice = f"Skipped {title}: {message}"
         room.dirty = True

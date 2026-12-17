@@ -437,6 +437,57 @@ img {
 	white-space: nowrap;
 }
 
+.turn-head {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0.55rem 0 0.15rem;
+}
+
+.turn-head:first-child {
+	padding-top: 0;
+}
+
+.turn-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.28rem;
+	padding: 0.16rem 0.55rem;
+	border-radius: 999px;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	background: rgba(255, 255, 255, 0.06);
+	font-size: 0.72rem;
+	font-weight: 750;
+	line-height: 1.35;
+	color: var(--text);
+}
+
+.turn-count {
+	color: var(--cyan);
+}
+
+.turn-strip {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.35rem;
+}
+
+.turn-strip .turn-chip {
+	background: rgba(49, 217, 245, 0.08);
+	border-color: rgba(49, 217, 245, 0.22);
+}
+
+.turn-arrow {
+	color: var(--muted);
+	font-size: 0.75rem;
+	line-height: 1;
+}
+
+.history-item .btn {
+	flex: 0 0 auto;
+}
+
 .result-item {
 	display: flex;
 	gap: 0.7rem;

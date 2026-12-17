@@ -30,10 +30,30 @@ class QueueItem(BaseModel):
     embeddable: bool | None = None
 
 
+class RotationTurn(BaseModel):
+    singer: str
+    count: int
+    song_ids: list[str] = Field(default_factory=list)
+
+
+class HistoryEntry(BaseModel):
+    id: str
+    video_id: str
+    title: str
+    channel: str
+    thumbnail_url: str
+    duration_seconds: int
+    added_by: str
+    reason: str
+    score: int | None = None
+
+
 class RoomSnapshot(BaseModel):
     code: str
     now_playing: QueueItem | None = None
     queue: list[QueueItem] = Field(default_factory=list)
+    rotation_turns: list[RotationTurn] = Field(default_factory=list)
+    history: list[HistoryEntry] | None = None
     settings: RoomSettings = Field(default_factory=RoomSettings)
     muted: bool = False
     guest_count: int = 0

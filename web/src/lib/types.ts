@@ -27,10 +27,30 @@ export interface QueueItem {
 	embeddable?: boolean | null;
 }
 
+export interface RotationTurn {
+	singer: string;
+	count: number;
+	song_ids: string[];
+}
+
+export interface HistoryEntry {
+	id: string;
+	video_id: string;
+	title: string;
+	channel: string;
+	thumbnail_url: string;
+	duration_seconds: number;
+	added_by: string;
+	reason: string;
+	score?: number | null;
+}
+
 export interface RoomSnapshot {
 	code: string;
 	now_playing: QueueItem | null;
 	queue: QueueItem[];
+	rotation_turns?: RotationTurn[];
+	history?: HistoryEntry[] | null;
 	settings: RoomSettings;
 	muted?: boolean;
 	guest_count: number;

@@ -509,3 +509,47 @@ def test_player_error_skips_with_notice():
     assert room.phase == "INTRO"
     assert room.now_playing is not None and room.now_playing.title == "two Karaoke #1"
     assert "Embedding disabled" in (room.notice or "")
+
+def test_rotation_turns_and_host_history():
+    service, clock = make_service()
+    room = service.create_room()
+    a = join(service, room, "A")
+    b = join(service, room, "B")
+    search_and_add(service, room, a, "a0")
+    search_and_add(service, room, a, "a1")
+    search_and_add(service, room, b, "b0")
+    search_and_add(service, room, b, "b1")
+
+    turns = service.snapshot_for(room).rotation_turns
+    assert [(turn.singer, turn.count) for turn in turns] == [("A", 1), ("B", 2)]
+    assert turns[0].song_ids == [room.queue[0].id]
+    assert turns[1].song_ids == [room.queue[1].id, room.queue[2].id]
+    assert service.snapshot_for(room).history is None
+    assert service.snapshot_for(room, host=True).history == []
+
+    first_video = room.now_playing.video_id
+    service.handle_host_command(room, HostCommand(command="skip"))
+    assert room.history[0].video_id == first_video
+    assert room.history[0].added_by == "A"
+    assert room.history[0].reason == "skipped"
+    assert room.history[0].score is None
+    assert room.now_playing is not None and room.now_playing.title == "a1 Karaoke #1"
+
+    clock.advance(INTRO_SECONDS)
+    service.tick()
+    assert room.phase == "PLAYBACK"
+    service.on_player_ended(room, room.now_playing.video_id)
+    assert room.phase == "SCORE"
+    assert room.history[0].title == "a1 Karaoke #1"
+    assert room.history[0].reason == "completed"
+    assert room.history[0].score is not None
+    assert len(room.history) == 2
+
+    service.handle_host_command(room, HostCommand(command="stop"))
+    assert len(room.history) == 2
+    service.handle_host_command(room, HostCommand(command="play"))
+    assert room.now_playing is not None and room.now_playing.title == "b0 Karaoke #1"
+    service.handle_host_command(room, HostCommand(command="stop"))
+    assert room.history[0].title == "b0 Karaoke #1"
+    assert room.history[0].reason == "stopped"
+    assert len(room.history) == 3

@@ -1881,6 +1881,20 @@
 			<aside class="tv-upnext" class:join-panel={room.queue.length === 0}>
 				{#if room.queue.length > 0}
 					<div class="eyebrow">Up next</div>
+					{#if room.rotation_turns?.length}
+						<div class="turn-strip tv-turn-strip">
+							{#each room.rotation_turns.slice(0, 4) as turn, turnIndex (turnIndex)}
+								{#if turnIndex > 0}<span class="turn-arrow">→</span>{/if}
+								<span class="turn-chip">
+									{turn.singer}
+									<span class="turn-count">×{turn.count}</span>
+								</span>
+							{/each}
+							{#if room.rotation_turns.length > 4}
+								<span class="tiny muted">+{room.rotation_turns.length - 4}</span>
+							{/if}
+						</div>
+					{/if}
 					<div class="tv-upnext-list">
 						{#each room.queue.slice(0, 8) as item (item.id)}
 							<div class="tv-upnext-item">
@@ -1992,6 +2006,20 @@
 									<div class="tv-queue-ready-title">Queue ready</div>
 									<span class="pill">{room.queue.length}</span>
 								</div>
+								{#if room.rotation_turns?.length}
+									<div class="turn-strip tv-turn-strip">
+										{#each room.rotation_turns.slice(0, 5) as turn, turnIndex (turnIndex)}
+											{#if turnIndex > 0}<span class="turn-arrow">→</span>{/if}
+											<span class="turn-chip">
+												{turn.singer}
+												<span class="turn-count">×{turn.count}</span>
+											</span>
+										{/each}
+										{#if room.rotation_turns.length > 5}
+											<span class="tiny muted">+{room.rotation_turns.length - 5}</span>
+										{/if}
+									</div>
+								{/if}
 								<div class="tv-upnext-list">
 									{#each room.queue.slice(0, 4) as item (item.id)}
 										<div class="tv-upnext-item">
@@ -2313,6 +2341,15 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.75rem;
+	}
+
+	.tv-turn-strip {
+		gap: 0.3rem;
+	}
+
+	.tv-turn-strip .turn-chip {
+		font-size: 0.72rem;
+		padding: 0.18rem 0.55rem;
 	}
 
 	.tv-queue-ready-title {

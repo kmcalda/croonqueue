@@ -484,6 +484,20 @@
 							</button>
 						</div>
 					{:else}
+						{#if room.rotation_turns?.length}
+							<div class="turn-strip" style="margin-bottom: 0.45rem">
+								{#each room.rotation_turns.slice(0, 6) as turn, turnIndex (turnIndex)}
+									{#if turnIndex > 0}<span class="turn-arrow">→</span>{/if}
+									<span class="turn-chip">
+										{turn.singer}
+										<span class="turn-count">×{turn.count}</span>
+									</span>
+								{/each}
+								{#if room.rotation_turns.length > 6}
+									<span class="tiny muted">+{room.rotation_turns.length - 6} turns</span>
+								{/if}
+							</div>
+						{/if}
 						<div>
 							{#each room.queue as item, index (item.id)}
 								<div class="queue-item" class:own-song={item.can_remove}>
