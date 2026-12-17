@@ -1,6 +1,10 @@
 export interface RoomSettings {
 	qr_visible: boolean;
 	joins_locked: boolean;
+	ad_free?: boolean;
+	guest_song_limit?: number;
+	songs_per_turn?: number;
+	first_come_first_served?: boolean;
 }
 
 export interface GuestInfo {
@@ -144,6 +148,10 @@ export type HostCommandName =
 	| 'shuffle'
 	| 'set_qr'
 	| 'set_lock'
+	| 'set_ad_free'
+	| 'set_song_limit'
+	| 'set_songs_per_turn'
+	| 'set_first_come_first_served'
 	| 'clear_guests'
 	| 'pause_countdown';
 
@@ -154,6 +162,10 @@ export interface HostCommand {
 	visible?: boolean | null;
 	locked?: boolean | null;
 	paused?: boolean | null;
+	ad_free?: boolean | null;
+	guest_song_limit?: number | null;
+	songs_per_turn?: number | null;
+	first_come_first_served?: boolean | null;
 }
 
 export interface ActivityEvent {

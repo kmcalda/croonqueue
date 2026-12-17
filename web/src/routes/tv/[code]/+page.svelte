@@ -664,8 +664,11 @@
 		}
 		const directAllowed = directPlaybackEnabled || browserResolverEnabled;
 		const knownNonEmbeddable = embeddableByVideo.get(videoId) === false;
+		const adFreePreferred = room?.settings.ad_free === true;
 		const wantDirect =
-			forceIframeFor !== videoId && directAllowed && (!iframeFirst || knownNonEmbeddable);
+			forceIframeFor !== videoId &&
+			directAllowed &&
+			(!iframeFirst || knownNonEmbeddable || adFreePreferred);
 		if (!wantDirect) {
 			playWithIframe(videoId, positionMs, resume, paused);
 			return;
@@ -1181,10 +1184,11 @@
 		const item = role === 'current' ? room.now_playing : room.queue[0];
 		if (!item || item.video_id !== videoId) return;
 		const known = item.embeddable ?? embeddableByVideo.get(videoId);
-		if (known === true) return;
-		if (role === 'current' && known !== false) return;
+		const adFreePreferred = room.settings.ad_free === true;
+		if (!adFreePreferred && known === true) return;
+		if (!adFreePreferred && role === 'current' && known !== false) return;
 		schedulePrefetch(videoId);
-		if (known === false) scheduleBrowserPrefetch(videoId);
+		if (known === false || adFreePreferred) scheduleBrowserPrefetch(videoId);
 	}
 
 	function scheduleDebouncedPrefetch(role: 'current' | 'next', videoId: string) {
@@ -1239,7 +1243,11 @@
 			trackedNowPlayingId = currentId;
 			if (!embeddableByVideo.has(currentId)) void checkEmbeddableFor(currentId);
 		}
-		if (currentId && embeddableByVideo.get(currentId) === false) {
+		const adFreePreferred = next.settings.ad_free === true;
+		if (
+			currentId &&
+			(adFreePreferred || embeddableByVideo.get(currentId) === false)
+		) {
 			scheduleDebouncedPrefetch('current', currentId);
 		} else {
 			clearPrefetchTimer('current');
@@ -1247,7 +1255,7 @@
 		const nextItem = next.queue[0];
 		if (nextItem) {
 			const nextKnown = nextItem.embeddable ?? embeddableByVideo.get(nextItem.video_id);
-			if (nextKnown === true) {
+			if (!adFreePreferred && nextKnown === true) {
 				clearPrefetchTimer('next');
 			} else {
 				scheduleDebouncedPrefetch('next', nextItem.video_id);

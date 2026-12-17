@@ -322,6 +322,34 @@
 		await runCommand({ command: 'set_lock', locked: !room.settings.joins_locked });
 	}
 
+	async function toggleAdFree() {
+		if (!room) return;
+		await runCommand({ command: 'set_ad_free', ad_free: !room.settings.ad_free });
+	}
+
+	const songLimitOptions = Array.from({ length: 10 }, (_, index) => index + 1);
+	const turnSizeOptions = Array.from({ length: 5 }, (_, index) => index + 1);
+
+	async function onSongLimitChange(event: Event) {
+		const select = event.currentTarget as HTMLSelectElement;
+		await runCommand({ command: 'set_song_limit', guest_song_limit: Number(select.value) });
+		select.value = String(room?.settings.guest_song_limit ?? 4);
+	}
+
+	async function onSongsPerTurnChange(event: Event) {
+		const select = event.currentTarget as HTMLSelectElement;
+		await runCommand({ command: 'set_songs_per_turn', songs_per_turn: Number(select.value) });
+		select.value = String(room?.settings.songs_per_turn ?? 2);
+	}
+
+	async function toggleFirstCome() {
+		if (!room) return;
+		await runCommand({
+			command: 'set_first_come_first_served',
+			first_come_first_served: !room.settings.first_come_first_served
+		});
+	}
+
 	function askConfirm(
 		title: string,
 		message: string,
@@ -776,6 +804,20 @@
 								disabled={busy}
 							></button>
 						</div>
+						<div class="toggle-row">
+							<div>
+								<div class="strong small">Prefer ad-free</div>
+								<div class="tiny muted">Use direct playback first; falls back to YouTube if needed</div>
+							</div>
+							<button
+								class="switch"
+								class:on={room?.settings.ad_free}
+								aria-label="Toggle ad-free playback preference"
+								aria-pressed={!!room?.settings.ad_free}
+								onclick={toggleAdFree}
+								disabled={busy}
+							></button>
+						</div>
 						<button class="btn btn-danger btn-small icon-label" onclick={endRoom} disabled={busy}>
 							<Icon name="stop" size={14} /> End room
 						</button>
@@ -854,6 +896,53 @@
 						>
 							<Icon name="trash" size={14} /> Clear guest sessions
 						</button>
+					</section>
+					<section class="card stack">
+						<div class="card-title"><span class="row"><Icon name="users" size={16} /> Queue rules</span></div>
+						<div class="toggle-row">
+							<div>
+								<div class="strong small">First come, first served</div>
+								<div class="tiny muted">No per-guest limit; play songs in the order added</div>
+							</div>
+							<button
+								class="switch"
+								class:on={room?.settings.first_come_first_served}
+								aria-label="Toggle first come, first served"
+								aria-pressed={!!room?.settings.first_come_first_served}
+								onclick={toggleFirstCome}
+								disabled={busy}
+							></button>
+						</div>
+						{#if !room?.settings.first_come_first_served}
+							<div class="queue-rule-row">
+								<label class="strong small" for="host-guest-limit">Songs per guest</label>
+								<select
+									id="host-guest-limit"
+									class="input queue-rule-select"
+									value={String(room?.settings.guest_song_limit ?? 4)}
+									onchange={onSongLimitChange}
+									disabled={busy}
+								>
+									{#each songLimitOptions as option (option)}
+										<option value={String(option)}>{option}</option>
+									{/each}
+								</select>
+							</div>
+							<div class="queue-rule-row">
+								<label class="strong small" for="host-turn-size">Songs per turn</label>
+								<select
+									id="host-turn-size"
+									class="input queue-rule-select"
+									value={String(room?.settings.songs_per_turn ?? 2)}
+									onchange={onSongsPerTurnChange}
+									disabled={busy}
+								>
+									{#each turnSizeOptions as option (option)}
+										<option value={String(option)}>{option}</option>
+									{/each}
+								</select>
+							</div>
+						{/if}
 					</section>
 				</div>
 				<div class="stack">
@@ -1088,6 +1177,20 @@
 
 	.pin-copy:hover {
 		background: rgba(49, 217, 245, 0.14);
+	}
+
+	.queue-rule-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+	}
+
+	.queue-rule-select {
+		width: 5.25rem;
+		min-height: 2.4rem;
+		padding: 0.45rem 0.6rem;
+		flex: 0 0 auto;
 	}
 
 	@media (max-width: 560px) {

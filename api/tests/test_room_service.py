@@ -10,7 +10,7 @@ from app.room_service import (
     INTRO_SECONDS,
     NEXT_SECONDS,
     MAX_GUESTS,
-    MAX_SONGS_PER_GUEST,
+    DEFAULT_SONGS_PER_GUEST,
     RoomService,
 )
 from app.search import FakeSearchProvider
@@ -155,21 +155,80 @@ def test_shuffle_override_is_one_time():
     assert owners == [a.id, a.id, b.id, b.id, HOST_OWNER_ID, b.id]
 
 
-def test_guest_quota_and_unknown_video():
+def test_guest_quota_counts_playing_song_and_unknown_video():
     service, _ = make_service()
     room = service.create_room()
     a = join(service, room, "A")
-    for i in range(MAX_SONGS_PER_GUEST + 1):
+    # The first song moves straight to now_playing, so 1 playing + 3 queued
+    # reaches the 4-song active limit.
+    for i in range(DEFAULT_SONGS_PER_GUEST):
         search_and_add(service, room, a, f"q{i}")
+    assert room.now_playing is not None
+    assert room.now_playing.owner_guest_id == a.id
+    assert len(room.queue) == DEFAULT_SONGS_PER_GUEST - 1
     with pytest.raises(RoomError) as exc:
         page = asyncio.run(service.guest_search(room, a, "q9", None))
         service.add_song(room, a, page.results[0].video_id)
     assert exc.value.code == 409
+    assert exc.value.message == f"You already have {DEFAULT_SONGS_PER_GUEST} songs"
 
     other = join(service, room, "Other")
     with pytest.raises(RoomError) as exc:
         service.add_song(room, other, "dQw4w9WgXcQ")
     assert exc.value.code == 400
+
+
+def test_custom_queue_limits_first_come_and_bounds():
+    service, _ = make_service()
+    room = service.create_room()
+    a = join(service, room, "A")
+    b = join(service, room, "B")
+
+    with pytest.raises(RoomError) as exc:
+        service.handle_host_command(room, HostCommand(command="set_song_limit", guest_song_limit=0))
+    assert exc.value.code == 400
+    with pytest.raises(RoomError) as exc:
+        service.handle_host_command(room, HostCommand(command="set_song_limit", guest_song_limit=11))
+    assert exc.value.code == 400
+    with pytest.raises(RoomError) as exc:
+        service.handle_host_command(room, HostCommand(command="set_songs_per_turn", songs_per_turn=0))
+    assert exc.value.code == 400
+    with pytest.raises(RoomError) as exc:
+        service.handle_host_command(room, HostCommand(command="set_songs_per_turn", songs_per_turn=6))
+    assert exc.value.code == 400
+
+    service.handle_host_command(room, HostCommand(command="set_song_limit", guest_song_limit=2))
+    service.handle_host_command(room, HostCommand(command="set_songs_per_turn", songs_per_turn=1))
+    assert room.settings.guest_song_limit == 2
+    assert room.settings.songs_per_turn == 1
+    for i in range(2):
+        search_and_add(service, room, a, f"a{i}")
+    # 1 playing + 2 queued would exceed the custom 2-song limit.
+    with pytest.raises(RoomError) as exc:
+        page = asyncio.run(service.guest_search(room, a, "extra", None))
+        service.add_song(room, a, page.results[0].video_id)
+    assert exc.value.message == "You already have 2 songs"
+    for i in range(2):
+        search_and_add(service, room, b, f"b{i}")
+    assert [s.title for s in room.queue] == [
+        "a1 Karaoke #1",
+        "b0 Karaoke #1",
+        "b1 Karaoke #1",
+    ]
+
+    # First come, first served removes the per-guest cap and uses FIFO order.
+    service.handle_host_command(
+        room, HostCommand(command="set_first_come_first_served", first_come_first_served=True)
+    )
+    search_and_add(service, room, a, "a2")
+    search_and_add(service, room, a, "a3")
+    assert [s.title for s in room.queue] == [
+        "a1 Karaoke #1",
+        "b0 Karaoke #1",
+        "b1 Karaoke #1",
+        "a2 Karaoke #1",
+        "a3 Karaoke #1",
+    ]
 
 
 def test_phase_lifecycle_and_player_events():
@@ -336,6 +395,11 @@ def test_guest_permissions_leave_lock_and_capacity():
         service.join_guest(room, "Late")
     assert exc.value.code == 403
     service.handle_host_command(room, HostCommand(command="set_lock", locked=False))
+    assert room.settings.ad_free is False
+    service.handle_host_command(room, HostCommand(command="set_ad_free", ad_free=True))
+    assert room.settings.ad_free is True
+    service.handle_host_command(room, HostCommand(command="set_ad_free", ad_free=False))
+    assert room.settings.ad_free is False
 
     service.leave_guest(room, b)
     assert b.token not in room.guests

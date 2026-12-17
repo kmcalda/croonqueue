@@ -4,6 +4,10 @@ from pydantic import BaseModel, Field
 class RoomSettings(BaseModel):
     qr_visible: bool = True
     joins_locked: bool = False
+    ad_free: bool = False
+    guest_song_limit: int = 4
+    songs_per_turn: int = 2
+    first_come_first_served: bool = False
 
 
 class GuestInfo(BaseModel):
@@ -101,6 +105,10 @@ class HostCommand(BaseModel):
     visible: bool | None = None
     locked: bool | None = None
     paused: bool | None = None
+    ad_free: bool | None = None
+    guest_song_limit: int | None = None
+    songs_per_turn: int | None = None
+    first_come_first_served: bool | None = None
 
 
 class HostState(BaseModel):

@@ -30,7 +30,12 @@ from .search import (
 )
 
 MAX_GUESTS = 20
-MAX_SONGS_PER_GUEST = 4
+MIN_SONGS_PER_GUEST = 1
+DEFAULT_SONGS_PER_GUEST = 4
+MAX_SONGS_PER_GUEST = 10
+MIN_SONGS_PER_TURN = 1
+DEFAULT_SONGS_PER_TURN = 2
+MAX_SONGS_PER_TURN = 5
 MAX_QUEUE = 100
 INTRO_SECONDS = 10
 NEXT_SECONDS = 5
@@ -479,8 +484,19 @@ class RoomService:
 
     # -------------------------------------------------------------------- queue
     def add_song(self, room: Room, guest: Guest, video_id: str) -> Song:
-        if sum(1 for song in room.queue if song.owner_guest_id == guest.id) >= MAX_SONGS_PER_GUEST:
-            raise RoomError(f"You already have {MAX_SONGS_PER_GUEST} songs in the queue", 409)
+        if not room.settings.first_come_first_served:
+            limit = room.settings.guest_song_limit
+            active_songs = sum(
+                1 for song in room.queue if song.owner_guest_id == guest.id
+            )
+            if (
+                room.now_playing is not None
+                and room.now_playing.owner_guest_id == guest.id
+            ):
+                active_songs += 1
+            if active_songs >= limit:
+                unit = "song" if limit == 1 else "songs"
+                raise RoomError(f"You already have {limit} {unit}", 409)
         return self._add_song_for(room, guest.id, guest.name, video_id)
 
     def host_add_song(self, room: Room, video_id: str) -> Song:
@@ -550,6 +566,9 @@ class RoomService:
     def _resequence(self, room: Room) -> None:
         if room.rotation_locked or not room.queue:
             return
+        if room.settings.first_come_first_served:
+            room.queue = sorted(room.queue, key=lambda item: item.added_order)
+            return
         owners: list[str] = []
         groups: dict[str, list[Song]] = {}
         for song in sorted(room.queue, key=lambda item: item.added_order):
@@ -558,9 +577,10 @@ class RoomService:
                 owners.append(song.owner_guest_id)
             groups[song.owner_guest_id].append(song)
         resequenced: list[Song] = []
+        per_turn = room.settings.songs_per_turn
         while any(groups[owner] for owner in owners):
             for owner in owners:
-                for _ in range(2):
+                for _ in range(per_turn):
                     if groups[owner]:
                         resequenced.append(groups[owner].pop(0))
         room.queue = resequenced
@@ -790,6 +810,42 @@ class RoomService:
             if command.locked is None:
                 raise RoomError("Missing lock value", 400)
             room.settings.joins_locked = command.locked
+            room.dirty = True
+        elif name == "set_ad_free":
+            if command.ad_free is None:
+                raise RoomError("Missing ad-free value", 400)
+            room.settings.ad_free = command.ad_free
+            room.dirty = True
+        elif name == "set_song_limit":
+            if command.guest_song_limit is None:
+                raise RoomError("Missing song limit value", 400)
+            limit = int(command.guest_song_limit)
+            if not MIN_SONGS_PER_GUEST <= limit <= MAX_SONGS_PER_GUEST:
+                raise RoomError(
+                    f"Songs per guest must be between {MIN_SONGS_PER_GUEST} and {MAX_SONGS_PER_GUEST}",
+                    400,
+                )
+            room.settings.guest_song_limit = limit
+            room.dirty = True
+        elif name == "set_songs_per_turn":
+            if command.songs_per_turn is None:
+                raise RoomError("Missing songs-per-turn value", 400)
+            per_turn = int(command.songs_per_turn)
+            if not MIN_SONGS_PER_TURN <= per_turn <= MAX_SONGS_PER_TURN:
+                raise RoomError(
+                    f"Songs per turn must be between {MIN_SONGS_PER_TURN} and {MAX_SONGS_PER_TURN}",
+                    400,
+                )
+            room.settings.songs_per_turn = per_turn
+            room.rotation_locked = False
+            self._resequence(room)
+            room.dirty = True
+        elif name == "set_first_come_first_served":
+            if command.first_come_first_served is None:
+                raise RoomError("Missing first-come value", 400)
+            room.settings.first_come_first_served = command.first_come_first_served
+            room.rotation_locked = False
+            self._resequence(room)
             room.dirty = True
         elif name == "clear_guests":
             self.host_clear_guests(room)

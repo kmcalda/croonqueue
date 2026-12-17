@@ -269,7 +269,7 @@ def create_app(
         try:
             value = await app.state.embeddable_checker.check(video_id)
             service.set_embeddable(room, video_id, value)
-            if value is not False:
+            if not room.settings.ad_free and value is not False:
                 return
             if not prefetch_relevant(room, video_id):
                 return
