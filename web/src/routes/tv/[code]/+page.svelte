@@ -38,6 +38,10 @@
 	let fatal = $state('');
 	let status = $state<SocketStatus>('connecting');
 	let soundUnlocked = $state(false);
+	let tvMuted = $state(false);
+	let pendingMuteValue: boolean | null = null;
+	let pendingMuteUntil = 0;
+	let muteRequestToken = 0;
 	let localNotice = $state('');
 	let copiedCode = $state(false);
 	let playerReady = $state(false);
@@ -263,6 +267,7 @@
 				publicRelayEnabled = state.public_relay !== false;
 				iframeFirst = state.iframe_first === true;
 				room = state.room;
+				syncMuteFromServer(Boolean(state.room.muted), false);
 				currentPhase = state.room.phase;
 				syncDisplayClock(state.room);
 				maybeSchedulePrefetch(state.room);
@@ -298,7 +303,7 @@
 
 		window.addEventListener('pointermove', revealHud);
 		window.addEventListener('pointerdown', revealHud);
-		window.addEventListener('keydown', revealHud);
+		window.addEventListener('keydown', handleWindowKeydown);
 		window.addEventListener('pagehide', pauseTvOnLeave);
 		document.addEventListener('fullscreenchange', syncFullscreen);
 		document.addEventListener('webkitfullscreenchange', syncFullscreen);
@@ -326,7 +331,7 @@
 			clearHudTimer();
 			window.removeEventListener('pointermove', revealHud);
 			window.removeEventListener('pointerdown', revealHud);
-			window.removeEventListener('keydown', revealHud);
+			window.removeEventListener('keydown', handleWindowKeydown);
 			window.removeEventListener('pagehide', pauseTvOnLeave);
 			document.removeEventListener('fullscreenchange', syncFullscreen);
 			document.removeEventListener('webkitfullscreenchange', syncFullscreen);
@@ -418,6 +423,100 @@
 		if (!showPlayback) return;
 		hudVisible = true;
 		scheduleHudHide();
+	}
+
+	function applyMuteState() {
+		if (directPlayer) directPlayer.setMuted(tvMuted);
+		if (player && playerReady) {
+			try {
+				if (tvMuted) player.mute();
+				else player.unMute();
+			} catch {
+				// ignore
+			}
+		}
+	}
+
+	function syncMuteFromServer(serverMuted: boolean, hadRoom: boolean) {
+		if (pendingMuteValue !== null) {
+			if (serverMuted === pendingMuteValue) {
+				pendingMuteValue = null;
+			} else if (Date.now() < pendingMuteUntil) {
+				return;
+			} else {
+				pendingMuteValue = null;
+			}
+		}
+		if (serverMuted === tvMuted) return;
+		tvMuted = serverMuted;
+		applyMuteState();
+		if (hadRoom) {
+			showLocalNotice(tvMuted ? 'Muted' : 'Sound on', 1600);
+		}
+	}
+
+	async function toggleMute() {
+		if (!room || fatal) return;
+		const next = !tvMuted;
+		tvMuted = next;
+		applyMuteState();
+		if (next) {
+			showLocalNotice('Muted', 1600);
+		} else {
+			showLocalNotice(soundUnlocked ? 'Sound on' : 'Sound on — tap to enable sound', 1600);
+		}
+		if (!hostPin) return;
+		const token = ++muteRequestToken;
+		pendingMuteValue = next;
+		pendingMuteUntil = Date.now() + 2500;
+		try {
+			await api.hostCommand(code, hostPin, { command: 'set_muted', muted: next });
+			if (token === muteRequestToken) pendingMuteValue = null;
+		} catch (err) {
+			if (token !== muteRequestToken) return;
+			pendingMuteValue = null;
+			tvMuted = !next;
+			applyMuteState();
+			showLocalNotice(err instanceof Error ? err.message : 'Could not update mute', 3000);
+		}
+	}
+
+	function handleWindowKeydown(event: KeyboardEvent) {
+		revealHud();
+		if (event.defaultPrevented || event.repeat) return;
+		if (event.metaKey || event.ctrlKey || event.altKey) return;
+		if (roomMenuDialog?.open || endConfirmOpen) return;
+		const target = event.target;
+		if (target instanceof HTMLElement) {
+			if (target.isContentEditable) return;
+			const tag = target.tagName;
+			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+		}
+		if (event.code === 'Space' || event.key === ' ') {
+			if (!room || !showPlayback) return;
+			event.preventDefault();
+			if (!hostPin || tvBusy) return;
+			void runPlayerCommand(room.playback === 'PAUSED' ? 'play' : 'pause');
+			return;
+		}
+		const key = event.key.toLowerCase();
+		if (key === 's') {
+			if (!room || !showPlayback) return;
+			event.preventDefault();
+			void runPlayerCommand('skip');
+			return;
+		}
+		if (key === 'f') {
+			if (fatal) return;
+			event.preventDefault();
+			void toggleFullscreen();
+			return;
+		}
+		if (key === 'm') {
+			if (!room || fatal) return;
+			event.preventDefault();
+			void toggleMute();
+		}
 	}
 
 	function openRoomMenu() {
@@ -530,6 +629,7 @@
 			onEnded: handleDirectEnded,
 			onError: handleDirectError
 		});
+		directPlayer.setMuted(tvMuted);
 	}
 
 	async function initPlayer() {
@@ -556,6 +656,7 @@
 				events: {
 					onReady: () => {
 						playerReady = true;
+						applyMuteState();
 						if (pendingIframePlay) {
 							const request = pendingIframePlay;
 							pendingIframePlay = null;
@@ -586,7 +687,9 @@
 		if (message.type === 'snapshot' && message.room) {
 			const next = message.room;
 			const previousPhase = currentPhase;
+			const hadRoom = room !== null;
 			room = next;
+			syncMuteFromServer(Boolean(next.muted), hadRoom);
 			currentPhase = next.phase;
 			syncDisplayClock(next);
 			maybeSchedulePrefetch(next);
@@ -862,6 +965,7 @@
 				// ignore
 			}
 		}
+		applyMuteState();
 		startProgress();
 	}
 
@@ -1428,10 +1532,10 @@
 		fallbackToIframe(videoId, positionMs, false);
 	}
 
-	function showLocalNotice(message: string) {
+	function showLocalNotice(message: string, durationMs = 6000) {
 		localNotice = message;
 		if (localNoticeTimer) clearTimeout(localNoticeTimer);
-		localNoticeTimer = setTimeout(() => (localNotice = ''), 6000);
+		localNoticeTimer = setTimeout(() => (localNotice = ''), durationMs);
 	}
 
 	function pushActivity(message: WsMessage) {
@@ -1967,6 +2071,17 @@
 
 	{#if !fatal}
 		<div class="tv-corner-actions">
+			<button
+				type="button"
+				class="tv-icon-btn"
+				class:is-muted={tvMuted}
+				onclick={toggleMute}
+				aria-label={tvMuted ? 'Unmute' : 'Mute'}
+				aria-pressed={tvMuted}
+				title={tvMuted ? 'Unmute (M)' : 'Mute (M)'}
+			>
+				<Icon name={tvMuted ? 'volume-off' : 'volume'} size={18} />
+			</button>
 			<button
 				type="button"
 				class="tv-icon-btn"

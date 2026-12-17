@@ -32,6 +32,7 @@ export interface RoomSnapshot {
 	now_playing: QueueItem | null;
 	queue: QueueItem[];
 	settings: RoomSettings;
+	muted?: boolean;
 	guest_count: number;
 	max_guests: number;
 	guests?: GuestInfo[] | null;
@@ -152,6 +153,7 @@ export type HostCommandName =
 	| 'set_song_limit'
 	| 'set_songs_per_turn'
 	| 'set_first_come_first_served'
+	| 'set_muted'
 	| 'clear_guests'
 	| 'pause_countdown';
 
@@ -166,6 +168,7 @@ export interface HostCommand {
 	guest_song_limit?: number | null;
 	songs_per_turn?: number | null;
 	first_come_first_served?: boolean | null;
+	muted?: boolean | null;
 }
 
 export interface ActivityEvent {

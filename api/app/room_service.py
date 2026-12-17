@@ -111,6 +111,7 @@ class Room:
     queue: list[Song] = field(default_factory=list)
     phase: str = "IDLE"
     playback: str = "IDLE"
+    muted: bool = False
     playback_position_ms: int = 0
     playback_duration_ms: int = 0
     playback_error: str | None = None
@@ -259,6 +260,7 @@ class RoomService:
             now_playing=now_playing,
             queue=queue_items,
             settings=room.settings.model_copy(deep=True),
+            muted=room.muted,
             guest_count=len(room.guests),
             max_guests=MAX_GUESTS,
             guests=guests,
@@ -846,6 +848,11 @@ class RoomService:
             room.settings.first_come_first_served = command.first_come_first_served
             room.rotation_locked = False
             self._resequence(room)
+            room.dirty = True
+        elif name == "set_muted":
+            if command.muted is None:
+                raise RoomError("Missing mute value", 400)
+            room.muted = command.muted
             room.dirty = True
         elif name == "clear_guests":
             self.host_clear_guests(room)

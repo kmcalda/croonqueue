@@ -109,6 +109,28 @@ def test_health_and_room_lifecycle(client: TestClient):
     locked_join = client.post(f"/api/rooms/{code}/join", json={"name": "Bob"})
     assert locked_join.status_code == 403
 
+    assert created["room"]["muted"] is False
+    missing_mute = client.post(
+        f"/api/rooms/{code}/host/command",
+        json={"command": "set_muted"},
+        headers={"X-Host-Pin": pin},
+    )
+    assert missing_mute.status_code == 400
+    mute = client.post(
+        f"/api/rooms/{code}/host/command",
+        json={"command": "set_muted", "muted": True},
+        headers={"X-Host-Pin": pin},
+    )
+    assert mute.status_code == 200
+    assert mute.json()["muted"] is True
+    unmute = client.post(
+        f"/api/rooms/{code}/host/command",
+        json={"command": "set_muted", "muted": False},
+        headers={"X-Host-Pin": pin},
+    )
+    assert unmute.status_code == 200
+    assert unmute.json()["muted"] is False
+
     # TV state requires the TV token.
     assert client.get(f"/api/rooms/{code}/tv/state").status_code == 401
     tv_state = client.get(

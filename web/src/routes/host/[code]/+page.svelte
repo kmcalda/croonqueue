@@ -327,6 +327,11 @@
 		await runCommand({ command: 'set_ad_free', ad_free: !room.settings.ad_free });
 	}
 
+	async function toggleMute() {
+		if (!room) return;
+		await runCommand({ command: 'set_muted', muted: !room.muted });
+	}
+
 	const songLimitOptions = Array.from({ length: 10 }, (_, index) => index + 1);
 	const turnSizeOptions = Array.from({ length: 5 }, (_, index) => index + 1);
 
@@ -702,6 +707,16 @@
 							</button>
 						</div>
 						<div class="control-grid secondary-controls">
+							<button
+								class="btn btn-small"
+								class:is-muted={room?.muted}
+								onclick={toggleMute}
+								disabled={busy || !room}
+								aria-pressed={!!room?.muted}
+							>
+								<Icon name={room?.muted ? 'volume-off' : 'volume'} size={15} />
+								{room?.muted ? 'Unmute TV' : 'Mute TV'}
+							</button>
 							<button
 								class="btn btn-small"
 								onclick={() =>
@@ -1184,6 +1199,12 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 1rem;
+	}
+
+	.secondary-controls .btn.is-muted {
+		border-color: rgba(251, 113, 133, 0.5);
+		background: rgba(251, 113, 133, 0.14);
+		color: #fda4af;
 	}
 
 	.queue-rule-select {

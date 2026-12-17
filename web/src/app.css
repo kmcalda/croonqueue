@@ -2841,6 +2841,14 @@ body::before {
 	transform: translateY(-1px);
 }
 
+.tv-icon-btn.is-muted {
+	border-color: rgba(251, 113, 133, 0.5);
+	background:
+		linear-gradient(145deg, rgba(251, 113, 133, 0.18), rgba(251, 113, 133, 0.05)),
+		rgba(35, 6, 18, 0.82);
+	color: #fda4af;
+}
+
 .tv-topbar .tv-now-meta {
 	min-width: 0;
 	max-width: 58vw;

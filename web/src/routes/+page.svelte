@@ -64,6 +64,48 @@
 	let pendingConfirm = $state<PendingConfirm | null>(null);
 
 	onMount(() => {
+		const onKeydown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented || event.repeat) return;
+			if (event.metaKey || event.ctrlKey || event.altKey) return;
+			if (event.key.toLowerCase() !== 'f') return;
+			if (confirmOpen) return;
+			const target = event.target;
+			if (target instanceof HTMLElement) {
+				if (target.isContentEditable) return;
+				const tag = target.tagName;
+				if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+			}
+			event.preventDefault();
+			void toggleFullscreen();
+		};
+		window.addEventListener('keydown', onKeydown);
+		return () => window.removeEventListener('keydown', onKeydown);
+	});
+
+	async function toggleFullscreen() {
+		const doc = document as Document & {
+			webkitFullscreenElement?: Element | null;
+			webkitExitFullscreen?: () => Promise<void> | void;
+		};
+		const root = document.documentElement as HTMLElement & {
+			webkitRequestFullscreen?: () => Promise<void> | void;
+		};
+		try {
+			const active = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+			if (active) {
+				if (document.exitFullscreen) await document.exitFullscreen();
+				else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+			} else if (document.documentElement.requestFullscreen) {
+				await document.documentElement.requestFullscreen();
+			} else if (root.webkitRequestFullscreen) {
+				await root.webkitRequestFullscreen();
+			}
+		} catch {
+			// Ignore rejected fullscreen requests (e.g. browser gesture policy).
+		}
+	}
+
+	onMount(() => {
 		let cancelled = false;
 		const tvSessions = listTvSessions();
 		const guestSessions = listGuestSessions();

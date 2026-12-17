@@ -125,6 +125,9 @@
 	{:else if name === 'volume'}
 		<path d="M11 5 6 9H3v6h3l5 4z" />
 		<path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+	{:else if name === 'volume-off'}
+		<path d="M11 5 6 9H3v6h3l5 4z" />
+		<path d="m16 9 5 5M21 9l-5 5" />
 	{:else if name === 'settings'}
 		<circle cx="12" cy="12" r="3" />
 		<path

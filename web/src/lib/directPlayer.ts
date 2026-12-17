@@ -43,6 +43,7 @@ export class DirectPlayer {
 	private audioBlocked = false;
 	private errorFired = false;
 	private muxed = false;
+	private muted = false;
 	private syncTimer: number | null = null;
 	private videoWaiting = false;
 	private videoSeeking = false;
@@ -209,9 +210,10 @@ export class DirectPlayer {
 			// ignore
 		}
 		if (this.muxed) {
-			this.video.muted = false;
-			this.video.defaultMuted = false;
-			this.video.removeAttribute('muted');
+			this.video.muted = this.muted;
+			this.video.defaultMuted = this.muted;
+			if (this.muted) this.video.setAttribute('muted', '');
+			else this.video.removeAttribute('muted');
 			this.video.src = streams.video.url;
 			this.audio.removeAttribute('src');
 			this.video.load();
@@ -225,6 +227,7 @@ export class DirectPlayer {
 			this.video.load();
 			this.audio.load();
 		}
+		this.applyMuteState();
 		this.callbacks.onState('LOADING');
 	}
 
@@ -257,12 +260,41 @@ export class DirectPlayer {
 		this.callbacks.onState('PAUSED');
 	}
 
+	setMuted(muted: boolean): void {
+		this.muted = muted;
+		this.applyMuteState();
+	}
+
+	toggleMuted(): boolean {
+		this.setMuted(!this.muted);
+		return this.muted;
+	}
+
+	isMuted(): boolean {
+		return this.muted;
+	}
+
+	private applyMuteState(): void {
+		if (this.muxed) {
+			this.video.muted = this.muted;
+			this.video.defaultMuted = this.muted;
+			if (this.muted) this.video.setAttribute('muted', '');
+			else this.video.removeAttribute('muted');
+			return;
+		}
+		this.video.muted = true;
+		this.video.defaultMuted = true;
+		this.video.setAttribute('muted', '');
+		this.audio.muted = this.muted;
+	}
+
 	unlock(): void {
 		if (!this.videoId || this.paused) return;
 		if (this.muxed) {
-			this.video.muted = false;
-			this.video.defaultMuted = false;
-			this.video.removeAttribute('muted');
+			this.video.muted = this.muted;
+			this.video.defaultMuted = this.muted;
+			if (this.muted) this.video.setAttribute('muted', '');
+			else this.video.removeAttribute('muted');
 			this.video
 				.play()
 				.then(() => {

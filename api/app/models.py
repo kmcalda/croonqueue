@@ -35,6 +35,7 @@ class RoomSnapshot(BaseModel):
     now_playing: QueueItem | None = None
     queue: list[QueueItem] = Field(default_factory=list)
     settings: RoomSettings = Field(default_factory=RoomSettings)
+    muted: bool = False
     guest_count: int = 0
     max_guests: int = 20
     guests: list[GuestInfo] | None = None
@@ -109,6 +110,7 @@ class HostCommand(BaseModel):
     guest_song_limit: int | None = None
     songs_per_turn: int | None = None
     first_come_first_served: bool | None = None
+    muted: bool | None = None
 
 
 class HostState(BaseModel):
