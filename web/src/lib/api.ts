@@ -1,4 +1,7 @@
 import type {
+	AdminMe,
+	AdminOverview,
+	AdminRoomDetail,
 	CreateRoomResponse,
 	DirectStreamsResponse,
 	EmbeddableResponse,
@@ -328,4 +331,44 @@ export function hostCommand(
 export function wsUrl(path: string): string {
 	const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 	return `${scheme}//${window.location.host}${path}`;
+}
+
+export function adminMe(): Promise<AdminMe> {
+	return request<AdminMe>('/api/admin/me');
+}
+
+export function adminLogout(): Promise<void> {
+	return request<void>('/api/admin/auth/logout', { method: 'POST' });
+}
+
+export function adminOverview(): Promise<AdminOverview> {
+	return request<AdminOverview>('/api/admin/overview');
+}
+
+export function adminRoom(code: string): Promise<AdminRoomDetail> {
+	return request<AdminRoomDetail>(`/api/admin/rooms/${encodeURIComponent(code)}`);
+}
+
+export function adminCommand(code: string, command: HostCommand): Promise<AdminRoomDetail> {
+	return request<AdminRoomDetail>(`/api/admin/rooms/${encodeURIComponent(code)}/command`, {
+		method: 'POST',
+		body: JSON.stringify(command)
+	});
+}
+
+export function adminKickGuest(code: string, guestId: string): Promise<AdminRoomDetail> {
+	return request<AdminRoomDetail>(
+		`/api/admin/rooms/${encodeURIComponent(code)}/guests/${encodeURIComponent(guestId)}`,
+		{ method: 'DELETE' }
+	);
+}
+
+export function adminKickHost(code: string): Promise<AdminRoomDetail> {
+	return request<AdminRoomDetail>(`/api/admin/rooms/${encodeURIComponent(code)}/host`, {
+		method: 'DELETE'
+	});
+}
+
+export function adminEndRoom(code: string): Promise<void> {
+	return request<void>(`/api/admin/rooms/${encodeURIComponent(code)}`, { method: 'DELETE' });
 }

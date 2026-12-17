@@ -59,7 +59,9 @@ class RoomSnapshot(BaseModel):
     guest_count: int = 0
     max_guests: int = 20
     guests: list[GuestInfo] | None = None
+    host_pin: str | None = None
     tv_connected: bool = False
+    host_connected: bool = False
     can_skip: bool = False
     playback: str | None = None
     playback_position_ms: int = 0
@@ -138,6 +140,7 @@ class HostState(BaseModel):
     host_pin: str
     join_url: str
     tv_connected: bool = False
+    host_connected: bool = False
     direct_playback: bool = True
     browser_resolver: bool = True
     public_relay: bool = True

@@ -74,6 +74,7 @@
 		resume: boolean;
 		paused: boolean;
 	} | null = null;
+	let captionsSuppressedVideoId: string | null = null;
 	let directPlayer: DirectPlayer | null = null;
 	let currentVideoId: string | null = null;
 	let loadedIframeVideoId: string | null = null;
@@ -437,6 +438,27 @@
 		}
 	}
 
+	function suppressIframeCaptions(force = false) {
+		if (!player || !playerReady) return;
+		if (!force && currentVideoId && captionsSuppressedVideoId === currentVideoId) return;
+		if (currentVideoId) captionsSuppressedVideoId = currentVideoId;
+		try {
+			if (typeof player.setOption === 'function') {
+				player.setOption('captions', 'track', {});
+			}
+		} catch {
+			// ignore
+		}
+		try {
+			if (typeof player.unloadModule === 'function') {
+				player.unloadModule('captions');
+				player.unloadModule('cc');
+			}
+		} catch {
+			// ignore
+		}
+	}
+
 	function syncMuteFromServer(serverMuted: boolean, hadRoom: boolean) {
 		if (pendingMuteValue !== null) {
 			if (serverMuted === pendingMuteValue) {
@@ -645,9 +667,11 @@
 				height: '100%',
 				playerVars: {
 					autoplay: 1,
+					cc_load_policy: 0,
 					controls: 0,
 					disablekb: 1,
 					fs: 0,
+					hl: 'en',
 					iv_load_policy: 3,
 					modestbranding: 1,
 					playsinline: 1,
@@ -657,6 +681,7 @@
 					onReady: () => {
 						playerReady = true;
 						applyMuteState();
+						suppressIframeCaptions(true);
 						if (pendingIframePlay) {
 							const request = pendingIframePlay;
 							pendingIframePlay = null;
@@ -669,6 +694,7 @@
 						}
 					},
 					onStateChange: (event: { data: number }) => onPlayerState(event.data),
+					onApiChange: () => suppressIframeCaptions(true),
 					onError: (event: { data: number }) => onPlayerError(event.data)
 				}
 			});
@@ -688,6 +714,7 @@
 			const next = message.room;
 			const previousPhase = currentPhase;
 			const hadRoom = room !== null;
+			if (typeof next.host_pin === 'string' && next.host_pin) hostPin = next.host_pin;
 			room = next;
 			syncMuteFromServer(Boolean(next.muted), hadRoom);
 			currentPhase = next.phase;
@@ -1043,6 +1070,7 @@
 			return;
 		}
 		if (state === 1) {
+			suppressIframeCaptions();
 			notePlaybackPlaying();
 			reportState('PLAYING');
 		} else if (state === 2) reportState('PAUSED');
@@ -2053,7 +2081,11 @@
 						<div class="small muted" style="word-break: break-all">{joinLink}</div>
 						<div class="row-wrap">
 							<span class="pill"><Icon name="users" size={14} /> {room.guest_count}/{room.max_guests} guests</span>
-							<span class="pill"><Icon name="lock" size={14} /> Host PIN <strong style="letter-spacing: 0.12em">{hostPin}</strong></span>
+							{#if room.host_connected}
+								<span class="pill green"><Icon name="lock" size={14} /> Host panel active</span>
+							{:else}
+								<span class="pill"><Icon name="lock" size={14} /> Host PIN <strong style="letter-spacing: 0.12em">{hostPin}</strong></span>
+							{/if}
 							{#if room.settings.joins_locked}
 								<span class="pill red"><Icon name="lock" size={13} /> Joins locked</span>
 							{/if}

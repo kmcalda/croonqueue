@@ -56,7 +56,9 @@ export interface RoomSnapshot {
 	guest_count: number;
 	max_guests: number;
 	guests?: GuestInfo[] | null;
+	host_pin?: string | null;
 	tv_connected: boolean;
+	host_connected?: boolean;
 	can_skip: boolean;
 	playback: string | null;
 	playback_position_ms: number;
@@ -189,6 +191,73 @@ export interface HostCommand {
 	songs_per_turn?: number | null;
 	first_come_first_served?: boolean | null;
 	muted?: boolean | null;
+}
+
+export interface AdminMe {
+	enabled: boolean;
+	authenticated: boolean;
+	login?: string | null;
+	github_id?: string | null;
+}
+
+export interface AdminIdentity {
+	login: string;
+	github_id?: string | null;
+}
+
+export interface AdminTotals {
+	rooms: number;
+	guests: number;
+	queued_songs: number;
+	hosts_connected: number;
+	tvs_connected: number;
+	guest_connections: number;
+}
+
+export interface AdminRoomSummary {
+	code: string;
+	created_at: number;
+	phase: string;
+	playback: string;
+	now_playing_title: string | null;
+	now_playing_singer: string | null;
+	queue_count: number;
+	guest_count: number;
+	max_guests: number;
+	muted: boolean;
+	tv_connected: boolean;
+	host_connected: boolean;
+	tv_connections: number;
+	host_connections: number;
+	guest_connections: number;
+	settings: RoomSettings;
+}
+
+export interface AdminOverview {
+	admin: AdminIdentity;
+	totals: AdminTotals;
+	rooms: AdminRoomSummary[];
+}
+
+export interface AdminGuest {
+	id: string;
+	name: string;
+	queued: number;
+	singing: boolean;
+	connected: boolean;
+}
+
+export interface AdminRoomDetail {
+	code: string;
+	created_at: number;
+	host_pin: string;
+	join_url: string;
+	connected: boolean;
+	tv_connected: boolean;
+	host_connected: boolean;
+	connections: { tv: number; host: number; guest: number };
+	guests: AdminGuest[];
+	room: RoomSnapshot;
 }
 
 export interface ActivityEvent {

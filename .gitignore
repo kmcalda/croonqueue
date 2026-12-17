@@ -12,4 +12,5 @@ web/build/
 # Local config
 .env
 .env.*
+!.env.example
 .DS_Store

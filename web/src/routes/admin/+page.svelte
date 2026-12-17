@@ -1,0 +1,1615 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import * as api from '#lib/api';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import Icon from '#lib/components/Icon.svelte';
+	import Marquee from '#lib/components/Marquee.svelte';
+	import { copyText, formatMs } from '#lib/format';
+	import type {
+		AdminMe,
+		AdminOverview,
+		AdminRoomDetail,
+		HostCommand
+	} from '#lib/types';
+
+	let me = $state<AdminMe | null>(null);
+	let overview = $state<AdminOverview | null>(null);
+	let detail = $state<AdminRoomDetail | null>(null);
+	let selectedCode = $state<string | null>(null);
+	let roomTab = $state<'room' | 'guests' | 'queue' | 'history'>('room');
+	let loading = $state(true);
+	let busy = $state(false);
+	let polling = $state(false);
+	let manualRefreshing = $state(false);
+	let error = $state('');
+	let authNotice = $state('');
+	let toast = $state('');
+	let copiedCode = $state(false);
+	let copiedPin = $state(false);
+	let copiedLink = $state(false);
+	let confirmOpen = $state(false);
+	let pendingConfirm = $state<{
+		title: string;
+		message: string;
+		confirmLabel: string;
+		action: () => void | Promise<void>;
+	} | null>(null);
+	let pollTimer: ReturnType<typeof setInterval> | null = null;
+	let toastTimer: ReturnType<typeof setTimeout> | null = null;
+	let lastOverviewJson = '';
+	let lastDetailJson = '';
+
+	const rooms = $derived(overview?.rooms ?? []);
+	const selectedSummary = $derived(rooms.find((item) => item.code === selectedCode) ?? null);
+	const activeDetail = $derived(
+		selectedCode && detail && detail.code === selectedCode ? detail : null
+	);
+	const roomProgressPercent = $derived(
+		activeDetail && activeDetail.room.playback_duration_ms > 0
+			? Math.min(
+					100,
+					Math.max(
+						0,
+						(activeDetail.room.playback_position_ms / activeDetail.room.playback_duration_ms) * 100
+					)
+				)
+			: 0
+	);
+	const adminQueueTurns = $derived.by(() => {
+		const room = activeDetail?.room;
+		const queue = room?.queue ?? [];
+		if (!queue.length) return [];
+		const turns = room?.rotation_turns?.length
+			? room.rotation_turns
+			: [{ singer: '', count: queue.length, song_ids: queue.map((item) => item.id) }];
+		const indexById = new Map(queue.map((item, index) => [item.id, index]));
+		const result: {
+			singer: string;
+			count: number;
+			items: { item: (typeof queue)[number]; index: number }[];
+		}[] = [];
+		for (const turn of turns) {
+			const items: { item: (typeof queue)[number]; index: number }[] = [];
+			for (const songId of turn.song_ids) {
+				const index = indexById.get(songId);
+				if (index !== undefined && index < 12) items.push({ item: queue[index], index });
+			}
+			if (items.length) result.push({ singer: turn.singer, count: turn.count, items });
+		}
+		return result;
+	});
+
+	onMount(() => {
+		const params = new URLSearchParams(window.location.search);
+		const urlError = params.get('error');
+		if (urlError === 'forbidden') {
+			authNotice = 'That GitHub account is not authorized for the super-admin panel.';
+			window.history.replaceState({}, '', '/admin');
+		} else if (urlError === 'github') {
+			authNotice = 'GitHub login was cancelled or failed.';
+			window.history.replaceState({}, '', '/admin');
+		}
+		const onVisibilityChange = () => {
+			if (document.visibilityState === 'visible' && me?.authenticated) {
+				void refreshAll(false);
+			}
+		};
+		document.addEventListener('visibilitychange', onVisibilityChange);
+		void init();
+		return () => {
+			document.removeEventListener('visibilitychange', onVisibilityChange);
+			stopPolling();
+			if (toastTimer) clearTimeout(toastTimer);
+		};
+	});
+
+	async function init() {
+		loading = true;
+		error = '';
+		try {
+			me = await api.adminMe();
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Could not check admin session';
+		} finally {
+			loading = false;
+		}
+		if (me?.authenticated) {
+			await refreshAll(true);
+			startPolling();
+		}
+	}
+
+	function startPolling() {
+		stopPolling();
+		pollTimer = setInterval(() => {
+			void refreshAll(false);
+		}, 3000);
+	}
+
+	function stopPolling() {
+		if (pollTimer) {
+			clearInterval(pollTimer);
+			pollTimer = null;
+		}
+	}
+
+	function applyOverview(next: AdminOverview) {
+		overview = next;
+		lastOverviewJson = JSON.stringify(next);
+	}
+
+	function applyDetail(next: AdminRoomDetail | null) {
+		detail = next;
+		lastDetailJson = next ? JSON.stringify(next) : '';
+	}
+
+	async function manualRefresh() {
+		if (manualRefreshing) return;
+		manualRefreshing = true;
+		try {
+			await refreshAll(true);
+		} finally {
+			manualRefreshing = false;
+		}
+	}
+
+	async function refreshAll(showErrors: boolean) {
+		if (polling || !me?.authenticated) return;
+		if (
+			!showErrors &&
+			(busy ||
+				confirmOpen ||
+				(typeof document !== 'undefined' && document.visibilityState !== 'visible'))
+		) {
+			return;
+		}
+		polling = true;
+		try {
+			const next = await api.adminOverview();
+			const nextJson = JSON.stringify(next);
+			if (nextJson !== lastOverviewJson) {
+				overview = next;
+				lastOverviewJson = nextJson;
+			}
+			if (selectedCode) {
+				if (next.rooms.some((item) => item.code === selectedCode)) {
+					const nextDetail = await api.adminRoom(selectedCode);
+					const detailJson = JSON.stringify(nextDetail);
+					if (detailJson !== lastDetailJson) {
+						detail = nextDetail;
+						lastDetailJson = detailJson;
+					}
+				} else {
+					selectedCode = null;
+					applyDetail(null);
+				}
+			}
+			if (showErrors) error = '';
+		} catch (err) {
+			if (err instanceof api.ApiError && err.status === 401) {
+				me = { ...(me ?? { enabled: true }), authenticated: false };
+				overview = null;
+				lastOverviewJson = '';
+				selectedCode = null;
+				roomTab = 'room';
+				applyDetail(null);
+				stopPolling();
+				authNotice = 'Admin session expired. Sign in with GitHub again.';
+			} else if (showErrors) {
+				error = err instanceof Error ? err.message : 'Could not load admin data';
+			}
+		} finally {
+			polling = false;
+		}
+	}
+
+	async function selectRoom(code: string) {
+		selectedCode = code;
+		roomTab = 'room';
+		error = '';
+		lastDetailJson = '';
+		try {
+			const next = await api.adminRoom(code);
+			applyDetail(next);
+			if (typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches) {
+				window.scrollTo({ top: 0 });
+			}
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Could not load room';
+		}
+	}
+
+	function closeDetail() {
+		selectedCode = null;
+		roomTab = 'room';
+		applyDetail(null);
+	}
+
+	function setRoomTab(tab: 'room' | 'guests' | 'queue' | 'history') {
+		roomTab = tab;
+		if (typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches) {
+			window.scrollTo({ top: 0 });
+		}
+	}
+
+	async function runCommand(command: HostCommand) {
+		if (!selectedCode || busy) return;
+		busy = true;
+		error = '';
+		try {
+			applyDetail(await api.adminCommand(selectedCode, command));
+			applyOverview(await api.adminOverview());
+			showToast(commandLabel(command));
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Admin command failed';
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function removeQueuedSong(itemId: string) {
+		if (!selectedCode || busy) return;
+		busy = true;
+		error = '';
+		try {
+			applyDetail(await api.adminCommand(selectedCode, { command: 'remove', item_id: itemId }));
+			applyOverview(await api.adminOverview());
+			showToast('Removed from queue');
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Could not remove song';
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function kickGuest(guestId: string, name: string) {
+		if (!selectedCode || busy) return;
+		busy = true;
+		error = '';
+		try {
+			applyDetail(await api.adminKickGuest(selectedCode, guestId));
+			applyOverview(await api.adminOverview());
+			showToast(`Kicked ${name}`);
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Could not kick guest';
+		} finally {
+			busy = false;
+		}
+	}
+
+	function askKickHost() {
+		if (!selectedCode) return;
+		const code = selectedCode;
+		pendingConfirm = {
+			title: `Kick host from room ${code}?`,
+			message:
+				'This disconnects the active host panel and generates a new host PIN. The TV updates automatically.',
+			confirmLabel: 'Kick host',
+			action: () => kickHost(code)
+		};
+		confirmOpen = true;
+	}
+
+	async function kickHost(code: string) {
+		busy = true;
+		error = '';
+		try {
+			const updated = await api.adminKickHost(code);
+			if (selectedCode === code) applyDetail(updated);
+			applyOverview(await api.adminOverview());
+			showToast(`Host kicked · new PIN ${updated.host_pin}`);
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Could not kick host';
+		} finally {
+			busy = false;
+		}
+	}
+
+	function askEndRoom() {
+		if (!selectedCode) return;
+		const code = selectedCode;
+		pendingConfirm = {
+			title: `End room ${code}?`,
+			message:
+				'This removes the room immediately and disconnects the TV, host panel, and all guests.',
+			confirmLabel: 'End room',
+			action: () => endRoom(code)
+		};
+		confirmOpen = true;
+	}
+
+	async function endRoom(code: string) {
+		busy = true;
+		error = '';
+		try {
+			await api.adminEndRoom(code);
+			if (selectedCode === code) {
+				selectedCode = null;
+				roomTab = 'room';
+				applyDetail(null);
+			}
+			applyOverview(await api.adminOverview());
+			showToast(`Ended room ${code}`);
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Could not end room';
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function logout() {
+		try {
+			await api.adminLogout();
+		} catch {
+			// ignore logout network failures
+		}
+		stopPolling();
+		me = { enabled: true, authenticated: false };
+		overview = null;
+		lastOverviewJson = '';
+		applyDetail(null);
+		selectedCode = null;
+		roomTab = 'room';
+		authNotice = '';
+		error = '';
+	}
+
+	function commandLabel(command: HostCommand): string {
+		switch (command.command) {
+			case 'play':
+				return 'Playback started';
+			case 'pause':
+				return 'Playback paused';
+			case 'skip':
+				return 'Skipped song';
+			case 'stop':
+				return 'Playback stopped';
+			case 'set_muted':
+				return command.muted ? 'TV muted' : 'TV unmuted';
+			case 'clear_queue':
+				return 'Queue cleared';
+			default:
+				return 'Command sent';
+		}
+	}
+
+	async function copyRoomCode() {
+		if (!activeDetail) return;
+		if (await copyText(activeDetail.code)) {
+			copiedCode = true;
+			setTimeout(() => (copiedCode = false), 1500);
+		}
+	}
+
+	async function copyPin() {
+		if (!activeDetail) return;
+		if (await copyText(activeDetail.host_pin)) {
+			copiedPin = true;
+			setTimeout(() => (copiedPin = false), 1500);
+		}
+	}
+
+	async function copyJoinLink() {
+		if (!activeDetail) return;
+		if (await copyText(activeDetail.join_url)) {
+			copiedLink = true;
+			setTimeout(() => (copiedLink = false), 1500);
+		}
+	}
+
+	function showToast(message: string) {
+		toast = message;
+		if (toastTimer) clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => (toast = ''), 2200);
+	}
+
+	function phaseLabel(room: {
+		phase: string;
+		playback?: string | null;
+		countdown_seconds?: number;
+	}): string {
+		switch (room.phase) {
+			case 'IDLE':
+				return 'Waiting';
+			case 'INTRO':
+				return room.countdown_seconds === undefined
+					? 'Intro'
+					: `Intro · ${room.countdown_seconds}s`;
+			case 'NEXT':
+				return room.countdown_seconds === undefined
+					? 'Next singer'
+					: `Next singer · ${room.countdown_seconds}s`;
+			case 'PLAYBACK':
+				return room.playback === 'PAUSED' ? 'Paused' : 'Playing';
+			case 'SCORE':
+				return room.countdown_seconds === undefined
+					? 'Score'
+					: `Score · ${room.countdown_seconds}s`;
+			default:
+				return room.phase;
+		}
+	}
+
+	function historyReason(reason: string): string {
+		switch (reason) {
+			case 'completed':
+				return 'Played';
+			case 'skipped':
+				return 'Skipped';
+			case 'stopped':
+				return 'Stopped';
+			case 'failed':
+				return 'Playback failed';
+			default:
+				return reason;
+		}
+	}
+
+	function formatClock(epochSeconds: number): string {
+		try {
+			return new Date(epochSeconds * 1000).toLocaleTimeString([], {
+				hour: '2-digit',
+				minute: '2-digit'
+			});
+		} catch {
+			return '';
+		}
+	}
+
+	function initial(name: string): string {
+		return (name.trim()[0] || '?').toUpperCase();
+	}
+</script>
+
+<svelte:head><title>Super admin — CroonQueue</title></svelte:head>
+
+<main class="admin-shell" class:has-room-tabs={!!activeDetail}>
+	<header class="admin-header">
+		<a class="brand admin-brand" href="/" aria-label="CroonQueue home">
+			<img src="/app-mark.png" alt="" />
+			<span>CroonQueue</span>
+		</a>
+		<span class="pill pink"><Icon name="shield" size={13} /> Super admin</span>
+		{#if me?.authenticated}
+			<div class="row admin-account">
+				<span class="small muted">Signed in as <strong>{me.login}</strong></span>
+				<button type="button" class="btn btn-ghost btn-small icon-label" onclick={logout}>
+					<Icon name="logout" size={14} /> Log out
+				</button>
+			</div>
+		{/if}
+	</header>
+
+	{#if loading}
+		<div class="admin-center card">
+			<span class="spinner"></span>
+			<span class="small muted">Checking admin session…</span>
+		</div>
+	{:else if !me?.enabled}
+		<div class="card stack admin-login-card">
+			<div class="card-title">
+				<span class="row"><Icon name="lock" size={16} /> Admin login unavailable</span>
+			</div>
+			<p class="small muted">
+				Set <code>GITHUB_OAUTH_CLIENT_ID</code>, <code>GITHUB_OAUTH_CLIENT_SECRET</code>, and
+				<code>SUPER_ADMIN_SESSION_SECRET</code> to enable super-admin access.
+			</p>
+			{#if error}<div class="error-box" role="alert">{error}</div>{/if}
+			<a class="btn btn-ghost btn-block" href="/">Back to CroonQueue</a>
+		</div>
+	{:else if !me.authenticated}
+		<div class="card stack admin-login-card">
+			<div class="card-title">
+				<span class="row"><Icon name="shield" size={16} /> Super-admin access</span>
+			</div>
+			<p class="small muted">
+				Sign in with the authorized GitHub account to inspect active rooms, sessions, guests,
+				and hosts.
+			</p>
+			{#if authNotice}<div class="error-box" role="alert">{authNotice}</div>{/if}
+			{#if error}<div class="error-box" role="alert">{error}</div>{/if}
+			<a class="btn btn-primary btn-block icon-label" href="/api/admin/auth/github/start">
+				<Icon name="shield" size={16} /> Continue with GitHub
+			</a>
+			<a class="btn btn-ghost btn-block" href="/">Back to CroonQueue</a>
+		</div>
+	{:else}
+		{#if error}<div class="error-box" role="alert">{error}</div>{/if}
+
+		<div class="admin-layout" class:has-selection={!!selectedCode}>
+			<section class="card stack admin-rooms-card">
+				<div class="card-title">
+					<span class="row"><Icon name="tv" size={16} /> Active rooms</span>
+					<div class="row">
+						<span class="pill">{rooms.length}</span>
+						<button
+							type="button"
+							class="btn btn-ghost btn-small icon-label"
+							onclick={manualRefresh}
+							disabled={manualRefreshing}
+						>
+							<span class:spin={manualRefreshing}><Icon name="shuffle" size={13} /></span>
+							Refresh
+						</button>
+					</div>
+				</div>
+				{#if rooms.length === 0}
+					<div class="empty">
+						<div class="empty-icon"><Icon name="tv" size={24} /></div>
+						No active rooms right now.
+					</div>
+				{:else}
+					<div class="admin-room-list">
+						{#each rooms as item (item.code)}
+							<button
+								type="button"
+								class="admin-room-row"
+								class:active={item.code === selectedCode}
+								onclick={() => selectRoom(item.code)}
+							>
+								<span class="admin-room-code">{item.code}</span>
+								<span class="admin-room-main">
+									<span class="row-wrap admin-room-tags">
+										<span class="pill" class:pink={item.phase === 'PLAYBACK'}>
+											{#if item.phase === 'IDLE'}<span class="pulse-dot"></span>{/if}
+											{phaseLabel({
+												phase: item.phase,
+												playback: item.playback
+											})}
+										</span>
+										{#if item.muted}<span class="pill red"><Icon name="volume-off" size={12} /> Muted</span>{/if}
+										<span class="mini-conn" class:on={item.tv_connected}>TV {item.tv_connections}</span>
+										<span class="mini-conn" class:on={item.host_connected}>Host {item.host_connections}</span>
+										<span class="mini-conn" class:on={item.guest_connections > 0}>Guests {item.guest_connections}</span>
+									</span>
+									<span class="admin-room-now">
+										{#if item.now_playing_title}
+											<span class="admin-room-now-title">
+												<Marquee text={item.now_playing_title} speed={30} />
+											</span>
+											{#if item.now_playing_singer}
+												<span class="admin-room-singer muted">{item.now_playing_singer}</span>
+											{/if}
+										{:else}
+											<span class="muted">Nothing playing</span>
+										{/if}
+									</span>
+									<span class="tiny muted admin-room-meta">
+										{item.queue_count} queued · {item.guest_count}/{item.max_guests} guests · started {formatClock(item.created_at)}
+									</span>
+								</span>
+								<span class="admin-room-chevron"><Icon name="chevron-right" size={16} /></span>
+							</button>
+						{/each}
+					</div>
+				{/if}
+			</section>
+
+			{#if activeDetail}
+				<section class="card stack admin-detail">
+					<div class="card-title admin-detail-title">
+						<button
+							type="button"
+							class="btn btn-ghost btn-small icon-label admin-back"
+							onclick={closeDetail}
+						>
+							<Icon name="arrow-left" size={14} /> Rooms
+						</button>
+						<span class="row">
+							<Icon name="settings" size={16} /> Room
+							<span class="admin-detail-code">{activeDetail.code}</span>
+						</span>
+						<button
+							type="button"
+							class="icon-btn btn btn-ghost btn-small admin-detail-close"
+							onclick={closeDetail}
+							aria-label="Close room details"
+							title="Close details"
+						>
+							<Icon name="x" size={15} />
+						</button>
+					</div>
+
+					<div class="row-wrap">
+						<span class="pill" class:pink={activeDetail.room.phase === 'PLAYBACK'}>
+							{#if activeDetail.room.phase === 'IDLE'}<span class="pulse-dot"></span>{/if}
+							{phaseLabel(activeDetail.room)}
+						</span>
+						<span class="pill" class:red={activeDetail.room.muted}>
+							<Icon name={activeDetail.room.muted ? 'volume-off' : 'volume'} size={12} />
+							{activeDetail.room.muted ? 'Muted' : 'Sound on'}
+						</span>
+						<span class="pill" class:green={activeDetail.connections.tv > 0}>
+							TV {activeDetail.connections.tv}
+						</span>
+						<span class="pill" class:green={activeDetail.connections.host > 0}>
+							Host {activeDetail.connections.host}
+						</span>
+						<span class="pill" class:green={activeDetail.connections.guest > 0}>
+							Guest sockets {activeDetail.connections.guest}
+						</span>
+					</div>
+
+					{#if roomTab === 'room'}
+					<section class="admin-now-card stack">
+						<div class="card-title">
+							<span class="row"><Icon name="mic" size={16} /> Now playing</span>
+							<div class="row-wrap">
+								{#if activeDetail.room.now_playing}
+									<span class="pill pink">
+										<Icon name="mic" size={13} /> {activeDetail.room.now_playing.added_by}
+									</span>
+								{/if}
+								<span class="pill" class:pink={activeDetail.room.phase === 'PLAYBACK'}>
+									{#if activeDetail.room.phase === 'IDLE'}<span class="pulse-dot"></span>{/if}
+									{phaseLabel(activeDetail.room)}
+								</span>
+							</div>
+						</div>
+
+						{#if activeDetail.room.now_playing}
+							<div class="admin-now-main">
+								<img
+									class="thumbnail admin-now-thumb"
+									src={activeDetail.room.now_playing.thumbnail_url}
+									alt=""
+									onerror={(event) => {
+										(event.currentTarget as HTMLImageElement).style.visibility = 'hidden';
+									}}
+								/>
+								<div class="grow">
+									<div class="admin-now-title">
+										<Marquee text={activeDetail.room.now_playing.title} speed={42} />
+									</div>
+									<div class="small muted">{activeDetail.room.now_playing.channel}</div>
+								</div>
+							</div>
+							{#if activeDetail.room.phase === 'PLAYBACK'}
+								<div>
+									<div class="progress">
+										<div class="progress-bar" style={`width: ${roomProgressPercent}%`}></div>
+									</div>
+									<div class="row spread tiny muted" style="margin-top: 0.3rem">
+										<span>{formatMs(activeDetail.room.playback_position_ms)}</span>
+										<span>{formatMs(activeDetail.room.playback_duration_ms)}</span>
+									</div>
+								</div>
+							{:else if activeDetail.room.phase === 'SCORE'}
+								<div class="row-wrap">
+									<span class="pill yellow">Score {activeDetail.room.score ?? '—'}</span>
+									<span class="muted small">· next singer in {activeDetail.room.countdown_seconds}s</span>
+								</div>
+							{:else if activeDetail.room.phase === 'INTRO' || activeDetail.room.phase === 'NEXT'}
+								<div class="small muted">
+									Starts in {activeDetail.room.countdown_seconds}s
+									{activeDetail.room.countdown_paused ? '· countdown paused' : ''}
+								</div>
+							{/if}
+							{#if activeDetail.room.notice}
+								<div class="notice-box small">{activeDetail.room.notice}</div>
+							{/if}
+						{:else}
+							<div class="empty admin-now-empty">
+								<div class="empty-icon"><Icon name="music" size={24} /></div>
+								{activeDetail.room.queue.length
+									? 'Queue is ready. Press Play to start.'
+									: 'Waiting for guests to add songs.'}
+							</div>
+						{/if}
+
+						<div class="admin-controls">
+							{#if activeDetail.room.phase === 'PLAYBACK' && activeDetail.room.playback !== 'PAUSED'}
+								<button
+									type="button"
+									class="btn btn-primary btn-small"
+									onclick={() => runCommand({ command: 'pause' })}
+									disabled={busy}
+								>
+									<Icon name="pause" size={14} /> Pause
+								</button>
+							{:else}
+								<button
+									type="button"
+									class="btn btn-primary btn-small"
+									onclick={() => runCommand({ command: 'play' })}
+									disabled={busy || !(activeDetail.room.now_playing || activeDetail.room.queue.length > 0)}
+								>
+									<Icon name="play" size={14} /> Play
+								</button>
+							{/if}
+							<button
+								type="button"
+								class="btn btn-small"
+								onclick={() => runCommand({ command: 'skip' })}
+								disabled={busy || !activeDetail.room.now_playing || activeDetail.room.phase === 'IDLE'}
+							>
+								<Icon name="skip" size={14} /> Skip
+							</button>
+							<button
+								type="button"
+								class="btn btn-danger btn-small"
+								onclick={() => runCommand({ command: 'stop' })}
+								disabled={busy || !activeDetail.room.now_playing}
+							>
+								<Icon name="stop" size={13} /> Stop
+							</button>
+							<button
+								type="button"
+								class="btn btn-small"
+								onclick={() =>
+									runCommand({ command: 'set_muted', muted: !activeDetail.room.muted })}
+								disabled={busy}
+							>
+								<Icon name={activeDetail.room.muted ? 'volume-off' : 'volume'} size={14} />
+								{activeDetail.room.muted ? 'Unmute TV' : 'Mute TV'}
+							</button>
+							<button
+								type="button"
+								class="btn btn-small admin-clear-btn"
+								onclick={() => runCommand({ command: 'clear_queue' })}
+								disabled={busy || activeDetail.room.queue.length === 0}
+							>
+								<Icon name="trash" size={13} /> Clear queue
+							</button>
+							<button
+								type="button"
+								class="btn btn-danger btn-small admin-end-btn"
+								onclick={askEndRoom}
+								disabled={busy}
+							>
+								<Icon name="stop" size={13} /> End room
+							</button>
+						</div>
+					</section>
+
+					<div class="row-wrap">
+						<span class="pill">{activeDetail.room.settings.guest_song_limit ?? 4} per guest</span>
+						<span class="pill">{activeDetail.room.settings.songs_per_turn ?? 2} per turn</span>
+						{#if activeDetail.room.settings.first_come_first_served}<span class="pill cyan">First come, first served</span>{/if}
+						{#if activeDetail.room.settings.ad_free}<span class="pill cyan">Prefer ad-free</span>{/if}
+						{#if activeDetail.room.settings.joins_locked}<span class="pill red">Joins locked</span>{/if}
+						<span class="pill">{activeDetail.room.settings.qr_visible ? 'TV QR shown' : 'TV QR hidden'}</span>
+					</div>
+
+					<div class="admin-credentials">
+						<div class="row spread">
+							<span class="small muted row"><Icon name="hash" size={14} /> Room code</span>
+							<button
+								type="button"
+								class="room-code-chip"
+								onclick={copyRoomCode}
+								title="Copy room code"
+								aria-label="Copy room code"
+							>
+								<Icon name={copiedCode ? 'check' : 'copy'} size={13} />
+								{copiedCode ? 'Copied!' : activeDetail.code}
+							</button>
+						</div>
+						<div class="row spread admin-host-row">
+							<span class="small muted row"><Icon name="lock" size={14} /> Host PIN</span>
+							<div class="admin-pin-actions">
+								<button type="button" class="pin-copy" onclick={copyPin} title="Copy host PIN">
+									<span class="pin-display">{copiedPin ? 'Copied!' : activeDetail.host_pin}</span>
+									<Icon name={copiedPin ? 'check' : 'copy'} size={14} />
+								</button>
+								<button
+									type="button"
+									class="btn btn-danger btn-small icon-label"
+									onclick={askKickHost}
+									disabled={busy}
+								>
+									<Icon name="logout" size={13} /> Kick host
+								</button>
+							</div>
+						</div>
+						<div class="row spread">
+							<span class="small muted row"><Icon name="qr" size={14} /> Join link</span>
+							<button type="button" class="btn btn-ghost btn-small icon-label" onclick={copyJoinLink}>
+								<Icon name={copiedLink ? 'check' : 'copy'} size={13} />
+								{copiedLink ? 'Copied!' : 'Copy link'}
+							</button>
+						</div>
+						<div class="tiny muted break-all">{activeDetail.join_url}</div>
+					</div>
+					{:else if roomTab === 'guests'}
+					<div class="admin-section">
+						<div class="card-title">
+							<span class="row"><Icon name="users" size={16} /> Guests</span>
+							<span class="pill">{activeDetail.room.guest_count}/{activeDetail.room.max_guests}</span>
+						</div>
+						{#if activeDetail.guests.length === 0}
+							<div class="empty">
+								<div class="empty-icon"><Icon name="users" size={24} /></div>
+								No guests in this room.
+							</div>
+						{:else}
+							<div class="admin-list">
+								{#each activeDetail.guests as guest (guest.id)}
+									<div class="admin-guest-row">
+										<span class="guest-avatar" aria-hidden="true">{initial(guest.name)}</span>
+										<div class="grow">
+											<div class="strong small">
+												{guest.name}
+												<span class="pill" class:green={guest.connected} class:muted-pill={!guest.connected}>
+													{guest.connected ? 'Connected' : 'Offline'}
+												</span>
+											</div>
+											<div class="tiny muted admin-guest-meta">
+												<span>ID {guest.id.slice(0, 8)}</span>
+												<span>·</span>
+												{#if guest.singing}
+													<span class="admin-guest-singing">
+														<span class="pulse-dot"></span> Singing now
+													</span>
+													{#if guest.queued > 0}
+														<span>· {guest.queued} queued</span>
+													{/if}
+												{:else}
+													<span>{guest.queued} queued</span>
+												{/if}
+											</div>
+										</div>
+										<button
+											type="button"
+											class="btn btn-danger btn-small"
+											onclick={() => kickGuest(guest.id, guest.name)}
+											disabled={busy}
+										>
+											<Icon name="x" size={13} /> Kick
+										</button>
+									</div>
+								{/each}
+							</div>
+						{/if}
+					</div>
+					{:else if roomTab === 'queue'}
+					<div class="admin-section">
+						<div class="card-title">
+							<span class="row"><Icon name="music" size={16} /> Up next</span>
+							<span class="pill">{activeDetail.room.queue.length} queued</span>
+						</div>
+						{#if activeDetail.room.queue.length === 0}
+							<div class="empty">
+								<div class="empty-icon"><Icon name="sparkles" size={24} /></div>
+								No upcoming songs.
+							</div>
+						{:else}
+							<div class="admin-list">
+								{#each adminQueueTurns as turn, turnIndex (turnIndex)}
+									<div class="turn-head">
+										<span class="turn-chip">
+											{turn.singer}
+											<span class="turn-count">×{turn.count}</span>
+										</span>
+										<span class="tiny muted">Turn {turnIndex + 1}</span>
+									</div>
+									{#each turn.items as entry (entry.item.id)}
+										<div class="admin-compact-row">
+											<span class="queue-index">{entry.index + 1}</span>
+											<img
+												class="thumbnail admin-upnext-thumb"
+												src={entry.item.thumbnail_url}
+												alt=""
+												loading="lazy"
+												onerror={(event) => {
+													(event.currentTarget as HTMLImageElement).style.visibility = 'hidden';
+												}}
+											/>
+											<div class="grow">
+												<div class="admin-compact-title">
+													<Marquee text={entry.item.title} speed={30} />
+												</div>
+												<div class="tiny muted">
+													{entry.item.channel} · {entry.item.added_by}
+												</div>
+											</div>
+											<button
+												type="button"
+												class="icon-btn btn btn-ghost btn-small"
+												onclick={() => removeQueuedSong(entry.item.id)}
+												disabled={busy}
+												title="Remove from queue"
+												aria-label={`Remove ${entry.item.title} from queue`}
+											>
+												<Icon name="x" size={15} />
+											</button>
+										</div>
+									{/each}
+								{/each}
+								{#if activeDetail.room.queue.length > 12}
+									<div class="tiny muted">+{activeDetail.room.queue.length - 12} more</div>
+								{/if}
+							</div>
+						{/if}
+					</div>
+					{:else}
+					<div class="admin-section">
+						<div class="card-title">
+							<span class="row"><Icon name="history" size={16} /> Recently played</span>
+							<span class="pill">{activeDetail.room.history?.length ?? 0} played</span>
+						</div>
+						{#if !activeDetail.room.history?.length}
+							<div class="empty">
+								<div class="empty-icon"><Icon name="history" size={24} /></div>
+								No history yet.
+							</div>
+						{:else}
+							<div class="admin-list">
+								{#each activeDetail.room.history.slice(0, 12) as entry (entry.id)}
+									<div class="admin-compact-row">
+										<img
+											class="thumbnail admin-history-thumb"
+											src={entry.thumbnail_url}
+											alt=""
+											loading="lazy"
+											onerror={(event) => {
+												(event.currentTarget as HTMLImageElement).style.visibility = 'hidden';
+											}}
+										/>
+										<div class="grow">
+											<div class="admin-compact-title">
+												<Marquee text={entry.title} speed={30} />
+											</div>
+											<div class="tiny muted">
+												{entry.added_by} · {historyReason(entry.reason)}{#if entry.score !== null && entry.score !== undefined}
+													· {entry.score} pts{/if}
+											</div>
+										</div>
+									</div>
+								{/each}
+							</div>
+						{/if}
+					</div>
+					{/if}
+				</section>
+			{:else if selectedSummary}
+				<section class="card stack admin-detail">
+					<div class="card-title">
+						<span class="row">
+							<Icon name="settings" size={16} /> Room
+							<span class="admin-detail-code">{selectedSummary.code}</span>
+						</span>
+					</div>
+					<div class="small muted"><span class="spinner"></span> Loading room details…</div>
+				</section>
+			{:else}
+				<section class="card admin-placeholder">
+					<div class="empty">
+						<div class="empty-icon"><Icon name="shield" size={24} /></div>
+						Select a room to inspect sessions, guests, queue, and host controls.
+					</div>
+				</section>
+			{/if}
+		</div>
+	{/if}
+
+	{#if activeDetail}
+		<nav class="bottom-nav admin-room-nav" aria-label="Room admin sections">
+			<button
+				type="button"
+				class:active={roomTab === 'room'}
+				aria-current={roomTab === 'room' ? 'page' : undefined}
+				onclick={() => setRoomTab('room')}
+			>
+				<Icon name="home" size={19} />
+				<span class="admin-nav-label">Room</span>
+			</button>
+			<button
+				type="button"
+				class:active={roomTab === 'guests'}
+				aria-current={roomTab === 'guests' ? 'page' : undefined}
+				onclick={() => setRoomTab('guests')}
+			>
+				<Icon name="users" size={19} />
+				<span class="admin-nav-label">
+					Guests
+					{#if activeDetail.guests.length > 0}
+						<span class="admin-nav-badge">{activeDetail.guests.length}</span>
+					{/if}
+				</span>
+			</button>
+			<button
+				type="button"
+				class:active={roomTab === 'queue'}
+				aria-current={roomTab === 'queue' ? 'page' : undefined}
+				onclick={() => setRoomTab('queue')}
+			>
+				<Icon name="music" size={19} />
+				<span class="admin-nav-label">
+					Up next
+					{#if activeDetail.room.queue.length > 0}
+						<span class="admin-nav-badge">{activeDetail.room.queue.length}</span>
+					{/if}
+				</span>
+			</button>
+			<button
+				type="button"
+				class:active={roomTab === 'history'}
+				aria-current={roomTab === 'history' ? 'page' : undefined}
+				onclick={() => setRoomTab('history')}
+			>
+				<Icon name="history" size={19} />
+				<span class="admin-nav-label">
+					History
+					{#if (activeDetail.room.history?.length ?? 0) > 0}
+						<span class="admin-nav-badge">{activeDetail.room.history?.length}</span>
+					{/if}
+				</span>
+			</button>
+		</nav>
+	{/if}
+
+	{#if toast}
+		<div class="admin-toast" role="status">{toast}</div>
+	{/if}
+</main>
+
+<ConfirmDialog
+	bind:open={confirmOpen}
+	title={pendingConfirm?.title ?? 'Confirm'}
+	message={pendingConfirm?.message ?? ''}
+	confirmLabel={pendingConfirm?.confirmLabel ?? 'Confirm'}
+	cancelLabel="Cancel"
+	danger={true}
+	onconfirm={() => pendingConfirm?.action()}
+/>
+
+<style>
+	.admin-shell {
+		position: relative;
+		z-index: 1;
+		width: min(1240px, 100%);
+		margin: 0 auto;
+		padding: 1.1rem 1rem 3rem;
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+	}
+
+	.admin-shell.has-room-tabs {
+		padding-bottom: 6.2rem;
+	}
+
+	.admin-room-nav {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		width: min(620px, calc(100% - 1rem));
+	}
+
+	.admin-nav-label {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.28rem;
+	}
+
+	.admin-nav-badge {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 1.05rem;
+		height: 1.05rem;
+		padding: 0 0.24rem;
+		border-radius: 999px;
+		background: rgba(255, 255, 255, 0.16);
+		font-size: 0.62rem;
+		font-weight: 800;
+		line-height: 1;
+	}
+
+	.admin-room-nav button.active .admin-nav-badge {
+		background: rgba(255, 255, 255, 0.26);
+	}
+
+	.admin-header {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+		padding: 0.35rem 0.15rem 0.4rem;
+	}
+
+	.admin-brand {
+		font-size: 1.1rem;
+	}
+
+	.admin-brand img {
+		width: 1.9rem;
+		height: 1.9rem;
+		border-radius: 0.6rem;
+	}
+
+	.admin-account {
+		margin-left: auto;
+		gap: 0.6rem;
+	}
+
+	.admin-center {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.6rem;
+		min-height: 10rem;
+	}
+
+	.admin-login-card {
+		width: min(430px, 100%);
+		margin: 3rem auto 0;
+		padding: 1.4rem;
+	}
+
+	.admin-layout {
+		display: grid;
+		grid-template-columns: minmax(320px, 0.9fr) minmax(0, 1.35fr);
+		gap: 1rem;
+		align-items: start;
+	}
+
+	.admin-rooms-card,
+	.admin-detail {
+		padding: 1rem;
+		min-width: 0;
+	}
+
+	.admin-back {
+		display: none;
+	}
+
+	.admin-detail-title {
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+
+	.admin-detail-code {
+		color: var(--cyan);
+		font-weight: 850;
+		letter-spacing: 0.12em;
+	}
+
+	.admin-detail-close {
+		margin-left: auto;
+	}
+
+	.admin-room-list {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+
+	.admin-room-row {
+		display: flex;
+		align-items: center;
+		gap: 0.7rem;
+		padding: 0.7rem;
+		width: 100%;
+		text-align: left;
+		color: inherit;
+		font: inherit;
+		border-radius: 0.9rem;
+		border: 1px solid rgba(255, 255, 255, 0.1);
+		background: rgba(255, 255, 255, 0.035);
+		cursor: pointer;
+		transition:
+			border-color 0.15s ease,
+			background 0.15s ease;
+	}
+
+	.admin-room-row:hover {
+		border-color: rgba(255, 255, 255, 0.22);
+		background: rgba(255, 255, 255, 0.065);
+	}
+
+	.admin-room-row.active {
+		border-color: rgba(49, 217, 245, 0.55);
+		background: rgba(49, 217, 245, 0.1);
+	}
+
+	.admin-room-code {
+		font-weight: 850;
+		letter-spacing: 0.12em;
+		font-size: 0.92rem;
+		color: var(--cyan);
+		flex: 0 0 auto;
+	}
+
+	.admin-room-chevron {
+		display: inline-flex;
+		color: var(--muted);
+		flex: 0 0 auto;
+	}
+
+	.admin-room-main {
+		display: flex;
+		flex-direction: column;
+		gap: 0.22rem;
+		min-width: 0;
+		flex: 1;
+	}
+
+	.admin-room-tags {
+		gap: 0.3rem;
+	}
+
+	.admin-room-now {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		min-width: 0;
+		font-size: 0.82rem;
+		font-weight: 650;
+	}
+
+	.admin-room-now-title {
+		flex: 1 1 auto;
+		min-width: 0;
+		overflow: hidden;
+	}
+
+	.admin-room-singer {
+		flex: 0 1 auto;
+		max-width: 42%;
+		font-size: 0.7rem;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	.mini-conn {
+		font-size: 0.64rem;
+		font-weight: 750;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+		padding: 0.12rem 0.4rem;
+		border-radius: 999px;
+		border: 1px solid rgba(255, 255, 255, 0.1);
+		color: var(--muted);
+	}
+
+	.mini-conn.on {
+		color: var(--green);
+		border-color: rgba(74, 222, 128, 0.35);
+		background: rgba(74, 222, 128, 0.08);
+	}
+
+	.admin-controls {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.45rem;
+	}
+
+	.admin-now-card {
+		padding: 0.8rem;
+		gap: 0.75rem;
+		border-radius: 0.9rem;
+		border: 1px solid rgba(255, 255, 255, 0.1);
+		background: rgba(255, 255, 255, 0.035);
+	}
+
+	.admin-now-main {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		min-width: 0;
+	}
+
+	.admin-now-thumb {
+		width: 5.8rem;
+		height: 3.25rem;
+		border-radius: 0.55rem;
+	}
+
+	.admin-now-title {
+		font-size: 0.96rem;
+		font-weight: 750;
+		min-width: 0;
+	}
+
+	.admin-now-empty {
+		padding: 0.4rem 0;
+	}
+
+	.admin-credentials {
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+		padding: 0.7rem;
+		border-radius: 0.85rem;
+		border: 1px solid rgba(255, 255, 255, 0.09);
+		background: rgba(255, 255, 255, 0.03);
+	}
+
+	.admin-credentials .room-code-chip,
+	.admin-credentials .pin-copy,
+	.admin-credentials .btn {
+		min-height: 1.9rem;
+		padding: 0.22rem 0.55rem;
+		gap: 0.3rem;
+		font-size: 0.7rem;
+		line-height: 1.1;
+	}
+
+	.admin-credentials .room-code-chip {
+		letter-spacing: 0.08em;
+	}
+
+	.admin-credentials .pin-copy {
+		padding: 0.2rem 0.5rem;
+	}
+
+	.admin-credentials .pin-display {
+		font-size: 0.82rem;
+		letter-spacing: 0.12em;
+	}
+
+	.admin-pin-actions {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 0.45rem;
+		flex-wrap: wrap;
+	}
+
+	.admin-section {
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+	}
+
+	.admin-section .card-title {
+		margin-bottom: 0;
+	}
+
+	.admin-list {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.admin-guest-row,
+	.admin-compact-row {
+		display: flex;
+		align-items: center;
+		gap: 0.55rem;
+		padding: 0.45rem 0;
+		border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+	}
+
+	.admin-guest-meta {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.28rem;
+	}
+
+	.admin-guest-singing {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		color: var(--green);
+		font-weight: 700;
+	}
+
+	.admin-guest-row:last-child,
+	.admin-compact-row:last-child {
+		border-bottom: none;
+	}
+
+	.admin-compact-title {
+		font-size: 0.82rem;
+		font-weight: 650;
+		min-width: 0;
+	}
+
+	.admin-history-thumb,
+	.admin-upnext-thumb {
+		width: 4rem;
+		height: 2.25rem;
+	}
+
+	.admin-compact-row .icon-btn {
+		flex: 0 0 auto;
+	}
+
+	.admin-placeholder {
+		min-height: 12rem;
+		display: grid;
+		place-items: center;
+	}
+
+	.admin-toast {
+		position: fixed;
+		left: 50%;
+		bottom: 1.3rem;
+		transform: translateX(-50%);
+		z-index: 80;
+		padding: 0.55rem 0.95rem;
+		border-radius: 999px;
+		border: 1px solid rgba(49, 217, 245, 0.3);
+		background: rgba(11, 6, 22, 0.94);
+		color: var(--text);
+		font-size: 0.82rem;
+		font-weight: 700;
+		box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+	}
+
+	.pin-copy {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		border: 1px solid rgba(49, 217, 245, 0.25);
+		background: rgba(49, 217, 245, 0.08);
+		color: var(--cyan);
+		border-radius: 999px;
+		padding: 0.25rem 0.6rem;
+		cursor: pointer;
+	}
+
+	.pin-display {
+		font-weight: 850;
+		letter-spacing: 0.16em;
+	}
+
+	.muted-pill {
+		opacity: 0.6;
+	}
+
+	.pill.cyan {
+		background: rgba(49, 217, 245, 0.12);
+		border-color: rgba(49, 217, 245, 0.38);
+		color: #b7f2fc;
+	}
+
+	.break-all {
+		word-break: break-all;
+	}
+
+	.spin {
+		display: inline-flex;
+		animation: spin 0.9s linear infinite;
+	}
+
+	@keyframes spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.spin {
+			animation: none;
+		}
+	}
+
+	@media (max-width: 900px) {
+		.admin-shell {
+			padding: 0.85rem 0.7rem 2.6rem;
+			gap: 0.8rem;
+		}
+
+		.admin-layout {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.admin-layout.has-selection .admin-rooms-card,
+		.admin-layout.has-selection .admin-placeholder {
+			display: none;
+		}
+
+		.admin-rooms-card,
+		.admin-detail {
+			padding: 0.8rem;
+		}
+
+		.admin-back {
+			display: inline-flex;
+			min-height: 2.3rem;
+		}
+
+		.admin-detail-close {
+			display: none;
+		}
+
+		.admin-account {
+			margin-left: 0;
+		}
+
+		.admin-controls {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 0.5rem;
+		}
+
+		.admin-controls .btn {
+			justify-content: center;
+			width: 100%;
+			min-height: 2.6rem;
+			padding: 0.55rem 0.65rem;
+		}
+
+		.admin-controls .admin-clear-btn,
+		.admin-controls .admin-end-btn {
+			grid-column: 1 / -1;
+		}
+	}
+
+	@media (max-width: 600px) {
+		.admin-header {
+			gap: 0.55rem;
+		}
+
+		.admin-header > .pill {
+			margin-left: auto;
+		}
+
+		.admin-account {
+			width: 100%;
+			justify-content: space-between;
+			gap: 0.5rem;
+		}
+
+		.admin-login-card {
+			margin-top: 1rem;
+			padding: 1.1rem;
+		}
+
+		.admin-room-row {
+			align-items: flex-start;
+			padding: 0.65rem 0.6rem;
+			gap: 0.55rem;
+		}
+
+		.admin-room-code {
+			font-size: 0.8rem;
+			padding-top: 0.1rem;
+		}
+
+		.admin-room-chevron {
+			display: none;
+		}
+
+		.admin-room-tags {
+			gap: 0.24rem;
+		}
+
+		.admin-room-tags .pill {
+			font-size: 0.58rem;
+			padding: 0.14rem 0.42rem;
+		}
+
+		.mini-conn {
+			font-size: 0.56rem;
+			padding: 0.09rem 0.32rem;
+		}
+
+		.admin-room-now {
+			font-size: 0.79rem;
+		}
+
+		.admin-room-meta {
+			line-height: 1.35;
+		}
+
+		.admin-credentials .btn,
+		.admin-credentials .pin-copy,
+		.admin-credentials .room-code-chip {
+			min-height: 1.95rem;
+		}
+
+		.admin-host-row {
+			align-items: flex-start;
+			flex-wrap: wrap;
+			gap: 0.5rem;
+		}
+
+		.admin-pin-actions {
+			width: 100%;
+			justify-content: space-between;
+		}
+
+		.admin-guest-row {
+			flex-wrap: wrap;
+		}
+
+		.admin-guest-row .btn {
+			margin-left: auto;
+			min-height: 2.35rem;
+		}
+	}
+</style>

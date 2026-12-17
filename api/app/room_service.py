@@ -132,6 +132,7 @@ class Room:
     known_videos: dict[str, KnownVideo] = field(default_factory=dict)
     outbox: list[dict[str, Any]] = field(default_factory=list)
     dirty: bool = False
+    created_at: float = field(default_factory=time.time)
 
 
 class RoomService:
@@ -199,7 +200,12 @@ class RoomService:
 
     # --------------------------------------------------------------- snapshots
     def snapshot_for(
-        self, room: Room, guest: Guest | None = None, *, host: bool = False
+        self,
+        room: Room,
+        guest: Guest | None = None,
+        *,
+        host: bool = False,
+        tv: bool = False,
     ) -> RoomSnapshot:
         now_playing = None
         if room.now_playing is not None:
@@ -274,6 +280,7 @@ class RoomService:
             guest_count=len(room.guests),
             max_guests=MAX_GUESTS,
             guests=guests,
+            host_pin=room.host_pin if (host or tv) else None,
             can_skip=can_skip,
             playback=room.playback,
             playback_position_ms=room.playback_position_ms,
@@ -658,6 +665,15 @@ class RoomService:
         room.rotation_locked = False
         self._resequence(room)
         room.dirty = True
+
+    def rotate_host_pin(self, room: Room) -> str:
+        while True:
+            pin = f"{secrets.randbelow(1_000_000):06d}"
+            if pin != room.host_pin:
+                break
+        room.host_pin = pin
+        room.dirty = True
+        return pin
 
     def host_clear_queue(self, room: Room) -> None:
         room.queue.clear()

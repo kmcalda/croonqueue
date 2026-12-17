@@ -125,6 +125,11 @@
 	{:else if name === 'history'}
 		<path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
 		<path d="M3 3v5h5M12 7v5l3 2" />
+	{:else if name === 'shield'}
+		<path d="M12 3 4 6v6c0 5 3.5 8.5 8 9 4.5-.5 8-4 8-9V6z" />
+		<path d="m9 12 2 2 4-4" />
+	{:else if name === 'hash'}
+		<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18" />
 	{:else if name === 'volume'}
 		<path d="M11 5 6 9H3v6h3l5 4z" />
 		<path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />

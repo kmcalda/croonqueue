@@ -8,7 +8,7 @@ export interface SocketHandlers {
 	onFatal?: (code: number, reason: string) => void;
 }
 
-const FATAL_CODES = new Set([4400, 4401, 4404]);
+const FATAL_CODES = new Set([4400, 4401, 4404, 4409]);
 
 export class RoomSocket {
 	private ws: WebSocket | null = null;

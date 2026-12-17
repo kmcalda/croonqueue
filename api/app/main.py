@@ -5,6 +5,7 @@ import io
 import logging
 import os
 import re
+import secrets
 import uuid
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
@@ -22,9 +23,23 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
+from .admin import (
+    ADMIN_COOKIE,
+    STATE_COOKIE,
+    AdminAuth,
+    AdminAuthError,
+    AdminConnections,
+    AdminGuest,
+    AdminIdentity,
+    AdminMe,
+    AdminOverview,
+    AdminRoomDetail,
+    AdminRoomSummary,
+    AdminTotals,
+)
 from .embeddable import EmbeddableChecker
 from .errors import RoomError
 from .models import (
@@ -53,7 +68,7 @@ from .public_resolve import (
     PublicResolver,
     public_relay_enabled,
 )
-from .room_service import Guest, Room, RoomService
+from .room_service import MAX_GUESTS, Guest, Room, RoomService
 from .search import InnerTubeSearchProvider, SearchProvider
 
 logger = logging.getLogger("croonqueue.main")
@@ -91,6 +106,41 @@ class Hub:
         clients = self.connections.get(code, set())
         return any(client.role == "tv" for client in clients)
 
+    def host_connected(self, code: str) -> bool:
+        clients = self.connections.get(code, set())
+        return any(client.role == "host" for client in clients)
+
+    async def disconnect_role(
+        self,
+        code: str,
+        role: str,
+        *,
+        close_code: int = 4401,
+        reason: str = "Session revoked",
+    ) -> int:
+        clients = [
+            client
+            for client in list(self.connections.get(code, set()))
+            if client.role == role
+        ]
+
+        async def close_one(client: WsClient) -> None:
+            self.remove(code, client)
+            with suppress(Exception):
+                await asyncio.wait_for(
+                    client.websocket.send_json({"type": "error", "error": reason}),
+                    timeout=1.0,
+                )
+            with suppress(Exception):
+                await asyncio.wait_for(
+                    client.websocket.close(code=close_code, reason=reason),
+                    timeout=1.0,
+                )
+
+        if clients:
+            await asyncio.gather(*(close_one(client) for client in clients))
+        return len(clients)
+
     async def send_client(self, client: WsClient, room: Room) -> bool:
         try:
             if client.role == "guest":
@@ -108,9 +158,14 @@ class Hub:
             elif client.role == "host":
                 snapshot = self.service.snapshot_for(room, host=True)
             else:
-                snapshot = self.service.snapshot_for(room)
+                snapshot = self.service.snapshot_for(
+                    room, tv=(client.role == "tv")
+                )
             snapshot = snapshot.model_copy(
-                update={"tv_connected": self.tv_connected(room.code)}
+                update={
+                    "tv_connected": self.tv_connected(room.code),
+                    "host_connected": self.host_connected(room.code),
+                }
             )
             await asyncio.wait_for(
                 client.websocket.send_json(
@@ -221,13 +276,29 @@ def _tv_token(request: Request) -> str | None:
     return request.headers.get("x-tv-token")
 
 
-def _join_url(request: Request, code: str) -> str:
+def _public_base_url(request: Request) -> str:
     configured = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
     if configured:
-        return f"{configured}/join/{code}"
+        return configured
     proto = request.headers.get("x-forwarded-proto") or request.url.scheme
     host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
-    return f"{proto}://{host}/join/{code}"
+    return f"{proto}://{host}"
+
+
+def _request_is_https(request: Request) -> bool:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    return proto.split(",")[0].strip().lower() == "https"
+
+
+def _join_url(request: Request, code: str) -> str:
+    return f"{_public_base_url(request)}/join/{code}"
+
+
+def _admin_callback_url(request: Request) -> str:
+    configured = os.environ.get("GITHUB_OAUTH_REDIRECT_URI", "").strip()
+    if configured:
+        return configured
+    return f"{_public_base_url(request)}/api/admin/auth/github/callback"
 
 
 def _qr_svg(data: str) -> bytes:
@@ -324,8 +395,10 @@ def create_app(
                 await embeddable_close()
 
     app = FastAPI(title="CroonQueue", lifespan=lifespan)
+    admin_auth = AdminAuth()
     app.state.service = service
     app.state.hub = hub
+    app.state.admin_auth = admin_auth
     app.state.resolver = resolver
     app.state.public_resolver = relay_resolver
     app.state.embeddable_checker = embeddable
@@ -474,6 +547,7 @@ def create_app(
             host_pin=room.host_pin,
             join_url=_join_url(request, room.code),
             tv_connected=hub.tv_connected(room.code),
+            host_connected=hub.host_connected(room.code),
             direct_playback=direct_playback_enabled(),
             browser_resolver=browser_resolver_enabled(),
             public_relay=public_relay_enabled(),
@@ -547,10 +621,11 @@ def create_app(
         room = service.require_room(code)
         service.require_tv(room, _tv_token(request))
         return HostState(
-            room=service.snapshot_for(room),
+            room=service.snapshot_for(room, tv=True),
             host_pin=room.host_pin,
             join_url=_join_url(request, room.code),
             tv_connected=hub.tv_connected(room.code),
+            host_connected=hub.host_connected(room.code),
             direct_playback=direct_playback_enabled(),
             browser_resolver=browser_resolver_enabled(),
             public_relay=public_relay_enabled(),
@@ -645,6 +720,243 @@ def create_app(
             logger.warning("Public resolve relay failed for %s: %s", video_id, exc)
             raise RoomError("Public resolver unavailable", 502) from exc
 
+    # ------------------------------------------------------------------ admin
+    def _require_admin(request: Request) -> dict[str, Any]:
+        if not admin_auth.enabled:
+            raise RoomError("Admin login is not configured", 503)
+        session = admin_auth.verify_session(request.cookies.get(ADMIN_COOKIE))
+        if session is None:
+            raise RoomError("Admin login required", 401)
+        return session
+
+    def _admin_connections(code: str) -> tuple[AdminConnections, list[WsClient]]:
+        clients = list(hub.connections.get(code, set()))
+        counts = AdminConnections()
+        for client in clients:
+            if client.role == "tv":
+                counts.tv += 1
+            elif client.role == "host":
+                counts.host += 1
+            elif client.role == "guest":
+                counts.guest += 1
+        return counts, clients
+
+    def _admin_room_summary(room: Room) -> AdminRoomSummary:
+        counts, _ = _admin_connections(room.code)
+        return AdminRoomSummary(
+            code=room.code,
+            created_at=room.created_at,
+            phase=room.phase,
+            playback=room.playback,
+            now_playing_title=room.now_playing.title if room.now_playing else None,
+            now_playing_singer=room.now_playing.added_by if room.now_playing else None,
+            queue_count=len(room.queue),
+            guest_count=len(room.guests),
+            max_guests=MAX_GUESTS,
+            muted=room.muted,
+            tv_connected=counts.tv > 0,
+            host_connected=counts.host > 0,
+            tv_connections=counts.tv,
+            host_connections=counts.host,
+            guest_connections=counts.guest,
+            settings=room.settings.model_copy(deep=True),
+        )
+
+    def _admin_room_detail(room: Room, request: Request) -> AdminRoomDetail:
+        counts, clients = _admin_connections(room.code)
+        connected_guest_ids: set[str] = set()
+        for client in clients:
+            if client.role != "guest":
+                continue
+            guest = client.guest or room.guests.get(client.token or "")
+            if guest is not None:
+                connected_guest_ids.add(guest.id)
+        guests = [
+            AdminGuest(
+                id=guest.id,
+                name=guest.name,
+                queued=sum(
+                    1 for song in room.queue if song.owner_guest_id == guest.id
+                ),
+                singing=(
+                    room.now_playing is not None
+                    and room.now_playing.owner_guest_id == guest.id
+                ),
+                connected=guest.id in connected_guest_ids,
+            )
+            for guest in room.guests.values()
+        ]
+        return AdminRoomDetail(
+            code=room.code,
+            created_at=room.created_at,
+            host_pin=room.host_pin,
+            join_url=_join_url(request, room.code),
+            connected=bool(clients),
+            tv_connected=counts.tv > 0,
+            host_connected=counts.host > 0,
+            connections=counts,
+            guests=guests,
+            room=service.snapshot_for(room, host=True),
+        )
+
+    @app.get("/api/admin/me", response_model=AdminMe)
+    async def admin_me(request: Request) -> AdminMe:
+        if not admin_auth.enabled:
+            return AdminMe(enabled=False)
+        session = admin_auth.verify_session(request.cookies.get(ADMIN_COOKIE))
+        if session is None:
+            return AdminMe(enabled=True, authenticated=False)
+        return AdminMe(
+            enabled=True,
+            authenticated=True,
+            login=str(session.get("login") or ""),
+            github_id=str(session.get("id") or "") or None,
+        )
+
+    @app.get("/api/admin/auth/github/start")
+    async def admin_auth_start(request: Request) -> Response:
+        if not admin_auth.enabled:
+            raise RoomError("Admin login is not configured", 503)
+        state = admin_auth.new_state()
+        response = RedirectResponse(
+            admin_auth.authorize_url(_admin_callback_url(request), state),
+            status_code=302,
+        )
+        response.set_cookie(
+            STATE_COOKIE,
+            state,
+            max_age=600,
+            httponly=True,
+            samesite="lax",
+            secure=_request_is_https(request),
+            path="/api/admin",
+        )
+        return response
+
+    @app.get("/api/admin/auth/github/callback")
+    async def admin_auth_callback(
+        request: Request,
+        code: str | None = None,
+        state: str | None = None,
+        error: str | None = None,
+    ) -> Response:
+        if not admin_auth.enabled:
+            raise RoomError("Admin login is not configured", 503)
+        if error:
+            return RedirectResponse("/admin?error=github", status_code=302)
+        expected = request.cookies.get(STATE_COOKIE)
+        if (
+            not code
+            or not state
+            or not expected
+            or not secrets.compare_digest(state, expected)
+        ):
+            raise RoomError("Invalid GitHub login state", 400)
+        try:
+            user = await admin_auth.fetch_github_user(
+                code, _admin_callback_url(request)
+            )
+        except AdminAuthError as exc:
+            raise RoomError(str(exc), 502) from exc
+        if not admin_auth.is_super_admin(user):
+            response = RedirectResponse("/admin?error=forbidden", status_code=302)
+            response.delete_cookie(STATE_COOKIE, path="/api/admin")
+            return response
+        session_token = admin_auth.create_session(user)
+        response = RedirectResponse("/admin", status_code=302)
+        response.delete_cookie(STATE_COOKIE, path="/api/admin")
+        response.set_cookie(
+            ADMIN_COOKIE,
+            session_token,
+            max_age=admin_auth.session_ttl,
+            httponly=True,
+            samesite="lax",
+            secure=_request_is_https(request),
+            path="/",
+        )
+        return response
+
+    @app.post("/api/admin/auth/logout", status_code=204)
+    async def admin_logout() -> Response:
+        response = Response(status_code=204)
+        response.delete_cookie(ADMIN_COOKIE, path="/")
+        return response
+
+    @app.get("/api/admin/overview", response_model=AdminOverview)
+    async def admin_overview(request: Request) -> AdminOverview:
+        session = _require_admin(request)
+        rooms = sorted(
+            service.rooms.values(), key=lambda room: room.created_at, reverse=True
+        )
+        summaries = [_admin_room_summary(room) for room in rooms]
+        totals = AdminTotals(
+            rooms=len(summaries),
+            guests=sum(item.guest_count for item in summaries),
+            queued_songs=sum(item.queue_count for item in summaries),
+            hosts_connected=sum(item.host_connections for item in summaries),
+            tvs_connected=sum(item.tv_connections for item in summaries),
+            guest_connections=sum(item.guest_connections for item in summaries),
+        )
+        return AdminOverview(
+            admin=AdminIdentity(
+                login=str(session.get("login") or ""),
+                github_id=str(session.get("id") or "") or None,
+            ),
+            totals=totals,
+            rooms=summaries,
+        )
+
+    @app.get("/api/admin/rooms/{code}", response_model=AdminRoomDetail)
+    async def admin_room_detail(code: str, request: Request) -> AdminRoomDetail:
+        _require_admin(request)
+        room = service.require_room(code)
+        return _admin_room_detail(room, request)
+
+    @app.post("/api/admin/rooms/{code}/command", response_model=AdminRoomDetail)
+    async def admin_room_command(
+        code: str, body: HostCommand, request: Request
+    ) -> AdminRoomDetail:
+        _require_admin(request)
+        room = service.require_room(code)
+        service.handle_host_command(room, body)
+        await hub.broadcast_room(room.code)
+        return _admin_room_detail(room, request)
+
+    @app.delete(
+        "/api/admin/rooms/{code}/guests/{guest_id}",
+        response_model=AdminRoomDetail,
+    )
+    async def admin_kick_guest(
+        code: str, guest_id: str, request: Request
+    ) -> AdminRoomDetail:
+        _require_admin(request)
+        room = service.require_room(code)
+        service.host_kick_guest(room, guest_id)
+        await hub.broadcast_room(room.code)
+        return _admin_room_detail(room, request)
+
+    @app.delete("/api/admin/rooms/{code}/host", response_model=AdminRoomDetail)
+    async def admin_kick_host(code: str, request: Request) -> AdminRoomDetail:
+        _require_admin(request)
+        room = service.require_room(code)
+        service.rotate_host_pin(room)
+        await hub.disconnect_role(
+            room.code,
+            "host",
+            close_code=4401,
+            reason="Host session revoked",
+        )
+        await hub.broadcast_room(room.code)
+        return _admin_room_detail(room, request)
+
+    @app.delete("/api/admin/rooms/{code}", status_code=204)
+    async def admin_end_room(code: str, request: Request) -> Response:
+        _require_admin(request)
+        room = service.require_room(code)
+        service.close_room(room.code)
+        hub.close_room(room.code)
+        return Response(status_code=204)
+
     @app.websocket("/ws/rooms/{code}")
     async def room_websocket(
         websocket: WebSocket,
@@ -675,6 +987,16 @@ def create_app(
         except RoomError as exc:
             await websocket.send_json({"type": "error", "error": exc.message})
             await websocket.close(code=4401)
+            return
+
+        if role == "host" and hub.host_connected(room.code):
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "error": "Host panel is already active on another device",
+                }
+            )
+            await websocket.close(code=4409, reason="Host panel already active")
             return
 
         client = WsClient(websocket=websocket, role=role, token=token, guest=guest)
@@ -721,7 +1043,7 @@ def create_app(
             pass
         finally:
             hub.remove(room.code, client)
-            if role == "tv" and service.rooms.get(room.code) is not None:
+            if role in {"tv", "host"} and service.rooms.get(room.code) is not None:
                 with suppress(Exception):
                     await hub.broadcast_room(room.code)
 

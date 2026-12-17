@@ -1241,8 +1241,10 @@ html:has(.bottom-nav) {
 @media (max-width: 860px) {
 	body:has(.guest-shell) .ambient-stage,
 	body:has(.host-shell) .ambient-stage,
+	body:has(.admin-shell) .ambient-stage,
 	body:has(.guest-shell)::before,
-	body:has(.host-shell)::before {
+	body:has(.host-shell)::before,
+	body:has(.admin-shell)::before {
 		display: none;
 	}
 }

@@ -54,23 +54,43 @@ No app install, no accounts — just a browser on the same network (or the deplo
 - **TV room** — create a room with room code, join QR/link, host PIN, ambient desktop background, waiting-screen fullscreen toggle.
 - **Guest remote** — join/leave, display name shown in the header, Home / Search / Favorites tabs, **Karaoke / Lyrics / Official MV** search modes, YouTube autocomplete suggestions, genre pills, recent searches, skeleton loading, infinite scroll, favorites saved locally (re-added in their saved search mode), per-owner duplicate prevention, configurable active-song quota per guest (default 4 including the song currently playing; unlimited in First come, first served mode), and Playing/Queued status on search and favorite buttons.
 - **Rotation queue** — each singer gets a turn (up to 2 songs per turn, configurable); host-added songs get their own turn; one-time host shuffle; upcoming rotation turns are summarized on the TV waiting/up-next screens and in the host and guest queues.
-- **Host panel** — Home / Search / Guests tabs:
+- **Host panel** — Home / Search / Guests tabs (header **Leave** confirmation signs out the host panel, frees the host slot, and keeps the room/TV/guests active):
   - Home: now playing with requester, play/pause, start now, skip, stop, Mute TV/Unmute TV (synced with the TV mute state), pause/resume countdown, shuffle/clear queue, grouped upcoming turns, Recently played history with Re-queue, TV QR/lock joins/Prefer ad-free toggles, TV connection status, End room.
   - Search: add songs from the host device.
   - Guests: live guest list with queued/singing status, kick guest, clear guest sessions, invite QR/link/PIN, Queue rules card (songs per guest 1–10, songs per turn 1–5, First come first served).
 - **TV show flow** — waiting screen, 10-second first-song intro / 5-second between-song countdown with requester mic/name, animated progress ring, ticking sound (the countdown screen stays up with a pulsing “starting” label until playback actually begins, holds for 2 seconds of playback, then fades/scales out smoothly), playback HUD with auto-hide controls (persistent fullscreen toggle available in the TV corner on every screen), TV keyboard shortcuts (Space play/pause, S skip, F fullscreen, M mute/unmute), up-next panel in the final 15 seconds (with QR join panel when the queue is empty), and 5-second score card with count-up, stars, badge, confetti, and applause/chime.
 - **Shared sessions** — TV, guest, and host sessions are remembered on the home page with Resume/Leave/End room actions. Returning to home from the TV pauses playback so remotes show Paused instead of frozen Playing.
+- **Super-admin panel (`/admin`)** — GitHub OAuth login restricted to the configured account (`kmcalda`). Shows live active rooms, guests, connection/session counts, host PIN/join link, now playing, queue, and history, plus admin overrides (play/pause/skip/stop/mute/clear queue), kick guest, Kick host (disconnects the host panel and rotates the host PIN), and end room. All `/api/admin/*` endpoints are cookie-gated; OAuth settings come from `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, `SUPER_ADMIN_SESSION_SECRET`, optional `SUPER_ADMIN_GITHUB_LOGIN` (default `kmcalda`) and `SUPER_ADMIN_GITHUB_ID`.
 - **Accessible modern UI** — self-hosted Plus Jakarta Sans, reduced-motion support, native confirm dialogs, responsive mobile/tablet/TV layouts, F-key fullscreen toggle on the home and TV pages, and no framework-heavy client bundle.
 
 ## Quick start
 
 ### Docker
 
+For local settings/secrets (GitHub OAuth for `/admin`, etc.), copy `.env.example` to `.env`
+(untracked by Git) and fill in the values, then run the helper script:
+
+```powershell
+Copy-Item .env.example .env
+# edit .env with your local GitHub OAuth App credentials and session secret
+powershell -ExecutionPolicy Bypass -File .\scripts\run-local.ps1
+# open http://localhost:8000 (admin: http://localhost:8000/admin)
+```
+
+Or run Docker manually with the env file:
+
 ```powershell
 docker build -t croonqueue .
-docker run --rm -p 8000:8000 croonqueue
-# open http://localhost:8000
+docker run --rm -p 8000:8000 --env-file .env croonqueue
 ```
+
+Without a `.env`, the existing defaults work:
+
+```powershell
+docker run --rm -p 8000:8000 croonqueue
+```
+
+Local GitHub OAuth App callback URL: `http://localhost:8000/api/admin/auth/github/callback`. Never commit `.env`; `.env.example` is the tracked template.
 
 ### Split dev servers
 
@@ -103,7 +123,7 @@ Phones need the host machine’s LAN address, not `localhost`:
 powershell -ExecutionPolicy Bypass -File .\scripts\run-lan.ps1
 ```
 
-The script detects the active LAN IPv4 address, builds/starts the container with `PUBLIC_BASE_URL=http://<LAN-IP>:8000`, and prints the URL to open on the TV/laptop. Phones must be on the same Wi-Fi/LAN and Windows Firewall must allow port 8000.
+The script detects the active LAN IPv4 address, builds/starts the container with `PUBLIC_BASE_URL=http://<LAN-IP>:8000`, and prints the URL to open on the TV/laptop. Pass `-NoBuild` to reuse the current local image. Phones must be on the same Wi-Fi/LAN and Windows Firewall must allow port 8000.
 
 Manual equivalent:
 
@@ -127,7 +147,7 @@ docker run --rm -p 8000:8000 -e PUBLIC_BASE_URL="http://<LAN-IP>:8000" croonqueu
 - **Kicking a guest** from the host Guests tab removes their session and queued songs and disconnects their phone.
 - **Stopping playback** clears the current song but keeps the queued songs. The TV waiting screen then shows a **Queue ready** card in place of the “Scan. Pick a song. Start singing.” headline, with scrolling song titles and a **Play queued songs** button (or Host panel’s Start now) to start the queue again.
 - **Rooms are in-memory** — a server restart, deploy, or Render free-tier spin-down clears rooms. The UI handles this by showing room-unavailable / returning guests to join.
-- **Playback** defaults to the official YouTube IFrame player first (`IFRAME_FIRST=1`; ads/YouTube UI may appear). Hosts can enable **Prefer ad-free** in the host panel TV display settings to try direct playback first for every song (falling back to YouTube if needed). The app pre-checks embeddability via YouTube oEmbed; confirmed embed-disabled videos skip the iframe and go straight to direct playback, and the next queued song is prefetched/pre-warmed when it is non-embeddable (or always when Prefer ad-free is enabled). If YouTube reports embedding is blocked (errors 101/150), the TV retries direct playback: on local/LAN runs (`PLAYBACK_MODE=auto`, default) it first uses the local server's yt-dlp resolver (fast direct googlevideo streams from the host's IP), then the public Invidious/Piped resolver and server relay (1080p cap, same-quality source retry and one 720p error retry) as needed, instead of skipping. On Render (`PLAYBACK_MODE=iframe`) server extraction is off, so the browser-probed Invidious proxy URLs + relay are used. The relay only fetches resolver metadata; video/audio bytes still load directly in the TV browser (from googlevideo or a public Invidious proxy).
+- **Playback** defaults to the official YouTube IFrame player first (`IFRAME_FIRST=1`; ads/YouTube UI may appear; captions are best-effort suppressed because YouTube controls iframe captions). Hosts can enable **Prefer ad-free** in the host panel TV display settings to try direct playback first for every song (falling back to YouTube if needed). The app pre-checks embeddability via YouTube oEmbed; confirmed embed-disabled videos skip the iframe and go straight to direct playback, and the next queued song is prefetched/pre-warmed when it is non-embeddable (or always when Prefer ad-free is enabled). If YouTube reports embedding is blocked (errors 101/150), the TV retries direct playback: on local/LAN runs (`PLAYBACK_MODE=auto`, default) it first uses the local server's yt-dlp resolver (fast direct googlevideo streams from the host's IP), then the public Invidious/Piped resolver and server relay (1080p cap, same-quality source retry and one 720p error retry) as needed, instead of skipping. On Render (`PLAYBACK_MODE=iframe`) server extraction is off, so the browser-probed Invidious proxy URLs + relay are used. The relay only fetches resolver metadata; video/audio bytes still load directly in the TV browser (from googlevideo or a public Invidious proxy).
 
 ## Troubleshooting
 
@@ -138,7 +158,7 @@ docker run --rm -p 8000:8000 -e PUBLIC_BASE_URL="http://<LAN-IP>:8000" croonqueu
 
 ## Deploying to Render
 
-`render.yaml` defines a single Docker web service with health check `/health` and `PLAYBACK_MODE=iframe` (Render’s datacenter IP is blocked for server-side yt-dlp extraction), `IFRAME_FIRST=1` (play in YouTube IFrame first), and the public Invidious/Piped resolver + metadata relay enabled only as the embed-blocked fallback. Keep the service single-instance and one worker; room state is process-local. Optional `PUBLIC_BASE_URL` overrides the origin used in QR/join links.
+`render.yaml` defines a single Docker web service with health check `/health` and `PLAYBACK_MODE=iframe` (Render’s datacenter IP is blocked for server-side yt-dlp extraction), `IFRAME_FIRST=1` (play in YouTube IFrame first), and the public Invidious/Piped resolver + metadata relay enabled only as the embed-blocked fallback. Keep the service single-instance and one worker; room state is process-local. Optional `PUBLIC_BASE_URL` overrides the origin used in QR/join links and the GitHub OAuth callback (`/api/admin/auth/github/callback`). For the `/admin` panel, create a GitHub OAuth App with that callback URL and set `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, `SUPER_ADMIN_SESSION_SECRET` (long random string), and optionally `SUPER_ADMIN_GITHUB_LOGIN` (default `kmcalda`) / `SUPER_ADMIN_GITHUB_ID`. Manual environment variables in Render work without changing `render.yaml`; if syncing the Blueprint, declare secrets with `sync: false` and `generateValue: true` as appropriate.
 
 See [`ARCHITECTURE.md`](ARCHITECTURE.md) for resolver details and deployment constraints.
 

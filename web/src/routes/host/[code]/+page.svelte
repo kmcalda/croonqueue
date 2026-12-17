@@ -234,14 +234,25 @@
 					error =
 						closeCode === 4404
 							? 'This room has ended or the server restarted.'
-							: 'Host session is no longer valid. Enter the PIN again.';
+							: closeCode === 4409
+								? 'Host panel is already active on another device.'
+								: 'Host session is no longer valid. Enter the PIN again.';
 				}
 			}
 		);
 		socket.connect();
 	}
 
-	function signOut() {
+	function leaveHost() {
+		askConfirm(
+			'Leave host panel?',
+			'The room, TV, and guests stay active. The host PIN will show on the TV again so a host can join.',
+			'Leave',
+			doLeaveHost
+		);
+	}
+
+	function doLeaveHost() {
 		socket?.close();
 		authed = false;
 		pin = '';
@@ -249,6 +260,7 @@
 		room = null;
 		clearActivityToasts();
 		clearHostPin(code);
+		void goto('/');
 	}
 
 	function showToast(message: string) {
@@ -610,7 +622,7 @@
 				<span>CroonQueue</span>
 				<span class="pill">Host</span>
 			</a>
-			<div class="row-wrap">
+			<div class="row-wrap host-header-status">
 				<button class="room-code-chip" onclick={copyCode} title="Copy room code" aria-label="Copy room code">
 					<Icon name={copiedCode ? 'check' : 'copy'} size={13} />
 					{#if copiedCode}Copied!{:else}{code}{/if}
@@ -624,10 +636,10 @@
 					{tvConnected ? 'TV connected' : 'TV offline'}
 				</span>
 				<span class="pill hide-sm">{playbackModeLabel}</span>
-				<button class="btn btn-ghost btn-small icon-label" onclick={signOut}>
-					<Icon name="lock" size={15} /> Lock panel
-				</button>
 			</div>
+			<button class="btn btn-ghost btn-small icon-label host-leave-btn" onclick={leaveHost}>
+				<Icon name="logout" size={15} /> Leave
+			</button>
 		</header>
 
 		<ActivityToasts items={activityToasts} />
@@ -1316,9 +1328,34 @@
 		flex: 0 0 auto;
 	}
 
+	.host-header {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 0.55rem 0.8rem;
+	}
+
+	.host-header-status {
+		justify-content: flex-end;
+	}
+
+	.host-leave-btn {
+		justify-self: end;
+	}
+
 	@media (max-width: 560px) {
 		.hide-sm {
 			display: none;
+		}
+
+		.host-header {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+
+		.host-header-status {
+			grid-column: 1 / -1;
+			grid-row: 2;
+			justify-content: flex-start;
 		}
 
 		.host-header .row-wrap {

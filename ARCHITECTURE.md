@@ -60,8 +60,10 @@ Countdown state includes `countdown_seconds` and `countdown_total`; pausing stor
 - Host: `X-Host-Pin` header (or `?pin=`).
 - Guest: `X-Guest-Token` header or `Authorization: Bearer <token>`.
 - TV: `X-TV-Token` header.
+- Super admin: GitHub OAuth Authorization Code flow (`/api/admin/auth/github/start` → `/api/admin/auth/github/callback`) verifies the GitHub account against `SUPER_ADMIN_GITHUB_LOGIN` (default `kmcalda`) and optional `SUPER_ADMIN_GITHUB_ID`, then sets an HMAC-signed HttpOnly `croonqueue_admin` cookie (`SUPER_ADMIN_SESSION_SECRET`, default 12h TTL). OAuth state is checked via short-lived `croonqueue_admin_state` cookie. Missing OAuth env vars disable admin endpoints (`503`) and report `enabled: false` from `/api/admin/me`.
 - Room close (`DELETE /api/rooms/{code}`) accepts either a valid TV token or valid host PIN. `Hub.close_room` removes and pops room connections immediately and closes sockets concurrently in a background task, so `DELETE` returns `204` without waiting on WebSocket close-handshake timeouts. Before closing (`4404`), it sends each client `{"type": "room_closed", "reason": "Room ended"}`; `RoomSocket` treats that as fatal `4404` so clients disconnect reliably even when the proxy delays close frames.
-- WebSocket close codes: `4404` room gone, `4401` expired/invalid token or kicked guest, `4400` bad request/unknown role. Guest fatal `4404` redirects to join missing; kicked guest (`4401`) is sent back to join and their token is cleared.
+- Host panel: only one host WebSocket is active per room; a second host connection is rejected (error message, close `4409`) without disconnecting the current host. TV/host snapshots include `host_pin` (guest snapshots have `host_pin: null`); while a host connection is active TV hides the PIN and shows “Host panel active” instead. When the host disconnects, the hub broadcasts a snapshot so TV shows the PIN again. Admin `DELETE /api/admin/rooms/{code}/host` disconnects the host socket (`4401`) and rotates the host PIN.
+- WebSocket close codes: `4404` room gone, `4401` expired/invalid token, kicked guest, or host session revoked, `4409` host panel already active, `4400` bad request/unknown role. Guest fatal `4404` redirects to join missing; kicked guest (`4401`) is sent back to join and their token is cleared.
 
 ## REST API
 
@@ -96,6 +98,17 @@ TV:
 - `GET /api/rooms/{code}/tv/state` — `HostState` for TV
 - `POST /api/rooms/{code}/tv/pause` — pause room when TV leaves playback (idempotent)
 - `GET /api/rooms/{code}/resolve/{video_id}` — direct stream resolution (TV token, local resolver)
+
+Super admin (signed admin cookie required; `503` when OAuth env is missing):
+
+- `GET /api/admin/me` — enabled/authenticated state, login and GitHub ID
+- `GET /api/admin/auth/github/start` / `GET /api/admin/auth/github/callback` / `POST /api/admin/auth/logout`
+- `GET /api/admin/overview` — totals + active room summaries with host/TV/guest WebSocket connection counts
+- `GET /api/admin/rooms/{code}` — room detail (host snapshot + history, host PIN, join URL, guests with connected status, connection counts)
+- `POST /api/admin/rooms/{code}/command` — host commands without host PIN (play/pause/skip/stop/set_muted/clear_queue/etc.)
+- `DELETE /api/admin/rooms/{code}/guests/{guest_id}` — kick guest
+- `DELETE /api/admin/rooms/{code}/host` — kick host panel, disconnect it (`4401`), rotate host PIN, return updated detail
+- `DELETE /api/admin/rooms/{code}` — end room and disconnect all clients
 
 ## WebSocket protocol
 
@@ -151,7 +164,7 @@ Both direct resolvers feed `web/src/lib/directPlayer.ts`: video-only muted in `<
   - Playback HUD auto-hides on start/idle and reveals on pointer/key; top-right room code chip; controls Play/Pause, Skip, Stop; end panel shows Up next or QR when queue empty and shrinks the video area instead of covering it.
   - Score page mirrors high-energy score card: count-up (500ms delay, 1.5s eased), sequential faceted star reveal, badge reveal at 2.2s, canvas confetti at 2.3s for 2.5s, applause/chime via `scoreSounds.ts`. Reduced motion skips animations.
   - Leaving TV sends keepalive pause request; resumed paused room shows controls with Play.
-- Host panel: authenticated header (copy code, Live, TV connected/offline, playback mode, Lock panel), 3-tab bottom nav (`Home`, `Search`, `Guests`), grouped transport/utility controls (including Mute TV synced via `set_muted`/snapshot `muted`), Now playing with requester/score icons, Guests list with Kick and clear sessions, invite QR/link/PIN, Queue rules card (First come first served + songs-per-guest/turn selects), TV display toggles (QR, lock joins, Prefer ad-free), grouped Up next turns, Recently played history with host Re-queue (`hostAddSong` using room-known video IDs), and End room. Uses native confirm `<dialog>` and no `window.confirm`.
+- Host panel: authenticated header (copy code, Live, TV connected/offline, playback mode, Leave), 3-tab bottom nav (`Home`, `Search`, `Guests`), grouped transport/utility controls (including Mute TV synced via `set_muted`/snapshot `muted`), Now playing with requester/score icons, Guests list with Kick and clear sessions, invite QR/link/PIN, Queue rules card (First come first served + songs-per-guest/turn selects), TV display toggles (QR, lock joins, Prefer ad-free), grouped Up next turns, Recently played history with host Re-queue (`hostAddSong` using room-known video IDs), and End room. Uses native confirm `<dialog>` and no `window.confirm`.
 - Guest remote: header shows `Joined as <name>`; Home/Search/Favorites tabs; favorites stored in `localStorage` under `croonqueue.favorites`; search result and favorite buttons show Playing/Queued with fixed action column; active sessions resumable from home. Guest page revalidates room state on `visibilitychange`/`focus`/`online` so mobile doesn’t stay stuck on stale playback after the room ends.
 - Activity notifications: shared `ActivityToasts.svelte` renders stacked, auto-dismissing join/add toasts on TV and host panel (last 3 kept, ~4s each, `pointer-events: none`, reduced-motion friendly). Server emits `activity` events to `tv`/`host` sockets only (host add notifies TV only; guest remotes stay quiet).
 - Shared UI: `ConfirmDialog.svelte` (`showModal`, `closedby="any"` with fallback, safe action focused), `Icon.svelte` inline SVGs, `Marquee.svelte` (ResizeObserver, overflow-only, pauses on hover, reduced motion), `ConfettiBurst.svelte` canvas.
