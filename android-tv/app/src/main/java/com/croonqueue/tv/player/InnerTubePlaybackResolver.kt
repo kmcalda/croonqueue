@@ -61,6 +61,41 @@ class InnerTubePlaybackResolver {
     )
 
     suspend fun resolve(videoId: String, maxHeight: Int = 1080): ResolvedMedia {
+        // IOS_PRODUCER reliably returns a progressive muxed video+audio MP4 without
+        // requiring a host-owned PO token provider. The automatic audio picker would
+        // otherwise choose audio-only streams when video clients need PO tokens.
+        val muxed = try {
+            extractor.extract(
+                videoId = videoId,
+                hints = ContentHints(
+                    wantVideo = false,
+                    playbackClientOverrideId = "IOS_PRODUCER",
+                ).withStreamCapabilities(
+                    allowHls = false,
+                    allowSabr = false,
+                    allowBoundedRange = false,
+                    allowProgressive = true,
+                    allowWebmVideo = false,
+                ),
+                audioQuality = AudioQuality.HIGH,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+
+        val muxedMime = muxed?.mimeType
+        if (muxed != null && muxed.audioUrl.isNotBlank() && muxedMime?.startsWith("video/") == true) {
+            return ResolvedMedia(
+                videoUrl = muxed.audioUrl,
+                videoMimeType = muxedMime,
+                headers = muxed.headers,
+            )
+        }
+
+        // Unauthenticated direct video+audio pairs currently need a PO-token provider,
+        // but keep this path for environments where InnerTubeX can supply them.
         val direct = try {
             extractor.extract(
                 videoId = videoId,
@@ -72,7 +107,7 @@ class InnerTubePlaybackResolver {
                     allowSabr = false,
                     allowBoundedRange = false,
                     allowProgressive = false,
-                    allowWebmVideo = false,
+                    allowWebmVideo = true,
                 ),
                 audioQuality = AudioQuality.HIGH,
             )
@@ -93,33 +128,6 @@ class InnerTubePlaybackResolver {
             )
         }
 
-        // Progressive fallback is muxed audio+video (typically 360p). It is only
-        // requested when a split direct video/audio pair is unavailable.
-        val muxed = try {
-            extractor.extract(
-                videoId = videoId,
-                hints = ContentHints(wantVideo = false).withStreamCapabilities(
-                    allowHls = false,
-                    allowSabr = false,
-                    allowBoundedRange = false,
-                    allowProgressive = true,
-                    allowWebmVideo = false,
-                ),
-                audioQuality = AudioQuality.HIGH,
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-
-        if (muxed != null && muxed.audioUrl.isNotBlank()) {
-            return ResolvedMedia(
-                videoUrl = muxed.audioUrl,
-                videoMimeType = muxed.mimeType ?: "video/mp4",
-                headers = muxed.headers,
-            )
-        }
-        throw PlaybackResolveException("No playable direct stream found")
+        throw PlaybackResolveException("No playable video stream found")
     }
 }

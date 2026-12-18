@@ -58,9 +58,13 @@ generous read timeout.
 
 ## Playback notes
 
-- Requests H.264/AAC direct streams up to 1080p through InnerTubeX, with a
-  progressive muxed fallback when split streams are unavailable.
-- SABR/HLS/WebM are disabled for the initial Media3 progressive pipeline.
+- Resolves streams through InnerTubeX on-device. Without a host-owned PO-token
+  provider, most direct video clients and SABR streams aren't playable, so the
+  default reliable path uses `IOS_PRODUCER` progressive muxed MP4 (typically
+  360p with AAC audio) played directly by Media3.
+- Keeps a direct split video+audio path for environments where token-free
+  playable streams are available; SABR/HLS/WebM remain disabled in the initial
+  Media3 progressive pipeline.
 - On resolution/player failure it retries once at 720p, then reports
   `player_error` so the server skips with a notice.
 - YouTube's InnerTube API is unofficial and can change without notice; pin
