@@ -52,6 +52,20 @@ class CroonQueueApi(
         )
     }
 
+    suspend fun resolvePublicStreams(
+        serverUrl: String,
+        roomCode: String,
+        tvToken: String,
+        videoId: String,
+        maxHeight: Int = 1080,
+    ): PublicResolveResponse {
+        val body = request(
+            url = "$serverUrl/api/rooms/$roomCode/resolve-public/$videoId?maxHeight=$maxHeight",
+            headers = mapOf("X-TV-Token" to tvToken),
+        ) ?: error("Empty resolver response")
+        return json.decodeFromString(body)
+    }
+
     private suspend fun request(
         url: String,
         method: String = "GET",

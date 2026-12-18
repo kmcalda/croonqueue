@@ -58,13 +58,17 @@ generous read timeout.
 
 ## Playback notes
 
-- Resolves streams through InnerTubeX on-device. Without a host-owned PO-token
-  provider, most direct video clients and SABR streams aren't playable, so the
-  default reliable path uses `IOS_PRODUCER` progressive muxed MP4 (typically
-  360p with AAC audio) played directly by Media3.
-- Keeps a direct split video+audio path for environments where token-free
-  playable streams are available; SABR/HLS/WebM remain disabled in the initial
-  Media3 progressive pipeline.
+- Resolution tries **NewPipeExtractor** first (progressive/HLS/split URLs that
+  Media3 can play directly, matching BiritBox), then InnerTubeX's token-free
+  `IOS_PRODUCER` muxed stream as a fallback.
+- If local anonymous YouTube access is blocked (for example YouTube's
+  "Sign in to confirm you're not a bot" check), the app falls back to
+  CroonQueue's TV-authenticated `resolve-public` metadata relay, just like the
+  web TV. Only metadata JSON is relayed by the server; media bytes load directly
+  in the Android TV player.
+- The ExoPlayer codec selector deprioritizes the emulator's broken
+  `c2.goldfish.h264.decoder` so API 37 emulators use `c2.android.avc.decoder`;
+  real TV hardware decoder ordering is unchanged.
 - On resolution/player failure it retries once at 720p, then reports
   `player_error` so the server skips with a notice.
 - YouTube's InnerTube API is unofficial and can change without notice; pin
@@ -72,7 +76,7 @@ generous read timeout.
 
 ## Licensing / third-party notice
 
-InnerTubeX is licensed under **GPL-3.0**. Distributing this app with InnerTubeX
-has GPL obligations; review licensing before publishing to a store or
-distributing binaries outside this repository. InnerTubeX is not affiliated
-with or endorsed by YouTube or Google.
+InnerTubeX and NewPipeExtractor are licensed under **GPL-3.0**. Distributing
+this app with these dependencies has GPL obligations; review licensing before
+publishing to a store or distributing binaries outside this repository. Neither
+project is affiliated with or endorsed by YouTube or Google.

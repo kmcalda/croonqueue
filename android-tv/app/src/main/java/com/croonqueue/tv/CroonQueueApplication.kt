@@ -4,7 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.croonqueue.tv.data.CroonQueueApi
 import com.croonqueue.tv.data.SettingsStore
-import com.croonqueue.tv.player.InnerTubePlaybackResolver
+import com.croonqueue.tv.player.NewPipePlaybackResolver
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -25,7 +25,7 @@ class AppContainer(context: Context) {
 
     val settings = SettingsStore(context)
     val api = CroonQueueApi(httpClient, json)
-    val playbackResolver = InnerTubePlaybackResolver()
+    val playbackResolver = NewPipePlaybackResolver()
 }
 
 class CroonQueueApplication : Application() {

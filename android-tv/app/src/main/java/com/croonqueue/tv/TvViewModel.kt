@@ -3,13 +3,18 @@
 package com.croonqueue.tv
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.croonqueue.tv.data.ApiException
@@ -22,7 +27,7 @@ import com.croonqueue.tv.data.SettingsStore
 import com.croonqueue.tv.data.buildWsUrl
 import com.croonqueue.tv.data.deriveJoinUrl
 import com.croonqueue.tv.data.normalizeServerUrl
-import com.croonqueue.tv.player.InnerTubePlaybackResolver
+import com.croonqueue.tv.player.NewPipePlaybackResolver
 import com.croonqueue.tv.player.ResolvedMedia
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -65,7 +70,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as CroonQueueApplication).container
     private val settings: SettingsStore = container.settings
     private val api: CroonQueueApi = container.api
-    private val resolver: InnerTubePlaybackResolver = container.playbackResolver
+    private val resolver: NewPipePlaybackResolver = container.playbackResolver
 
     private val _ui = MutableStateFlow(TvUiState())
     val ui: StateFlow<TvUiState> = _ui.asStateFlow()
@@ -579,7 +584,8 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 startProgressLoop(videoId)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Resolve/attach failed for $videoId: ${e::class.java.simpleName}: ${e.message?.take(240)}")
                 if (currentVideoId == videoId) {
                     sendPlayerError(videoId, "Could not play this video on TV")
                 }
@@ -589,17 +595,65 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun resolveWithFallback(videoId: String, maxHeight: Int): ResolvedMedia {
         return try {
-            resolver.resolve(videoId, maxHeight)
+            resolver.resolve(videoId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (maxHeight > 720) resolver.resolve(videoId, 720) else throw e
+            Log.w(TAG, "Local resolution failed for $videoId: ${e::class.java.simpleName}; trying CroonQueue relay")
+            val relay = api.resolvePublicStreams(
+                serverUrl = activeServer,
+                roomCode = activeCode,
+                tvToken = activeToken,
+                videoId = videoId,
+                maxHeight = maxHeight,
+            )
+            Log.i(
+                TAG,
+                "Relay resolved $videoId: provider=${relay.provider}, height=${relay.height}, " +
+                    "muxed=${relay.muxed}, proxied=${relay.proxied}",
+            )
+            if (relay.video.url.isBlank()) {
+                throw IllegalStateException("Relay returned no video stream")
+            }
+            val relayHeaders = mapOf(
+                "User-Agent" to (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+                    ),
+            )
+            val muxed = relay.muxed || relay.audio.url.isBlank() || relay.audio.url == relay.video.url
+            if (muxed) {
+                ResolvedMedia(
+                    videoUrl = relay.video.url,
+                    videoMimeType = relay.video.mime_type.ifBlank { "video/mp4" },
+                    headers = relayHeaders,
+                )
+            } else {
+                ResolvedMedia(
+                    videoUrl = relay.video.url,
+                    videoMimeType = relay.video.mime_type.ifBlank { "video/mp4" },
+                    audioUrl = relay.audio.url,
+                    audioMimeType = relay.audio.mime_type.ifBlank { "audio/mp4" },
+                    headers = relayHeaders,
+                )
+            }
         }
     }
 
     private fun ensurePlayer(): ExoPlayer {
         exoPlayer?.let { return it }
-        val created = ExoPlayer.Builder(getApplication<Application>()).build()
+        // The Android TV emulator's c2.goldfish.h264.decoder rejects codec-specific
+        // data on API 37. Deprioritize that decoder so the emulator falls through
+        // to c2.android.avc.decoder; real TVs have no goldfish codec and keep their
+        // normal hardware decoder ordering.
+        val codecSelector = MediaCodecSelector { mimeType, secure, tunneling ->
+            MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
+                .sortedBy { info -> if (info.name.contains("goldfish", ignoreCase = true)) 1 else 0 }
+        }
+        val renderersFactory = DefaultRenderersFactory(getApplication<Application>())
+            .setEnableDecoderFallback(true)
+            .setMediaCodecSelector(codecSelector)
+        val created = ExoPlayer.Builder(getApplication<Application>(), renderersFactory).build()
         created.addListener(
             object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -630,7 +684,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
 
                 override fun onPlayerError(error: PlaybackException) {
                     val videoId = currentVideoId ?: return
-                    handlePlaybackError(videoId)
+                    handlePlaybackError(videoId, error)
                 }
             },
         )
@@ -649,23 +703,27 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         val dataSourceFactory = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(media.headers)
             .setAllowCrossProtocolRedirects(true)
-        val videoItem = MediaItem.Builder()
-            .setUri(media.videoUrl)
-            .setMimeType(media.videoMimeType)
-            .build()
-        val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-            .createMediaSource(videoItem)
-        val source = if (!media.audioUrl.isNullOrBlank()) {
-            val audioItem = MediaItem.Builder()
-                .setUri(media.audioUrl)
-                .setMimeType(media.audioMimeType ?: "audio/mp4")
-                .build()
-            val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-                .createMediaSource(audioItem)
+        val videoSource = createMediaSource(
+            url = media.videoUrl,
+            mimeType = media.videoMimeType,
+            factory = dataSourceFactory,
+        )
+        val audioUrl = media.audioUrl?.takeIf { it.isNotBlank() && it != media.videoUrl }
+        val source = if (audioUrl != null) {
+            val audioSource = createMediaSource(
+                url = audioUrl,
+                mimeType = media.audioMimeType,
+                factory = dataSourceFactory,
+            )
             MergingMediaSource(videoSource, audioSource)
         } else {
             videoSource
         }
+        Log.i(
+            TAG,
+            "Attaching media: mime=${media.videoMimeType}, hasAudio=${audioUrl != null}, " +
+                "hls=${isHls(media.videoUrl, media.videoMimeType)}, paused=$paused",
+        )
         activePlayer.setMediaSource(source)
         activePlayer.seekTo(positionMs.coerceAtLeast(0L))
         activePlayer.prepare()
@@ -673,7 +731,28 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         activePlayer.volume = if (_ui.value.room?.muted == true) 0f else 1f
     }
 
-    private fun handlePlaybackError(videoId: String) {
+    private fun createMediaSource(
+        url: String,
+        mimeType: String?,
+        factory: DefaultHttpDataSource.Factory,
+    ): MediaSource {
+        val mediaItem = MediaItem.fromUri(url)
+        return if (isHls(url, mimeType)) {
+            HlsMediaSource.Factory(factory).createMediaSource(mediaItem)
+        } else {
+            ProgressiveMediaSource.Factory(factory).createMediaSource(mediaItem)
+        }
+    }
+
+    private fun isHls(url: String, mimeType: String?): Boolean =
+        url.contains(".m3u8", ignoreCase = true) ||
+            mimeType?.contains("mpegurl", ignoreCase = true) == true
+
+    private fun handlePlaybackError(videoId: String, error: PlaybackException) {
+        Log.w(
+            TAG,
+            "Player error for $videoId: code=${error.errorCodeName}, cause=${error.cause?.javaClass?.simpleName}",
+        )
         if (errorSentFor == videoId) return
         if (errorRetriedFor != videoId) {
             errorRetriedFor = videoId
@@ -727,6 +806,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun sendPlayerError(videoId: String, message: String) {
         if (errorSentFor == videoId) return
+        Log.w(TAG, "Reporting player_error for $videoId: $message")
         errorSentFor = videoId
         socket?.send(
             buildJsonObject {
@@ -783,6 +863,8 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             ?: "Network error. Check the server URL and connection."
     }
 }
+
+private const val TAG = "CroonQueueTV"
 
 private fun JsonObject.str(key: String): String? =
     (this[key] as? JsonPrimitive)?.contentOrNull

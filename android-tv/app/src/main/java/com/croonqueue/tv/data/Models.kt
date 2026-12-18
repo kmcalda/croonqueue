@@ -70,6 +70,26 @@ data class HostState(
 )
 
 @Serializable
+data class DirectMedia(
+    val url: String = "",
+    val mime_type: String = "",
+)
+
+@Serializable
+data class PublicResolveResponse(
+    val video_id: String = "",
+    val title: String = "",
+    val duration_ms: Long = 0,
+    val video: DirectMedia = DirectMedia(),
+    val audio: DirectMedia = DirectMedia(),
+    val provider: String = "",
+    val instance: String = "",
+    val height: Int = 0,
+    val muxed: Boolean = false,
+    val proxied: Boolean = false,
+)
+
+@Serializable
 data class ApiErrorPayload(
     val error: String? = null,
 )
