@@ -29,6 +29,7 @@ import com.croonqueue.tv.data.buildWsUrl
 import com.croonqueue.tv.data.deriveJoinUrl
 import com.croonqueue.tv.data.normalizeServerUrl
 import com.croonqueue.tv.player.NewPipePlaybackResolver
+import com.croonqueue.tv.player.PublicInvidiousResolver
 import com.croonqueue.tv.player.ResolvedMedia
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -81,6 +82,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private val settings: SettingsStore = container.settings
     private val api: CroonQueueApi = container.api
     private val resolver: NewPipePlaybackResolver = container.playbackResolver
+    private val publicFallback = PublicInvidiousResolver()
 
     private val _ui = MutableStateFlow(TvUiState())
     val ui: StateFlow<TvUiState> = _ui.asStateFlow()
@@ -657,7 +659,13 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         beginLoad(videoId, positionMs.coerceAtLeast(0L), paused, maxHeight)
     }
 
-    private fun beginLoad(videoId: String, positionMs: Long, paused: Boolean, maxHeight: Int) {
+    private fun beginLoad(
+        videoId: String,
+        positionMs: Long,
+        paused: Boolean,
+        maxHeight: Int,
+        freshRetry: Boolean = false,
+    ) {
         currentVideoId = videoId
         resolveJob?.cancel()
         progressJob?.cancel()
@@ -670,7 +678,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         resolveJob = viewModelScope.launch {
             try {
                 val media = withContext(Dispatchers.IO) {
-                    resolveWithFallback(videoId, maxHeight)
+                    resolveWithFallback(videoId, maxHeight, freshRetry)
                 }
                 if (currentVideoId != videoId) return@launch
                 val activePlayer = ensurePlayer()
@@ -687,7 +695,17 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun resolveWithFallback(videoId: String, maxHeight: Int): ResolvedMedia {
+    private suspend fun resolveWithFallback(
+        videoId: String,
+        maxHeight: Int,
+        freshRetry: Boolean = false,
+    ): ResolvedMedia {
+        if (freshRetry) {
+            // Never reuse the failed cached stream; pick a different path.
+            val media = resolveFreshRetry(videoId, maxHeight)
+            cacheResolved(videoId, media)
+            return media
+        }
         cachedMedia(videoId)?.let { cached ->
             Log.i(TAG, "Using cached stream resolution for $videoId")
             return cached
@@ -698,46 +716,94 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Local resolution failed for $videoId: ${e::class.java.simpleName}; trying CroonQueue relay")
-            val relay = api.resolvePublicStreams(
-                serverUrl = activeServer,
-                roomCode = activeCode,
-                tvToken = activeToken,
-                videoId = videoId,
-                maxHeight = maxHeight,
-            )
-            Log.i(
-                TAG,
-                "Relay resolved $videoId: provider=${relay.provider}, height=${relay.height}, " +
-                    "muxed=${relay.muxed}, proxied=${relay.proxied}",
-            )
-            if (relay.video.url.isBlank()) {
-                throw IllegalStateException("Relay returned no video stream")
-            }
-            val relayHeaders = mapOf(
-                "User-Agent" to (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
-                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
-                    ),
-            )
-            val muxed = relay.muxed || relay.audio.url.isBlank() || relay.audio.url == relay.video.url
-            if (muxed) {
-                ResolvedMedia(
-                    videoUrl = relay.video.url,
-                    videoMimeType = relay.video.mime_type.ifBlank { "video/mp4" },
-                    headers = relayHeaders,
-                )
-            } else {
-                ResolvedMedia(
-                    videoUrl = relay.video.url,
-                    videoMimeType = relay.video.mime_type.ifBlank { "video/mp4" },
-                    audioUrl = relay.audio.url,
-                    audioMimeType = relay.audio.mime_type.ifBlank { "audio/mp4" },
-                    headers = relayHeaders,
-                )
-            }
+            resolveRelayMedia(videoId, maxHeight, force = false)
         }
         cacheResolved(videoId, media)
         return media
+    }
+
+    private suspend fun resolveRelayMedia(
+        videoId: String,
+        maxHeight: Int,
+        force: Boolean,
+    ): ResolvedMedia {
+        val relay = api.resolvePublicStreams(
+            serverUrl = activeServer,
+            roomCode = activeCode,
+            tvToken = activeToken,
+            videoId = videoId,
+            maxHeight = maxHeight,
+            force = force,
+        )
+        Log.i(
+            TAG,
+            "Relay resolved $videoId: provider=${relay.provider}, height=${relay.height}, " +
+                "muxed=${relay.muxed}, proxied=${relay.proxied}, force=$force",
+        )
+        if (relay.video.url.isBlank()) {
+            throw IllegalStateException("Relay returned no video stream")
+        }
+        val relayHeaders = mapOf(
+            "User-Agent" to (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+                ),
+        )
+        val muxed = relay.muxed || relay.audio.url.isBlank() || relay.audio.url == relay.video.url
+        return if (muxed) {
+            ResolvedMedia(
+                videoUrl = relay.video.url,
+                videoMimeType = relay.video.mime_type.ifBlank { "video/mp4" },
+                headers = relayHeaders,
+            )
+        } else {
+            ResolvedMedia(
+                videoUrl = relay.video.url,
+                videoMimeType = relay.video.mime_type.ifBlank { "video/mp4" },
+                audioUrl = relay.audio.url,
+                audioMimeType = relay.audio.mime_type.ifBlank { "audio/mp4" },
+                headers = relayHeaders,
+            )
+        }
+    }
+
+    /**
+     * Playback error recovery: the relay may hand back an Invidious proxy
+     * backend whose stream fails beyond the first chunk (for example 403 after
+     * ~1-2 MiB of audio). Probe public instances directly, then ask the relay
+     * to refresh with force, then retry local extraction.
+     */
+    private suspend fun resolveFreshRetry(videoId: String, maxHeight: Int): ResolvedMedia {
+        var lastError: Exception? = null
+        try {
+            publicFallback.resolve(videoId, maxHeight)?.let { media ->
+                Log.i(TAG, "Using public Invidious fallback for $videoId")
+                return media
+            }
+            Log.w(TAG, "Public Invidious fallback found no playable stream for $videoId")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            lastError = e
+            Log.w(TAG, "Public Invidious fallback failed for $videoId: ${e::class.java.simpleName}")
+        }
+        try {
+            return resolveRelayMedia(videoId, maxHeight, force = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            lastError = e
+            Log.w(TAG, "Relay retry failed for $videoId: ${e::class.java.simpleName}")
+        }
+        try {
+            return resolver.resolve(videoId).also { Log.i(TAG, "Local retry resolved $videoId") }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            lastError = e
+            Log.w(TAG, "Local retry failed for $videoId: ${e::class.java.simpleName}")
+        }
+        throw lastError
     }
 
     private fun cachedMedia(videoId: String): ResolvedMedia? {
@@ -909,8 +975,10 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         if (errorSentFor == videoId) return
         if (errorRetriedFor != videoId) {
             errorRetriedFor = videoId
+            resolvedCache.remove(videoId)
             val positionMs = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
-            beginLoad(videoId, positionMs, paused = false, maxHeight = 720)
+            Log.i(TAG, "Retrying $videoId with fresh resolution at ${positionMs}ms")
+            beginLoad(videoId, positionMs, paused = false, maxHeight = 720, freshRetry = true)
         } else {
             sendPlayerError(videoId, "Could not play this video on TV")
         }

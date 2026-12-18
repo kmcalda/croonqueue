@@ -379,6 +379,99 @@ def test_public_resolver_prefers_invidious_local_proxy():
     assert sum("local=true" in url for url in calls) > local_calls
 
 
+def test_public_resolver_local_proxy_tries_other_instance_when_media_fails():
+    calls: list[str] = []
+
+    class FailoverResolver(PublicResolver):
+        async def _fetch_json(self, url: str):
+            calls.append(url)
+            if "/api/v1/videos/" in url and "local=true" in url:
+                if "eu.yt.chocolatemoo53.com" in url:
+                    return local_proxy_payload("https://eu.yt.chocolatemoo53.com")
+                return local_proxy_payload("https://yt.chocolatemoo53.com")
+            raise PublicResolveError("piped blocked")
+
+        async def _resolve_media_url(self, url: str) -> str | None:
+            # The EU proxy backend fails validation past the first chunk.
+            if "eu.yt.chocolatemoo53.com" in url:
+                return None
+            if "yt.chocolatemoo53.com/videoplayback" in url:
+                return url
+            return None
+
+    resolver = FailoverResolver()
+    result = asyncio.run(resolver.resolve("aaaaaaaaaaa"))
+    assert result.provider == "invidious"
+    assert result.proxied is True
+    assert result.video.url.startswith(
+        "https://yt.chocolatemoo53.com/videoplayback?"
+    )
+    assert result.audio.url.startswith(
+        "https://yt.chocolatemoo53.com/videoplayback?"
+    )
+    assert any("eu.yt.chocolatemoo53.com/api/v1/videos/" in url for url in calls)
+    assert any("yt.chocolatemoo53.com/api/v1/videos/" in url for url in calls)
+
+
+def test_media_probe_rejects_broken_initial_or_tail_requests():
+    import httpx
+
+    total = 3_932_337
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        rng = request.headers.get("range")
+        if path == "/open-blocked":
+            if rng is None:
+                return httpx.Response(403)
+            if rng == "bytes=0-1023":
+                return httpx.Response(
+                    206, headers={"Content-Range": f"bytes 0-1023/{total}"}
+                )
+            return httpx.Response(206)
+        if path == "/tail-blocked":
+            if rng is None:
+                return httpx.Response(200, headers={"Content-Length": str(total)})
+            if rng == "bytes=0-1023":
+                return httpx.Response(
+                    206, headers={"Content-Range": f"bytes 0-1023/{total}"}
+                )
+            return httpx.Response(403)
+        if path == "/good":
+            if rng is None:
+                return httpx.Response(200, headers={"Content-Length": str(total)})
+            if rng == "bytes=0-1023":
+                return httpx.Response(
+                    206, headers={"Content-Range": f"bytes 0-1023/{total}"}
+                )
+            return httpx.Response(206)
+        return httpx.Response(404)
+
+    async def run() -> None:
+        client = httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), follow_redirects=True
+        )
+        resolver = PublicResolver()
+        resolver._client = client
+        try:
+            assert (
+                await resolver._resolve_media_url("https://media.test/open-blocked")
+                is None
+            )
+            assert (
+                await resolver._resolve_media_url("https://media.test/tail-blocked")
+                is None
+            )
+            assert (
+                await resolver._resolve_media_url("https://media.test/good")
+                == "https://media.test/good"
+            )
+        finally:
+            await client.aclose()
+
+    asyncio.run(run())
+
+
 def test_public_resolver_falls_back_to_companion_when_direct_and_proxy_unreachable():
     calls: list[str] = []
 

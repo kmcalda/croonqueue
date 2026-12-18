@@ -84,8 +84,11 @@ generous read timeout.
 - The ExoPlayer codec selector deprioritizes the emulator's broken
   `c2.goldfish.h264.decoder` so API 37 emulators use `c2.android.avc.decoder`;
   real TV hardware decoder ordering is unchanged.
-- On resolution/player failure it retries once at 720p, then reports
-  `player_error` so the server skips with a notice.
+- On playback failure it discards the cached stream and retries fresh at 720p:
+  first direct Invidious metadata from the allowlisted public instances (probing
+  both an initial open request and a tail Range request before accepting a
+  stream), then a forced `resolve-public` refresh, then local extraction. If all
+  fail it reports `player_error` so the server skips with a notice.
 - YouTube's InnerTube API is unofficial and can change without notice; pin
   exact InnerTubeX versions and test on device after upgrades.
 

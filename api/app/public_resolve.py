@@ -6,7 +6,7 @@ import os
 import re
 import time
 from typing import Any, Awaitable, Callable
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
@@ -28,6 +28,8 @@ FETCH_TIMEOUT_SECONDS = 5.0
 QUALITY_GRACE_SECONDS = 1.2
 DEFAULT_MAX_HEIGHT = 1080
 INVIDIOUS_COMPANION_BASE_URL = "https://yt.chocolatemoo53.com"
+LATE_PROBE_THRESHOLD_BYTES = 1024 * 1024
+TAIL_PROBE_BYTES = 1024
 
 
 class PublicResolveError(Exception):
@@ -80,6 +82,22 @@ def _parse_int(value: Any) -> int:
         return int(float(value))
     except (TypeError, ValueError):
         return 0
+
+
+def _content_range_total(value: Any) -> int:
+    text = str(value or "")
+    if "/" not in text:
+        return 0
+    return _parse_int(text.rsplit("/", 1)[1].strip())
+
+
+def _content_length_from_url(url: str) -> int:
+    try:
+        query = parse_qs(urlsplit(url).query)
+    except ValueError:
+        return 0
+    values = query.get("clen")
+    return _parse_int(values[0]) if values else 0
 
 
 def _parse_float(value: Any) -> float:
@@ -425,21 +443,52 @@ class PublicResolver:
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
 
-    async def _resolve_media_url(self, url: str) -> str | None:
-        if not _is_http_url(url):
-            return None
+    async def _probe_media(
+        self,
+        url: str,
+        range_header: str | None,
+    ) -> tuple[int, httpx.Headers, str] | None:
+        headers = {"Range": range_header} if range_header else {}
         try:
             async with self._http().stream(
                 "GET",
                 url,
-                headers={"Range": "bytes=0-1023"},
+                headers=headers,
                 timeout=FETCH_TIMEOUT_SECONDS,
             ) as response:
-                if response.status_code in {200, 206}:
-                    return str(response.url)
+                return response.status_code, response.headers, str(response.url)
         except Exception:  # noqa: BLE001
             return None
-        return None
+
+    async def _resolve_media_url(self, url: str) -> str | None:
+        if not _is_http_url(url):
+            return None
+        # Verify what real players need: a bounded first chunk, an open-ended
+        # initial request (ExoPlayer / HTMLMediaElement omit Range), and for
+        # larger files a bounded request near the end. Some public Invidious
+        # backends serve the first megabyte(s) and then return 403 for the rest,
+        # which a tiny first-byte preflight alone does not catch.
+        bounded, initial = await asyncio.gather(
+            self._probe_media(url, "bytes=0-1023"),
+            self._probe_media(url, None),
+        )
+        if bounded is None or bounded[0] not in {200, 206}:
+            return None
+        if initial is None or initial[0] not in {200, 206}:
+            return None
+        total = _content_range_total(bounded[1].get("content-range"))
+        if total <= 0:
+            total = _content_length_from_url(url)
+        if total <= 0 and bounded[0] == 200:
+            total = _parse_int(bounded[1].get("content-length"))
+        if total <= 0 and initial[0] == 200:
+            total = _parse_int(initial[1].get("content-length"))
+        if total > LATE_PROBE_THRESHOLD_BYTES:
+            start = max(0, total - TAIL_PROBE_BYTES)
+            tail = await self._probe_media(url, f"bytes={start}-{total - 1}")
+            if tail is None or tail[0] not in {200, 206}:
+                return None
+        return initial[2]
 
     async def _media_url_reachable(self, url: str) -> bool:
         return await self._resolve_media_url(url) is not None
@@ -485,6 +534,89 @@ class PublicResolver:
         cache[video_id] = (time.time() + CACHE_TTL_SECONDS, data, instance)
         return data, instance
 
+    async def _resolve_invidious_local(
+        self,
+        video_id: str,
+        *,
+        max_height: int,
+        force: bool,
+    ) -> PublicResolveResponse | None:
+        """Resolve via Invidious /videoplayback, trying every healthy instance.
+
+        Instances race metadata fetches in completion order; the first instance
+        whose media passes full-stream probes wins. A previously cached winner
+        is reused unless it no longer validates. Keep the pre-redirect URL so
+        the TV browser follows the instance redirect itself.
+        """
+        if force:
+            self._invidious_local_cache.pop(video_id, None)
+        cached = self._invidious_local_cache.get(video_id)
+        if cached is not None:
+            if cached[0] <= time.time():
+                self._invidious_local_cache.pop(video_id, None)
+            else:
+                try:
+                    cached_result = parse_invidious_video(
+                        cached[1], video_id, cached[2], max_height=max_height
+                    )
+                except PublicResolveError:
+                    cached_result = None
+                if cached_result is not None and await self._result_media_reachable(
+                    cached_result
+                ):
+                    return cached_result.model_copy(update={"proxied": True})
+                self._invidious_local_cache.pop(video_id, None)
+
+        now = time.time()
+        healthy = [
+            inst
+            for inst in INVIDIOUS_INSTANCES
+            if self._cooldowns.get(inst, 0) <= now
+        ]
+        candidates = healthy or list(INVIDIOUS_INSTANCES)
+        results: asyncio.Queue[
+            tuple[str, dict[str, Any] | None, Exception | None]
+        ] = asyncio.Queue()
+
+        async def fetch_one(instance: str) -> None:
+            try:
+                data = await self._fetch_json(
+                    f"{instance}/api/v1/videos/{video_id}?local=true"
+                )
+                results.put_nowait((instance, data, None))
+            except Exception as exc:  # noqa: BLE001
+                results.put_nowait((instance, None, exc))
+
+        tasks = [asyncio.create_task(fetch_one(instance)) for instance in candidates]
+        try:
+            for _ in range(len(candidates)):
+                instance, data, error = await results.get()
+                if error is not None or data is None:
+                    self._cooldowns[instance] = time.time() + INSTANCE_COOLDOWN_SECONDS
+                    continue
+                try:
+                    result = parse_invidious_video(
+                        data, video_id, instance, max_height=max_height
+                    )
+                except Exception:  # noqa: BLE001
+                    continue
+                if not await self._result_media_reachable(result):
+                    continue
+                self._cooldowns.pop(instance, None)
+                self._invidious_local_cache[video_id] = (
+                    time.time() + CACHE_TTL_SECONDS,
+                    data,
+                    instance,
+                )
+                return result.model_copy(update={"proxied": True})
+            return None
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+
     async def _resolve_invidious(
         self,
         video_id: str,
@@ -493,27 +625,12 @@ class PublicResolver:
         force: bool,
     ) -> PublicResolveResponse:
         # 1) Invidious /videoplayback proxy from ?local=true metadata supports
-        # Range requests and full-length streaming. Keep the pre-redirect URL
-        # so the TV browser follows the instance redirect itself.
-        try:
-            local_data, local_instance = await self._invidious_metadata(
-                video_id,
-                max_height=max_height,
-                force=force,
-                local=True,
-            )
-            local_result = parse_invidious_video(
-                local_data,
-                video_id,
-                local_instance,
-                max_height=max_height,
-            )
-        except PublicResolveError:
-            local_result = None
-        if local_result is not None and await self._result_media_reachable(
-            local_result
-        ):
-            return local_result.model_copy(update={"proxied": True})
+        # Range requests and full-length streaming.
+        local_result = await self._resolve_invidious_local(
+            video_id, max_height=max_height, force=force
+        )
+        if local_result is not None:
+            return local_result
 
         # 2) Direct googlevideo URLs from non-local metadata as fallback.
         direct_data: dict[str, Any] | None = None

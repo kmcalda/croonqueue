@@ -71,9 +71,11 @@ class CroonQueueApi(
         tvToken: String,
         videoId: String,
         maxHeight: Int = 1080,
+        force: Boolean = false,
     ): PublicResolveResponse {
+        val forceQuery = if (force) "&force=true" else ""
         val body = request(
-            url = "$serverUrl/api/rooms/$roomCode/resolve-public/$videoId?maxHeight=$maxHeight",
+            url = "$serverUrl/api/rooms/$roomCode/resolve-public/$videoId?maxHeight=$maxHeight$forceQuery",
             headers = mapOf("X-TV-Token" to tvToken),
         ) ?: error("Empty resolver response")
         return json.decodeFromString(body)
