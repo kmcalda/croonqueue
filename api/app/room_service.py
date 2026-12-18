@@ -197,7 +197,15 @@ class RoomService:
     def close_room(self, code: str) -> Room:
         room = self.require_room(code)
         self.rooms.pop(room.code, None)
+        self._purge_room_cursors(room)
         return room
+
+    def _purge_room_cursors(self, room: Room) -> None:
+        guest_owners = {guest.id for guest in room.guests.values()}
+        host_owner = f"host:{room.code}"
+        for key, cursor in list(self.search_cursors.items()):
+            if cursor.owner_id in guest_owners or cursor.owner_id == host_owner:
+                self.search_cursors.pop(key, None)
 
     def require_guest(self, room: Room, token: str | None) -> Guest:
         if not token:
