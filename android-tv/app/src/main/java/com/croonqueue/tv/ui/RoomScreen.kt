@@ -10,10 +10,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -74,7 +76,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -1285,9 +1289,19 @@ private fun ScoreStar(
     compact: Boolean,
 ) {
     val scale by animateFloatAsState(
-        targetValue = if (revealed) 1f else 0f,
-        animationSpec = tween(durationMillis = 430, easing = FastOutSlowInEasing),
+        targetValue = if (revealed) 1f else 0.2f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 300f),
         label = "score-star",
+    )
+    val glow = rememberInfiniteTransition(label = "score-star-glow")
+    val glowAlpha by glow.animateFloat(
+        initialValue = 0.3f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "score-star-glow-alpha",
     )
     val baseSize = when {
         compact && middle -> 58.dp
@@ -1295,27 +1309,80 @@ private fun ScoreStar(
         middle -> 92.dp
         else -> 78.dp
     }
-    Box(
+    Canvas(
         modifier = Modifier
             .size(baseSize)
             .graphicsLayer {
-                alpha = scale
-                scaleX = 0.25f + 0.75f * scale
-                scaleY = 0.25f + 0.75f * scale
+                alpha = if (revealed) 1f else 0f
+                scaleX = scale
+                scaleY = scale
             },
-        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = "★",
-            color = if (filled) Gold else Color.White.copy(alpha = 0.15f),
-            fontSize = when {
-                compact && middle -> 50.sp
-                compact -> 43.sp
-                middle -> 82.sp
-                else -> 68.sp
-            },
-            lineHeight = 58.sp,
-        )
+        val w = size.width
+        val h = size.height
+        val center = Offset(w / 2f, h / 2f)
+        if (filled) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(Gold.copy(alpha = 0.26f * glowAlpha), Color.Transparent),
+                    center = center,
+                    radius = w * 0.65f,
+                ),
+                radius = w * 0.65f,
+                center = center,
+            )
+        }
+        fun p(x: Float, y: Float): Offset = Offset(w * x / 100f, h * y / 100f)
+        val star = Path().apply {
+            moveTo(p(50f, 4f).x, p(50f, 4f).y)
+            lineTo(p(62f, 36f).x, p(62f, 36f).y)
+            lineTo(p(96f, 38f).x, p(96f, 38f).y)
+            lineTo(p(69f, 59f).x, p(69f, 59f).y)
+            lineTo(p(79f, 93f).x, p(79f, 93f).y)
+            lineTo(p(50f, 74f).x, p(50f, 74f).y)
+            lineTo(p(21f, 93f).x, p(21f, 93f).y)
+            lineTo(p(31f, 59f).x, p(31f, 59f).y)
+            lineTo(p(4f, 38f).x, p(4f, 38f).y)
+            lineTo(p(38f, 36f).x, p(38f, 36f).y)
+            close()
+        }
+        if (filled) {
+            drawPath(
+                path = star,
+                brush = Brush.linearGradient(listOf(Color(0xFFFFE27A), Color(0xFFF0A030))),
+            )
+            val topFacet = Path().apply {
+                moveTo(p(50f, 16f).x, p(50f, 16f).y)
+                lineTo(p(58f, 38f).x, p(58f, 38f).y)
+                lineTo(p(50f, 52f).x, p(50f, 52f).y)
+                lineTo(p(42f, 38f).x, p(42f, 38f).y)
+                close()
+            }
+            val rightFacet = Path().apply {
+                moveTo(p(50f, 52f).x, p(50f, 52f).y)
+                lineTo(p(69f, 59f).x, p(69f, 59f).y)
+                lineTo(p(79f, 85f).x, p(79f, 85f).y)
+                lineTo(p(50f, 70f).x, p(50f, 70f).y)
+                close()
+            }
+            val leftFacet = Path().apply {
+                moveTo(p(50f, 52f).x, p(50f, 52f).y)
+                lineTo(p(31f, 59f).x, p(31f, 59f).y)
+                lineTo(p(21f, 85f).x, p(21f, 85f).y)
+                lineTo(p(50f, 70f).x, p(50f, 70f).y)
+                close()
+            }
+            drawPath(topFacet, Color(0xFFFF7FC0).copy(alpha = 0.85f))
+            drawPath(rightFacet, Color(0xFFE0489A).copy(alpha = 0.6f))
+            drawPath(leftFacet, Color(0xFFFF8ED0).copy(alpha = 0.7f))
+            drawPath(
+                path = star,
+                color = Color(0xFFF7B84A),
+                style = Stroke(width = 1.8.dp.toPx(), join = StrokeJoin.Round),
+            )
+        } else {
+            drawPath(star, Color.White.copy(alpha = 0.14f))
+        }
     }
 }
 
@@ -1451,6 +1518,18 @@ private fun PlaybackScreen(
         val progress = if (durationMs > 0) positionMs.toFloat() / durationMs.toFloat() else 0f
         val remainingMs = durationMs - positionMs
         val paused = room.playback == "PAUSED" || ui.playerStatus == "PAUSED"
+        val showUpNext = durationMs > 0 && remainingMs > 0 && remainingMs <= 15_000
+        val upNextPanelWidth = if (compact) 210.dp else 310.dp
+        val upNextEndInset = if (compact) 12.dp else 24.dp
+        val upNextReserve by animateDpAsState(
+            targetValue = if (showUpNext) {
+                upNextPanelWidth + upNextEndInset + if (compact) 8.dp else 14.dp
+            } else {
+                0.dp
+            },
+            animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing),
+            label = "upnext-reserve",
+        )
 
         var hudVisible by remember { mutableStateOf(false) }
         var hudActivity by remember { mutableIntStateOf(0) }
@@ -1520,7 +1599,9 @@ private fun PlaybackScreen(
                         }
                     },
                     update = { view -> view.player = player },
-                    modifier = Modifier.fillMaxSize(),
+                    // Shrink/move the video into the left area while the up-next
+                    // panel is open, matching the web player's right reserve.
+                    modifier = Modifier.fillMaxSize().padding(end = upNextReserve),
                 )
             }
 
@@ -1594,7 +1675,7 @@ private fun PlaybackScreen(
                     .padding(
                         start = if (compact) 10.dp else 18.dp,
                         top = if (compact) 8.dp else 14.dp,
-                        end = if (compact) 126.dp else 170.dp,
+                        end = (if (compact) 126.dp else 170.dp) + upNextReserve,
                     )
                     .fillMaxWidth(),
             ) {
@@ -1674,7 +1755,7 @@ private fun PlaybackScreen(
             }
 
             // Up-next / keep-party-going panel in the final 15 seconds.
-            if (durationMs > 0 && remainingMs > 0 && remainingMs <= 15_000) {
+            if (showUpNext) {
                 UpNextPanel(
                     room = room,
                     joinUrl = ui.joinUrl,
@@ -1682,7 +1763,7 @@ private fun PlaybackScreen(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(
-                            end = if (compact) 12.dp else 24.dp,
+                            end = upNextEndInset,
                             top = if (compact) 58.dp else 88.dp,
                             bottom = if (compact) 62.dp else 104.dp,
                         ),
