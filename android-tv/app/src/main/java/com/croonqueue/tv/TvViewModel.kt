@@ -334,6 +334,21 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         reportPlayerState(if (shouldPlay) "PLAYING" else "PAUSED", activePlayer, videoId)
     }
 
+    fun toggleMute() {
+        val pin = _ui.value.hostPin.ifBlank { _ui.value.room?.host_pin.orEmpty() }
+        if (pin.isBlank() || activeCode.isBlank()) return
+        val nextMuted = !(_ui.value.room?.muted ?: false)
+        viewModelScope.launch {
+            try {
+                api.setMuted(activeServer, activeCode, pin, nextMuted)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(notice = userMessage(e)) }
+            }
+        }
+    }
+
     fun playQueuedSongs() {
         sendHostCommand("play")
     }

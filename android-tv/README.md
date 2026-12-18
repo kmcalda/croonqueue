@@ -15,8 +15,13 @@ guest controls remain on the web/mobile app.
   [InnerTubeX](https://github.com/MetrolistGroup/innertubex) and direct playback
   via Media3/ExoPlayer. Media bytes and signed URLs never pass through the
   CroonQueue backend.
-- Compose UI for waiting/QR, countdown, playback, score, setup/home, and
-  room-end/exit confirmations.
+- Web-parity Compose TV UI: waiting/queue-ready screen, circular countdown
+  ring with countdown ticks, animated score count-up/stars/badge/confetti with
+  applause + chime sounds, and a web-style auto-hiding playback HUD (floating
+  topbar, bottom Play/Pause/Skip/Stop pill, persistent room chip, corner
+  mute/room-options buttons, final-15s up-next panel).
+- Native vector icons and score sound assets copied from the web app
+  (`res/drawable/ic_*.xml`, `res/raw/score_*.{mp3,wav}`).
 - Supports HTTP servers on a local LAN (cleartext enabled for self-hosted use).
 
 ## Requirements

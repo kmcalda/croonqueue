@@ -89,6 +89,7 @@ fun CroonQueueApp(viewModel: TvViewModel) {
                     onPlayQueued = viewModel::playQueuedSongs,
                     onSkip = viewModel::skipSong,
                     onStop = viewModel::stopSong,
+                    onToggleMute = viewModel::toggleMute,
                     onPauseAndExit = viewModel::pauseAndExit,
                     onEndRoom = viewModel::endRoom,
                     onDismissError = viewModel::dismissError,

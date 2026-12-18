@@ -15,6 +15,12 @@ private data class HostCommandBody(
     val command: String,
 )
 
+@Serializable
+private data class MutedCommandBody(
+    val command: String = "set_muted",
+    val muted: Boolean,
+)
+
 class ApiException(
     val status: Int,
     message: String,
@@ -84,6 +90,20 @@ class CroonQueueApi(
             method = "POST",
             headers = mapOf("X-Host-Pin" to hostPin),
             body = json.encodeToString(HostCommandBody(command)),
+        )
+    }
+
+    suspend fun setMuted(
+        serverUrl: String,
+        roomCode: String,
+        hostPin: String,
+        muted: Boolean,
+    ) {
+        request(
+            url = "$serverUrl/api/rooms/$roomCode/host/command",
+            method = "POST",
+            headers = mapOf("X-Host-Pin" to hostPin),
+            body = json.encodeToString(MutedCommandBody(muted = muted)),
         )
     }
 
