@@ -131,6 +131,20 @@
 
 	let authLoadToken = 0;
 
+	function consumeHostInvitePin(): string | null {
+		if (typeof window === 'undefined') return null;
+		const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+		const rawPin = params.get('pin');
+		if (rawPin === null) return null;
+		window.history.replaceState(
+			window.history.state,
+			'',
+			`${window.location.pathname}${window.location.search}`
+		);
+		const cleaned = rawPin.replace(/\D/g, '').slice(0, 6);
+		return cleaned.length === 6 ? cleaned : null;
+	}
+
 	onMount(() => {
 		return () => {
 			if (toastTimer) clearTimeout(toastTimer);
@@ -140,6 +154,7 @@
 	$effect(() => {
 		const currentCode = code;
 		const loadToken = ++authLoadToken;
+		const invitePin = consumeHostInvitePin();
 		socket?.close();
 		socket = null;
 		pin = '';
@@ -155,8 +170,9 @@
 		tab = 'home';
 		clearActivityToasts();
 		const stored = getHostPin(currentCode);
-		if (stored) {
-			void initHost(stored, currentCode, loadToken);
+		const candidate = invitePin ?? stored;
+		if (candidate) {
+			void initHost(candidate, currentCode, loadToken);
 		} else {
 			authChecked = true;
 		}
@@ -616,7 +632,7 @@
 				<RoomCodeChanger {code} onchange={(next) => goto(`/host/${next}`)} />
 			</div>
 			{#if !authChecked}
-				<div class="card empty"><span class="spinner"></span> Checking saved PIN…</div>
+				<div class="card empty"><span class="spinner"></span> Checking host access…</div>
 			{:else}
 				<div class="card stack">
 					<p class="small muted">

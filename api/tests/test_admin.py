@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from app.admin import AdminAuth
-from app.main import create_app
+from app.main import _host_invite_url, create_app
 from app.search import FakeSearchProvider
 
 
@@ -146,6 +146,54 @@ def test_admin_overview_room_detail_and_actions(admin_client: TestClient, monkey
     assert ended.status_code == 204
     assert client.get(f"/api/admin/rooms/{code}").status_code == 404
     assert client.get("/api/admin/overview").json()["totals"]["rooms"] == 0
+
+
+def test_admin_host_invite_url(monkeypatch):
+    class FakeURL:
+        scheme = "http"
+        netloc = "internal:8000"
+
+    class FakeRequest:
+        headers = {
+            "x-forwarded-proto": "https",
+            "x-forwarded-host": "party.example",
+        }
+        url = FakeURL()
+
+    monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
+    assert (
+        _host_invite_url(FakeRequest(), "ABC123", "012345")
+        == "https://party.example/host/ABC123#pin=012345"
+    )
+
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://karaoke.example/")
+    assert (
+        _host_invite_url(FakeRequest(), "ABC123", "012345")
+        == "https://karaoke.example/host/ABC123#pin=012345"
+    )
+
+
+def test_admin_host_invite_qr(admin_client: TestClient, monkeypatch):
+    client = admin_client
+    created = client.post("/api/rooms").json()
+    code = created["code"]
+
+    assert client.get(f"/api/admin/rooms/{code}/host-qr.svg").status_code == 401
+    _login_as_kmcalda(client, monkeypatch)
+    qr = client.get(f"/api/admin/rooms/{code}/host-qr.svg")
+    assert qr.status_code == 200
+    assert qr.headers["content-type"].startswith("image/svg+xml")
+    assert qr.headers["cache-control"] == "no-store"
+    assert b"<svg" in qr.content
+
+    kicked = client.delete(f"/api/admin/rooms/{code}/host")
+    assert kicked.status_code == 200
+    assert kicked.json()["host_pin"] != created["host_pin"]
+    rotated = client.get(f"/api/admin/rooms/{code}/host-qr.svg")
+    assert rotated.status_code == 200
+    assert rotated.content != qr.content
+
+    assert client.get("/api/admin/rooms/NOPE00/host-qr.svg").status_code == 404
 
 
 def test_single_host_connection_and_admin_kick_host(admin_client: TestClient, monkeypatch):

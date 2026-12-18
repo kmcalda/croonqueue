@@ -640,28 +640,20 @@
 			{#if activeDetail}
 				<section class="card stack admin-invite-side">
 					<div class="card-title">
-						<span class="row"><Icon name="qr" size={16} /> Invite guests</span>
+						<span class="row"><Icon name="lock" size={16} /> Host invite</span>
 					</div>
 					<div class="admin-invite-grid">
-						<div
-							class="qr-frame"
-							class:hidden-qr={!activeDetail.room.settings.qr_visible}
-						>
+						<div class="qr-frame">
 							<img
-								src={`/api/rooms/${activeDetail.code}/qr.svg`}
-								alt={`QR code to join room ${activeDetail.code}`}
+								src={`/api/admin/rooms/${encodeURIComponent(
+									activeDetail.code
+								)}/host-qr.svg#${encodeURIComponent(activeDetail.host_pin)}`}
+								alt={`QR code to open the host panel for room ${activeDetail.code}`}
 							/>
 						</div>
 						<div class="admin-invite-info">
-							<div class="small muted">
-								{#if activeDetail.room.settings.qr_visible}
-									Scan to join the room.
-								{:else}
-									TV QR is hidden. Joins are {activeDetail.room.settings.joins_locked
-										? 'locked'
-										: 'still open'}.
-								{/if}
-							</div>
+							<div class="small muted">Scan to open the host panel.</div>
+							<div class="tiny muted">Includes the current host PIN.</div>
 						</div>
 					</div>
 				</section>
@@ -1017,28 +1009,20 @@
 					</section>
 					<section class="admin-invite-card stack admin-invite-mobile">
 						<div class="card-title">
-							<span class="row"><Icon name="qr" size={16} /> Invite guests</span>
+							<span class="row"><Icon name="lock" size={16} /> Host invite</span>
 						</div>
 						<div class="admin-invite-grid">
-							<div
-								class="qr-frame"
-								class:hidden-qr={!activeDetail.room.settings.qr_visible}
-							>
+							<div class="qr-frame">
 								<img
-									src={`/api/rooms/${activeDetail.code}/qr.svg`}
-									alt={`QR code to join room ${activeDetail.code}`}
+									src={`/api/admin/rooms/${encodeURIComponent(
+										activeDetail.code
+									)}/host-qr.svg#${encodeURIComponent(activeDetail.host_pin)}`}
+									alt={`QR code to open the host panel for room ${activeDetail.code}`}
 								/>
 							</div>
 							<div class="admin-invite-info">
-								<div class="small muted">
-									{#if activeDetail.room.settings.qr_visible}
-										Scan to join the room.
-									{:else}
-										TV QR is hidden. Joins are {activeDetail.room.settings.joins_locked
-											? 'locked'
-											: 'still open'}.
-									{/if}
-								</div>
+								<div class="small muted">Scan to open the host panel.</div>
+								<div class="tiny muted">Includes the current host PIN.</div>
 							</div>
 						</div>
 					</section>

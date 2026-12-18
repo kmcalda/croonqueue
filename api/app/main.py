@@ -296,6 +296,10 @@ def _join_url(request: Request, code: str) -> str:
     return f"{_public_base_url(request)}/join/{code}"
 
 
+def _host_invite_url(request: Request, code: str, pin: str) -> str:
+    return f"{_public_base_url(request)}/host/{code}#pin={pin}"
+
+
 def _admin_callback_url(request: Request) -> str:
     configured = os.environ.get("GITHUB_OAUTH_REDIRECT_URI", "").strip()
     if configured:
@@ -959,6 +963,17 @@ def create_app(
             ),
             totals=totals,
             rooms=summaries,
+        )
+
+    @app.get("/api/admin/rooms/{code}/host-qr.svg")
+    async def admin_host_qr(code: str, request: Request) -> Response:
+        _require_admin(request)
+        room = service.require_room(code)
+        invite_url = _host_invite_url(request, room.code, room.host_pin)
+        return Response(
+            content=_qr_svg(invite_url),
+            media_type="image/svg+xml",
+            headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/api/admin/rooms/{code}", response_model=AdminRoomDetail)
