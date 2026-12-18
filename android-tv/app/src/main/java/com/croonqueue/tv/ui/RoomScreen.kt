@@ -91,6 +91,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -390,37 +391,6 @@ private fun CornerIconButton(
 }
 
 @Composable
-private fun AmbientWaitingBackdrop(content: @Composable () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF1A0C2B), Color(0xFF0B0715)))),
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(WaitingPink.copy(alpha = 0.14f), Color.Transparent),
-                    center = Offset(size.width * 0.15f, size.height * 0.15f),
-                    radius = size.maxDimension * 0.62f,
-                ),
-                radius = size.maxDimension * 0.62f,
-                center = Offset(size.width * 0.15f, size.height * 0.15f),
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(WaitingCyan.copy(alpha = 0.10f), Color.Transparent),
-                    center = Offset(size.width * 0.86f, size.height * 0.86f),
-                    radius = size.maxDimension * 0.58f,
-                ),
-                radius = size.maxDimension * 0.58f,
-                center = Offset(size.width * 0.86f, size.height * 0.86f),
-            )
-        }
-        content()
-    }
-}
-
-@Composable
 private fun WaitingScreen(
     room: RoomSnapshot,
     ui: TvUiState,
@@ -657,13 +627,15 @@ private fun QueueReadyCard(
                             .clip(RoundedCornerShape(6.dp)),
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(
+                    MarqueeText(
                         text = item.title,
-                        color = Color.White,
-                        fontSize = if (compact) 11.sp else 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            color = Color.White,
+                            fontSize = if (compact) 11.sp else 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        speed = 30,
+                        always = true,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -949,14 +921,16 @@ private fun CountdownStageContent(
                             compact = compact,
                         )
                         Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
-                        Text(
+                        MarqueeText(
                             text = room.now_playing?.title.orEmpty(),
-                            color = Color.White,
-                            fontSize = if (compact) 21.sp else 34.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            lineHeight = if (compact) 23.sp else 37.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                color = Color.White,
+                                fontSize = if (compact) 21.sp else 34.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                lineHeight = if (compact) 23.sp else 37.sp,
+                            ),
+                            speed = 65,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
@@ -1217,14 +1191,16 @@ private fun ScoreScreen(
                         )
                     }
                     Spacer(Modifier.height(if (compact) 2.dp else 5.dp))
-                    Text(
+                    MarqueeText(
                         text = room.now_playing?.title.orEmpty(),
-                        color = Color.White,
-                        fontSize = if (compact) 22.sp else 34.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            color = Color.White,
+                            fontSize = if (compact) 22.sp else 34.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        ),
+                        speed = 65,
+                        centerWhenFits = true,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
                         text = room.now_playing?.channel.orEmpty(),
@@ -1693,13 +1669,15 @@ private fun PlaybackScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 14.dp)) {
-                            Text(
+                            MarqueeText(
                                 text = nowPlaying.title,
-                                color = Color.White,
-                                fontSize = if (compact) 13.sp else 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    color = Color.White,
+                                    fontSize = if (compact) 13.sp else 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                ),
+                                speed = 55,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                             if (nowPlaying.added_by.isNotBlank()) {
                                 Text(
@@ -1956,13 +1934,14 @@ private fun UpNextPanel(
                                 .clip(RoundedCornerShape(5.dp)),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(
+                        MarqueeText(
                             text = item.title,
-                            color = Color.White,
-                            fontSize = if (compact) 9.sp else 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                color = Color.White,
+                                fontSize = if (compact) 9.sp else 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            speed = 30,
                             modifier = Modifier.weight(1f),
                         )
                     }

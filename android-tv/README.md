@@ -23,6 +23,11 @@ guest controls remain on the web/mobile app.
   mute/room-options buttons, final-15s up-next panel).
 - Native vector icons and score sound assets copied from the web app
   (`res/drawable/ic_*.xml`, `res/raw/score_*.{mp3,wav}`).
+- Web-style scrolling marquee titles (speed/always/center-when-fits behavior)
+  in the queue-ready list, countdown, score, playback topbar, and up-next panel.
+- Animated waiting-room ambient backdrop ported from the web: drifting aurora
+  blobs, sweeping beams, floating orbs and note tiles, twinkling stars,
+  bouncing EQ bars, and vignette.
 - Supports HTTP servers on a local LAN (cleartext enabled for self-hosted use).
 
 ## Requirements
