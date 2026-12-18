@@ -88,11 +88,11 @@ fun TvButton(
             disabledContainerColor = container.copy(alpha = 0.45f),
             disabledContentColor = Color.White.copy(alpha = 0.55f),
         ),
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
     ) {
         Text(
             text = text,
-            fontSize = 16.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )

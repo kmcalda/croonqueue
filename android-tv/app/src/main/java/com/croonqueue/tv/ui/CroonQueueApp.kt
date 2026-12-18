@@ -137,32 +137,26 @@ private fun SetupScreen(
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 760.dp).padding(48.dp),
+            modifier = Modifier.widthIn(max = 700.dp).padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            BrandLogo()
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "CroonQueue TV",
-                color = Color.White,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(28.dp))
+            BrandLogo(compact = true)
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = "Connect to your CroonQueue server",
                 color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Use CroonQueue on Render, a server on your LAN, or your own deployment.",
-                color = TvTextMuted,
-                fontSize = 15.sp,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Use Render, a server on your LAN, or your own deployment.",
+                color = TvTextMuted,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = url,
                 onValueChange = { url = it },
@@ -176,29 +170,31 @@ private fun SetupScreen(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
-                text = "HTTP is supported for local/LAN servers. Render Free instances may take up to a minute to wake.",
+                text = "HTTP is supported for local/LAN servers. Render Free may take up to a minute to wake.",
                 color = TvTextMuted,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 textAlign = TextAlign.Center,
             )
             if (ui.error != null) {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(8.dp))
                 BannerText(text = ui.error, error = true, modifier = Modifier.fillMaxWidth())
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(10.dp))
             if (ui.busy) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = TvPrimary)
-                    Spacer(Modifier.height(12.dp))
-                    Text("Connecting to server…", color = TvTextMuted, fontSize = 15.sp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(color = TvPrimary, modifier = Modifier.size(28.dp))
+                    Text("Connecting to server…", color = TvTextMuted, fontSize = 14.sp)
                 }
             } else {
                 TvButton(
                     text = "Save & Connect",
                     onClick = { onSave(url) },
-                    modifier = Modifier.width(260.dp),
+                    modifier = Modifier.width(240.dp),
                 )
             }
         }
@@ -216,89 +212,106 @@ private fun HomeScreen(
     onDismissNotice: () -> Unit,
 ) {
     Box(
-        modifier = Modifier.fillMaxSize().background(TvBackground).padding(48.dp),
+        modifier = Modifier.fillMaxSize().background(TvBackground).padding(16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 820.dp),
+            modifier = Modifier
+                .widthIn(max = 900.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            BrandLogo()
-            Spacer(Modifier.height(12.dp))
+            BrandLogo(compact = true)
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = "Android TV",
                 color = TvTextMuted,
-                fontSize = 18.sp,
+                fontSize = 12.sp,
                 letterSpacing = 2.sp,
-            )
-            Spacer(Modifier.height(26.dp))
-            Text(
-                text = "Turn this TV into a CroonQueue room",
-                color = Color.White,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = ui.serverUrl,
-                color = TvCyan,
-                fontSize = 15.sp,
+                text = "Turn this TV into a CroonQueue room",
+                color = Color.White,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = ui.serverUrl,
+                color = TvCyan,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(10.dp))
             if (ui.notice != null) {
                 BannerText(text = ui.notice, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
             }
             if (ui.error != null) {
                 BannerText(text = ui.error, error = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 TvButton(text = "Dismiss", onClick = onDismissError, primary = false)
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
             }
             if (ui.busy) {
-                CircularProgressIndicator(color = TvPrimary)
-                Spacer(Modifier.height(12.dp))
-                Text("Creating room / contacting server…", color = TvTextMuted)
-            } else {
-                if (ui.hasSavedSession && !ui.savedRoomCode.isNullOrBlank()) {
-                    TvButton(
-                        text = "Resume TV room ${ui.savedRoomCode}",
-                        onClick = onResume,
-                        modifier = Modifier.width(360.dp),
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    TvButton(
-                        text = "Forget saved TV room",
-                        onClick = onForget,
-                        primary = false,
-                        modifier = Modifier.width(360.dp),
-                    )
-                    Spacer(Modifier.height(18.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(color = TvPrimary, modifier = Modifier.size(28.dp))
+                    Text("Creating room / contacting server…", color = TvTextMuted, fontSize = 14.sp)
                 }
-                TvButton(
-                    text = "Start new TV room",
-                    onClick = onStartRoom,
-                    modifier = Modifier.width(360.dp),
-                )
-                Spacer(Modifier.height(12.dp))
-                TvButton(
-                    text = "Change server",
-                    onClick = onEditServer,
-                    primary = false,
-                    modifier = Modifier.width(360.dp),
-                )
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (ui.hasSavedSession && !ui.savedRoomCode.isNullOrBlank()) {
+                        TvButton(
+                            text = "Resume TV room ${ui.savedRoomCode}",
+                            onClick = onResume,
+                        )
+                    }
+                    TvButton(
+                        text = "Start new TV room",
+                        onClick = onStartRoom,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (ui.hasSavedSession && !ui.savedRoomCode.isNullOrBlank()) {
+                        TvButton(
+                            text = "Forget saved TV room",
+                            onClick = onForget,
+                            primary = false,
+                        )
+                    }
+                    TvButton(
+                        text = "Change server",
+                        onClick = onEditServer,
+                        primary = false,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun BrandLogo() {
+private fun BrandLogo(compact: Boolean = false) {
     Image(
         painter = painterResource(R.drawable.app_logo_light),
         contentDescription = "CroonQueue",
-        modifier = Modifier.width(260.dp).height(68.dp),
+        modifier = if (compact) {
+            Modifier.width(190.dp).height(50.dp)
+        } else {
+            Modifier.width(260.dp).height(68.dp)
+        },
     )
 }

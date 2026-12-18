@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -175,141 +176,152 @@ private fun WaitingContent(
     onExit: () -> Unit,
     onEnd: () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().padding(42.dp)) {
-        Row(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxHeight < 520.dp
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(if (compact) 16.dp else 42.dp),
         ) {
-            Column(
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+            Row(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "ROOM",
-                    color = TvTextMuted,
-                    fontSize = 16.sp,
-                    letterSpacing = 4.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = room.code,
-                    color = Color.White,
-                    fontSize = 68.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 8.sp,
-                )
-                Spacer(Modifier.height(18.dp))
-                if (room.settings.qr_visible) {
-                    val qrBitmap = rememberQrBitmap(ui.joinUrl)
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = "ROOM",
+                        color = TvTextMuted,
+                        fontSize = if (compact) 12.sp else 16.sp,
+                        letterSpacing = if (compact) 3.sp else 4.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = room.code,
                         color = Color.White,
-                        modifier = Modifier.size(260.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(14.dp)) {
-                            if (qrBitmap != null) {
-                                Image(
-                                    bitmap = qrBitmap,
-                                    contentDescription = "QR code to join room ${room.code}",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                CircularProgressIndicator(color = TvPrimary)
+                        fontSize = if (compact) 42.sp else 68.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = if (compact) 4.sp else 8.sp,
+                    )
+                    Spacer(Modifier.height(if (compact) 6.dp else 18.dp))
+                    if (room.settings.qr_visible) {
+                        val qrBitmap = rememberQrBitmap(ui.joinUrl)
+                        val qrSize = if (compact) 132.dp else 260.dp
+                        Surface(
+                            shape = RoundedCornerShape(if (compact) 16.dp else 24.dp),
+                            color = Color.White,
+                            modifier = Modifier.size(qrSize),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(if (compact) 8.dp else 14.dp),
+                            ) {
+                                if (qrBitmap != null) {
+                                    Image(
+                                        bitmap = qrBitmap,
+                                        contentDescription = "QR code to join room ${room.code}",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    CircularProgressIndicator(color = TvPrimary)
+                                }
                             }
                         }
+                        Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
+                        Text(
+                            text = "Scan to join the room",
+                            color = Color.White,
+                            fontSize = if (compact) 13.sp else 18.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    } else {
+                        Text(
+                            text = "TV QR is hidden",
+                            color = TvTextMuted,
+                            fontSize = if (compact) 16.sp else 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
-                    Spacer(Modifier.height(12.dp))
+                    if (ui.joinUrl.isNotBlank()) {
+                        Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
+                        Text(
+                            text = ui.joinUrl,
+                            color = TvCyan,
+                            fontSize = if (compact) 11.sp else 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(start = if (compact) 18.dp else 44.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    PhasePanel(room, compact)
+                    Spacer(Modifier.height(if (compact) 10.dp else 26.dp))
+                    HostPanel(room = room, ui = ui, compact = compact)
+                }
+            }
+
+            Spacer(Modifier.height(if (compact) 6.dp else 20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column {
                     Text(
-                        text = "Scan to join the room",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                } else {
-                    Text(
-                        text = "TV QR is hidden",
+                        text = "Room ${room.code} · ${phaseLabel(room.phase)}",
                         color = TvTextMuted,
-                        fontSize = 20.sp,
+                        fontSize = if (compact) 11.sp else 14.sp,
+                    )
+                    Text(
+                        text = "CroonQueue TV",
+                        color = Color.White,
+                        fontSize = if (compact) 13.sp else 16.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
-                if (ui.joinUrl.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = ui.joinUrl,
-                        color = TvCyan,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TvButton(text = "Exit TV", onClick = onExit, primary = false)
+                    TvButton(text = "End room", onClick = onEnd, danger = true)
                 }
-            }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(start = 44.dp),
-                verticalArrangement = Arrangement.Center,
-            ) {
-                PhasePanel(room)
-                Spacer(Modifier.height(26.dp))
-                HostPanel(room = room, ui = ui)
-            }
-        }
-
-        Spacer(Modifier.height(20.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column {
-                Text(
-                    text = "Room ${room.code} · ${phaseLabel(room.phase)}",
-                    color = TvTextMuted,
-                    fontSize = 14.sp,
-                )
-                Text(
-                    text = "CroonQueue TV",
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TvButton(text = "Exit TV", onClick = onExit, primary = false)
-                TvButton(text = "End room", onClick = onEnd, danger = true)
             }
         }
     }
 }
 
 @Composable
-private fun PhasePanel(room: RoomSnapshot) {
+private fun PhasePanel(room: RoomSnapshot, compact: Boolean) {
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(if (compact) 18.dp else 24.dp),
         color = TvSurface,
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(28.dp)) {
+        Column(modifier = Modifier.padding(if (compact) 16.dp else 28.dp)) {
             when (room.phase) {
                 "INTRO", "NEXT" -> {
                     Text(
                         text = if (room.phase == "INTRO") "Up first" else "Up next",
                         color = TvSecondary,
-                        fontSize = 18.sp,
+                        fontSize = if (compact) 13.sp else 18.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp,
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(if (compact) 2.dp else 8.dp))
                     Text(
                         text = room.now_playing?.added_by?.takeIf { it.isNotBlank() } ?: "Next singer",
                         color = Color.White,
-                        fontSize = 42.sp,
+                        fontSize = if (compact) 26.sp else 42.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -317,21 +329,21 @@ private fun PhasePanel(room: RoomSnapshot) {
                     Text(
                         text = room.now_playing?.title ?: "",
                         color = TvTextMuted,
-                        fontSize = 18.sp,
+                        fontSize = if (compact) 13.sp else 18.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(if (compact) 6.dp else 22.dp))
                     Text(
                         text = room.countdown_seconds.toString(),
                         color = TvCyan,
-                        fontSize = 88.sp,
+                        fontSize = if (compact) 48.sp else 88.sp,
                         fontWeight = FontWeight.ExtraBold,
                     )
                     Text(
                         text = if (room.countdown_paused) "Countdown paused" else "Get ready to sing",
                         color = TvTextMuted,
-                        fontSize = 16.sp,
+                        fontSize = if (compact) 12.sp else 16.sp,
                     )
                 }
 
@@ -339,41 +351,41 @@ private fun PhasePanel(room: RoomSnapshot) {
                     Text(
                         text = "Score",
                         color = TvSecondary,
-                        fontSize = 18.sp,
+                        fontSize = if (compact) 13.sp else 18.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp,
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(if (compact) 0.dp else 6.dp))
                     Text(
                         text = room.score?.toString() ?: "—",
                         color = TvCyan,
-                        fontSize = 92.sp,
+                        fontSize = if (compact) 52.sp else 92.sp,
                         fontWeight = FontWeight.ExtraBold,
                     )
                     val stars = (room.score_stars ?: 0).coerceIn(0, 3)
                     Text(
                         text = "★".repeat(stars) + "☆".repeat(3 - stars),
                         color = Color(0xFFFACC15),
-                        fontSize = 34.sp,
+                        fontSize = if (compact) 24.sp else 34.sp,
                         letterSpacing = 4.sp,
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
                     Text(
                         text = listOfNotNull(
                             room.now_playing?.added_by,
                             room.now_playing?.title,
                         ).joinToString(" · "),
                         color = Color.White,
-                        fontSize = 18.sp,
+                        fontSize = if (compact) 13.sp else 18.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
                     Text(
                         text = "Next singer in ${room.countdown_seconds}s",
                         color = TvTextMuted,
-                        fontSize = 15.sp,
+                        fontSize = if (compact) 12.sp else 15.sp,
                     )
                 }
 
@@ -381,16 +393,16 @@ private fun PhasePanel(room: RoomSnapshot) {
                     Text(
                         text = "Waiting for songs",
                         color = Color.White,
-                        fontSize = 38.sp,
+                        fontSize = if (compact) 24.sp else 38.sp,
                         fontWeight = FontWeight.ExtraBold,
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
                     Text(
                         text = "Scan the QR or open the join link on your phone to search karaoke songs and add them to the queue.",
                         color = TvTextMuted,
-                        fontSize = 17.sp,
+                        fontSize = if (compact) 13.sp else 17.sp,
                     )
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(if (compact) 8.dp else 18.dp))
                     Text(
                         text = if (room.queue.isNotEmpty()) {
                             "${room.queue.size} song${if (room.queue.size == 1) "" else "s"} queued"
@@ -398,7 +410,7 @@ private fun PhasePanel(room: RoomSnapshot) {
                             "Queue is empty"
                         },
                         color = TvCyan,
-                        fontSize = 16.sp,
+                        fontSize = if (compact) 13.sp else 16.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -411,14 +423,15 @@ private fun PhasePanel(room: RoomSnapshot) {
 private fun HostPanel(
     room: RoomSnapshot,
     ui: TvUiState,
+    compact: Boolean,
 ) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(if (compact) 16.dp else 22.dp),
         color = TvSurfaceRaised.copy(alpha = 0.72f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(22.dp)) {
+        Column(modifier = Modifier.padding(if (compact) 12.dp else 22.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -427,7 +440,7 @@ private fun HostPanel(
                 Text(
                     text = "Connection",
                     color = TvTextMuted,
-                    fontSize = 14.sp,
+                    fontSize = if (compact) 11.sp else 14.sp,
                     fontWeight = FontWeight.Medium,
                 )
                 val statusText = when (ui.socketStatus) {
@@ -443,11 +456,11 @@ private fun HostPanel(
                 Text(
                     text = statusText,
                     color = statusColor,
-                    fontSize = 15.sp,
+                    fontSize = if (compact) 12.sp else 15.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(if (compact) 6.dp else 14.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -456,31 +469,31 @@ private fun HostPanel(
                 Text(
                     text = "Host panel",
                     color = TvTextMuted,
-                    fontSize = 14.sp,
+                    fontSize = if (compact) 11.sp else 14.sp,
                     fontWeight = FontWeight.Medium,
                 )
                 if (ui.hostConnected) {
                     Text(
                         text = "Active",
                         color = Color(0xFF4ADE80),
-                        fontSize = 15.sp,
+                        fontSize = if (compact) 12.sp else 15.sp,
                         fontWeight = FontWeight.Bold,
                     )
                 } else {
                     Text(
                         text = "PIN ${ui.hostPin.ifBlank { "------" }}",
                         color = Color.White,
-                        fontSize = 22.sp,
+                        fontSize = if (compact) 16.sp else 22.sp,
                         fontWeight = FontWeight.Bold,
                     )
                 }
             }
             if (!ui.hostConnected) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
                 Text(
                     text = "${ui.serverUrl}/host/${room.code}",
                     color = TvTextMuted,
-                    fontSize = 12.sp,
+                    fontSize = if (compact) 10.sp else 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
