@@ -32,6 +32,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -308,57 +310,72 @@ internal fun LandingHomeScreen(
         val compact = maxHeight < 520.dp
         val twoPane = maxWidth >= 700.dp
         AmbientWaitingBackdrop {
-            if (twoPane) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(
-                            horizontal = if (compact) 34.dp else 52.dp,
-                            vertical = if (compact) 18.dp else 30.dp,
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (compact) 26.dp else 48.dp),
-                ) {
-                    LandingHero(
-                        compact = compact,
-                        modifier = Modifier.weight(1.05f),
-                    )
-                    LandingActions(
-                        ui = ui,
-                        compact = compact,
-                        onStartRoom = onStartRoom,
-                        onResume = onResume,
-                        onForget = onForget,
-                        onEditServer = onEditServer,
-                        onDismissError = onDismissError,
-                        onDismissNotice = onDismissNotice,
+            Box(Modifier.fillMaxSize()) {
+                if (twoPane) {
+                    Row(
                         modifier = Modifier
-                            .weight(0.95f)
-                            .verticalScroll(rememberScrollState()),
-                    )
+                            .fillMaxSize()
+                            .padding(
+                                start = if (compact) 34.dp else 52.dp,
+                                end = if (compact) 34.dp else 52.dp,
+                                top = if (compact) 56.dp else 76.dp,
+                                bottom = if (compact) 12.dp else 24.dp,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 26.dp else 48.dp),
+                    ) {
+                        LandingHero(
+                            compact = compact,
+                            modifier = Modifier.weight(1.05f),
+                        )
+                        LandingActions(
+                            ui = ui,
+                            compact = compact,
+                            onStartRoom = onStartRoom,
+                            onResume = onResume,
+                            onForget = onForget,
+                            onDismissError = onDismissError,
+                            onDismissNotice = onDismissNotice,
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .verticalScroll(rememberScrollState()),
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 20.dp, end = 20.dp, top = 64.dp, bottom = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        LandingHero(compact = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(14.dp))
+                        LandingActions(
+                            ui = ui,
+                            compact = true,
+                            onStartRoom = onStartRoom,
+                            onResume = onResume,
+                            onForget = onForget,
+                            onDismissError = onDismissError,
+                            onDismissNotice = onDismissNotice,
+                            modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp),
+                        )
+                    }
                 }
-            } else {
-                Column(
+                LandingCornerIconButton(
+                    iconRes = R.drawable.ic_settings,
+                    contentDescription = "Change server",
+                    onClick = onEditServer,
+                    enabled = !ui.busy,
+                    compact = compact,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    LandingHero(compact = true, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(14.dp))
-                    LandingActions(
-                        ui = ui,
-                        compact = true,
-                        onStartRoom = onStartRoom,
-                        onResume = onResume,
-                        onForget = onForget,
-                        onEditServer = onEditServer,
-                        onDismissError = onDismissError,
-                        onDismissNotice = onDismissNotice,
-                        modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp),
-                    )
-                }
+                        .align(Alignment.TopEnd)
+                        .padding(
+                            top = if (compact) 8.dp else 18.dp,
+                            end = if (compact) 16.dp else 24.dp,
+                        ),
+                )
             }
         }
     }
@@ -413,7 +430,6 @@ private fun LandingActions(
     onStartRoom: () -> Unit,
     onResume: () -> Unit,
     onForget: () -> Unit,
-    onEditServer: () -> Unit,
     onDismissError: () -> Unit,
     onDismissNotice: () -> Unit,
     modifier: Modifier = Modifier,
@@ -427,7 +443,7 @@ private fun LandingActions(
     }
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 12.dp),
     ) {
         if (ui.notice != null) {
             BannerText(text = ui.notice, modifier = Modifier.fillMaxWidth())
@@ -491,7 +507,7 @@ private fun LandingActions(
                     fontSize = if (compact) 11.sp else 13.sp,
                     lineHeight = if (compact) 15.sp else 18.sp,
                 )
-                Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
+                Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
                 if (ui.busy) {
                     BusyRow(text = "Creating room / contacting server…", compact = compact)
                 } else {
@@ -502,7 +518,7 @@ private fun LandingActions(
                         compact = compact,
                         modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus),
                     )
-                    Spacer(Modifier.height(if (compact) 7.dp else 10.dp))
+                    Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp),
@@ -549,7 +565,7 @@ private fun LandingActions(
                     fontSize = if (compact) 11.sp else 13.sp,
                     lineHeight = if (compact) 15.sp else 18.sp,
                 )
-                Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
+                Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
                 if (ui.busy) {
                     BusyRow(text = "Starting room…", compact = compact)
                 } else {
@@ -566,8 +582,6 @@ private fun LandingActions(
         ServerCard(
             serverUrl = ui.serverUrl,
             compact = compact,
-            enabled = !ui.busy,
-            onChangeServer = onEditServer,
         )
     }
 }
@@ -576,8 +590,6 @@ private fun LandingActions(
 private fun ServerCard(
     serverUrl: String,
     compact: Boolean,
-    enabled: Boolean,
-    onChangeServer: () -> Unit,
 ) {
     val shape = RoundedCornerShape(if (compact) 16.dp else 20.dp)
     Row(
@@ -594,10 +606,8 @@ private fun ServerCard(
             )
             .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
             .padding(
-                start = if (compact) 12.dp else 16.dp,
-                end = if (compact) 7.dp else 9.dp,
-                top = if (compact) 5.dp else 7.dp,
-                bottom = if (compact) 5.dp else 7.dp,
+                horizontal = if (compact) 12.dp else 16.dp,
+                vertical = if (compact) 6.dp else 9.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -618,14 +628,52 @@ private fun ServerCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.width(8.dp))
-        LandingButton(
-            text = "Change server",
-            onClick = onChangeServer,
-            enabled = enabled,
-            primary = false,
-            compact = true,
-            dense = true,
+    }
+}
+
+@Composable
+private fun LandingCornerIconButton(
+    iconRes: Int,
+    contentDescription: String,
+    onClick: () -> Unit,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused && enabled) 1.08f else 1f,
+        animationSpec = tween(durationMillis = 140),
+        label = "landing-corner-scale",
+    )
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier
+            .size(if (compact) 44.dp else 48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (enabled) 1f else 0.55f
+            }
+            .background(
+                Brush.linearGradient(listOf(Color(0xCC241536), Color(0xCC160D28))),
+                CircleShape,
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .border(
+                BorderStroke(
+                    width = if (focused && enabled) 2.dp else 1.dp,
+                    color = if (focused && enabled) Color.White else Color.White.copy(alpha = 0.18f),
+                ),
+                CircleShape,
+            ),
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(if (compact) 20.dp else 22.dp),
         )
     }
 }
@@ -695,7 +743,7 @@ private fun GlassCard(
                 shape,
             )
             .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
-            .padding(if (compact) 16.dp else 22.dp),
+            .padding(if (compact) 14.dp else 22.dp),
         content = content,
     )
 }
@@ -815,8 +863,8 @@ private fun LandingButton(
         label = "landing-button-scale",
     )
     val height = when {
-        dense -> if (compact) 34.dp else 38.dp
-        compact -> 44.dp
+        dense -> if (compact) 32.dp else 38.dp
+        compact -> 42.dp
         else -> 52.dp
     }
     val fontSize = when {

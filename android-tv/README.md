@@ -30,8 +30,9 @@ guest controls remain on the web/mobile app.
   bouncing EQ bars, and vignette.
 - Polished ambient landing/setup/loading screens: two-column web-parity hero
   with the full CroonQueue logo lockup, feature chips, saved-session resume
-  card, server card, blurred glass cards, D-pad auto-focused primary actions,
-  Render URL quick-fill, and Back navigation when changing servers.
+  card, server info card, top-right settings icon to change servers, blurred
+  glass cards, D-pad auto-focused primary actions, Render URL quick-fill, and
+  Back navigation when changing servers.
 - Supports HTTP servers on a local LAN (cleartext enabled for self-hosted use).
 
 ## Requirements
