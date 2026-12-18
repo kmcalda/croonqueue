@@ -3,6 +3,7 @@
 package com.croonqueue.tv
 
 import android.app.Application
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -48,6 +50,11 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
 
 enum class TvScreen { Loading, Setup, Home, Room }
+
+private data class CachedResolution(
+    val media: ResolvedMedia,
+    val createdAt: Long,
+)
 
 data class TvUiState(
     val screen: TvScreen = TvScreen.Loading,
@@ -95,6 +102,13 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private var endingRoom = false
     private var countdownHoldTimerJob: Job? = null
     private var countdownHoldPlayingStarted = false
+    private val resolvedCache = ConcurrentHashMap<String, CachedResolution>()
+    private val prefetchInFlight = ConcurrentHashMap.newKeySet<String>()
+
+    private companion object {
+        const val RESOLUTION_CACHE_TTL_MS = 5 * 60 * 1000L
+        const val MAX_RESOLUTION_CACHE_ENTRIES = 6
+    }
 
     init {
         viewModelScope.launch {
@@ -465,6 +479,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         stopPlayback()
         closeSocket()
         cancelCountdownHold()
+        resolvedCache.clear()
         activeServer = base
         activeCode = code
         activeToken = token
@@ -557,6 +572,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                     noteCountdownHoldPlaybackStarted()
                 }
                 applyMute(room.muted)
+                prefetchUpcoming(room)
                 if (room.phase != "PLAYBACK") {
                     stopPlaybackIfActive()
                 }
@@ -672,7 +688,11 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun resolveWithFallback(videoId: String, maxHeight: Int): ResolvedMedia {
-        return try {
+        cachedMedia(videoId)?.let { cached ->
+            Log.i(TAG, "Using cached stream resolution for $videoId")
+            return cached
+        }
+        val media = try {
             resolver.resolve(videoId)
         } catch (e: CancellationException) {
             throw e
@@ -714,6 +734,61 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                     audioMimeType = relay.audio.mime_type.ifBlank { "audio/mp4" },
                     headers = relayHeaders,
                 )
+            }
+        }
+        cacheResolved(videoId, media)
+        return media
+    }
+
+    private fun cachedMedia(videoId: String): ResolvedMedia? {
+        val cached = resolvedCache[videoId] ?: return null
+        if (SystemClock.elapsedRealtime() - cached.createdAt > RESOLUTION_CACHE_TTL_MS) {
+            resolvedCache.remove(videoId, cached)
+            return null
+        }
+        return cached.media
+    }
+
+    private fun cacheResolved(videoId: String, media: ResolvedMedia) {
+        resolvedCache[videoId] = CachedResolution(media, SystemClock.elapsedRealtime())
+        if (resolvedCache.size > MAX_RESOLUTION_CACHE_ENTRIES) {
+            resolvedCache.entries
+                .sortedBy { it.value.createdAt }
+                .take(resolvedCache.size - MAX_RESOLUTION_CACHE_ENTRIES)
+                .forEach { resolvedCache.remove(it.key) }
+        }
+    }
+
+    /**
+     * Warm stream resolution during the countdown / while the current song plays:
+     * the song about to play (during INTRO/NEXT) and the next queued song.
+     */
+    private fun prefetchUpcoming(room: RoomSnapshot) {
+        if (activeCode.isBlank()) return
+        val candidates = mutableListOf<String>()
+        if (room.phase == "INTRO" || room.phase == "NEXT") {
+            room.now_playing?.video_id?.takeIf { it.isNotBlank() }?.let { candidates.add(it) }
+        }
+        val nextQueued = room.queue.firstOrNull()?.video_id
+        if (!nextQueued.isNullOrBlank() && nextQueued !in candidates) {
+            candidates.add(nextQueued)
+        }
+        candidates.take(2).forEach { videoId ->
+            if (videoId == currentVideoId) return@forEach
+            if (cachedMedia(videoId) != null) return@forEach
+            if (!prefetchInFlight.add(videoId)) return@forEach
+            Log.i(TAG, "Prefetching stream resolution for $videoId")
+            viewModelScope.launch {
+                try {
+                    withContext(Dispatchers.IO) { resolveWithFallback(videoId, maxHeight = 1080) }
+                    Log.i(TAG, "Prefetched stream resolution for $videoId")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Prefetch failed for $videoId: ${e::class.java.simpleName}")
+                } finally {
+                    prefetchInFlight.remove(videoId)
+                }
             }
         }
     }

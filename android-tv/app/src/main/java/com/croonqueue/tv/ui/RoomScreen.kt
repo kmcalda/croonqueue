@@ -1,14 +1,19 @@
-﻿@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 
 package com.croonqueue.tv.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -168,9 +173,13 @@ fun RoomScreen(
         }
     }
 
+    val countdownOverlayActive = room.phase == "INTRO" ||
+        room.phase == "NEXT" ||
+        heldOverlayActive
+
     Box(Modifier.fillMaxSize().background(TvBackground)) {
         when (room.phase) {
-            "INTRO", "NEXT" -> CountdownScreen(room = room, sounds = sounds)
+            "INTRO", "NEXT" -> Box(Modifier.fillMaxSize().background(Color.Black))
             "SCORE" -> ScoreScreen(room = room, sounds = sounds)
             "PLAYBACK" -> {
                 val nowPlaying = room.now_playing
@@ -193,12 +202,15 @@ fun RoomScreen(
             else -> WaitingScreen(room = room, ui = ui, onPlayQueued = onPlayQueued)
         }
 
-        if (heldOverlayActive) {
-            CountdownScreen(
+        // One persistent overlay call site spans INTRO/NEXT and the held
+        // PLAYBACK countdown, so Compose keeps the same node/background/ring
+        // across 1 -> 0 with no remount flicker.
+        if (countdownOverlayActive) {
+            CountdownOverlay(
                 room = room,
                 sounds = sounds,
+                held = room.phase == "PLAYBACK",
                 heldLabel = ui.countdownHoldLabel,
-                starting = true,
                 exiting = ui.countdownExiting,
             )
         }
@@ -555,7 +567,7 @@ private fun WaitingPills(
         }
         if (ui.socketStatus != RoomSocket.Status.OPEN) {
             PillLabel(
-                text = if (ui.socketStatus == RoomSocket.Status.CONNECTING) "Reconnectingâ€¦" else "Offline",
+                text = if (ui.socketStatus == RoomSocket.Status.CONNECTING) "Reconnecting…" else "Offline",
                 color = Color(0xFFFACC15),
                 compact = compact,
             )
@@ -601,7 +613,7 @@ private fun QueueReadyCard(
                 ) {
                     room.rotation_turns.take(if (compact) 3 else 5).forEachIndexed { index, turn ->
                         if (index > 0) {
-                            Text("â†’", color = MutedText, fontSize = if (compact) 10.sp else 12.sp)
+                            Text("→", color = MutedText, fontSize = if (compact) 10.sp else 12.sp)
                         }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -609,7 +621,7 @@ private fun QueueReadyCard(
                             border = BorderStroke(1.dp, WaitingPurple.copy(alpha = 0.45f)),
                         ) {
                             Text(
-                                text = "${turn.singer} Ã—${turn.count}",
+                                text = "${turn.singer} ×${turn.count}",
                                 color = Color.White,
                                 fontSize = if (compact) 9.sp else 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -757,17 +769,18 @@ private fun QrJoinCard(
 }
 
 @Composable
-private fun CountdownScreen(
+private fun CountdownOverlay(
     room: RoomSnapshot,
     sounds: ScoreSounds,
-    heldLabel: String? = null,
-    starting: Boolean = false,
-    exiting: Boolean = false,
+    held: Boolean,
+    heldLabel: String,
+    exiting: Boolean,
 ) {
     val songKey = room.now_playing?.id ?: room.now_playing?.video_id ?: room.code
-    var lastSeconds by remember(room.phase, songKey) { mutableIntStateOf(room.countdown_seconds) }
-    LaunchedEffect(room.countdown_seconds, room.countdown_paused, room.phase, songKey, heldLabel) {
-        if (heldLabel == null &&
+    var lastSeconds by remember(songKey) { mutableIntStateOf(room.countdown_seconds) }
+    LaunchedEffect(room.countdown_seconds, room.countdown_paused, room.phase, songKey, held) {
+        val counting = !held && (room.phase == "INTRO" || room.phase == "NEXT")
+        if (counting &&
             room.countdown_seconds < lastSeconds &&
             !room.countdown_paused &&
             room.countdown_seconds > 0
@@ -777,45 +790,64 @@ private fun CountdownScreen(
         lastSeconds = room.countdown_seconds
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val overlayAlpha by animateFloatAsState(
+        targetValue = if (exiting) 0f else 1f,
+        animationSpec = tween(durationMillis = 430, easing = LinearEasing),
+        label = "countdown-overlay-alpha",
+    )
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = overlayAlpha.coerceIn(0f, 1f) },
+    ) {
         val compact = maxHeight < 520.dp
-        val headerLabel = heldLabel?.uppercase()
-            ?: if (room.phase == "INTRO") "FIRST SINGER" else "NEXT SINGER"
-        val seconds = if (heldLabel != null) 0 else room.countdown_seconds
-        val progress = if (heldLabel != null) 0f else room.countdownSecondsFraction()
-        val paused = !starting && room.countdown_paused
-        val content: @Composable () -> Unit = {
-            CountdownStageContent(
-                room = room,
-                compact = compact,
-                headerLabel = headerLabel,
-                seconds = seconds,
-                progress = progress,
-                paused = paused,
-                starting = starting,
-            )
-        }
-        if (heldLabel == null) {
-            AmbientWaitingBackdrop { content() }
+        val headerLabel = if (held) {
+            heldLabel.uppercase()
+        } else if (room.phase == "INTRO") {
+            "FIRST SINGER"
         } else {
-            val overlayAlpha by animateFloatAsState(
-                targetValue = if (exiting) 0f else 1f,
-                animationSpec = tween(durationMillis = 430, easing = LinearEasing),
-                label = "countdown-exit",
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = overlayAlpha.coerceIn(0f, 1f) }
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xCC1A0C2B), Color(0xE60B0715)),
-                        ),
-                    ),
-            ) {
-                content()
-            }
+            "NEXT SINGER"
         }
+        val seconds = if (held) 0 else room.countdown_seconds
+        val progress = if (held) 0f else room.countdownSecondsFraction()
+        val paused = !held && room.countdown_paused
+
+        Canvas(Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    listOf(Color(0x4705020C), Color(0x7505020C)),
+                ),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(WaitingPink.copy(alpha = 0.13f), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.24f),
+                    radius = size.maxDimension * 0.6f,
+                ),
+                radius = size.maxDimension * 0.6f,
+                center = Offset(size.width * 0.5f, size.height * 0.24f),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(WaitingCyan.copy(alpha = 0.09f), Color.Transparent),
+                    center = Offset(size.width * 0.82f, size.height * 0.82f),
+                    radius = size.maxDimension * 0.55f,
+                ),
+                radius = size.maxDimension * 0.55f,
+                center = Offset(size.width * 0.82f, size.height * 0.82f),
+            )
+        }
+
+        CountdownStageContent(
+            room = room,
+            compact = compact,
+            headerLabel = headerLabel,
+            seconds = seconds,
+            progress = progress,
+            paused = paused,
+            starting = held,
+        )
     }
 }
 
@@ -983,25 +1015,50 @@ private fun CountdownRing(
                 )
             }
         }
+        val pulse by rememberInfiniteTransition(label = "countdown-starting-pulse").animateFloat(
+            initialValue = 1f,
+            targetValue = 0.45f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "countdown-starting-alpha",
+        )
+        val labelText = when {
+            starting -> "STARTING"
+            paused -> "PAUSED"
+            else -> "SECONDS"
+        }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = seconds.toString(),
-                color = Color.White,
-                fontSize = if (compact) 42.sp else 62.sp,
-                fontWeight = FontWeight.Black,
-                lineHeight = if (compact) 44.sp else 64.sp,
-            )
-            Text(
-                text = when {
-                    starting -> "STARTING"
-                    paused -> "PAUSED"
-                    else -> "SECONDS"
-                },
-                color = if (starting) WaitingCyan else MutedText,
-                fontSize = if (compact) 8.sp else 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.4.sp,
-            )
+            Crossfade(
+                targetState = seconds,
+                animationSpec = tween(durationMillis = 170),
+                label = "countdown-number",
+            ) { value ->
+                Text(
+                    text = value.toString(),
+                    color = Color.White,
+                    fontSize = if (compact) 42.sp else 62.sp,
+                    fontWeight = FontWeight.Black,
+                    lineHeight = if (compact) 44.sp else 64.sp,
+                )
+            }
+            Crossfade(
+                targetState = labelText,
+                animationSpec = tween(durationMillis = 170),
+                label = "countdown-label",
+            ) { value ->
+                Text(
+                    text = value,
+                    color = if (value == "STARTING") WaitingCyan else MutedText,
+                    fontSize = if (compact) 8.sp else 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.4.sp,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = if (value == "STARTING") pulse else 1f
+                    },
+                )
+            }
         }
     }
 }
@@ -1128,7 +1185,7 @@ private fun ScoreScreen(
                         )
                     }
                     Text(
-                        text = "ROOM ${room.code} Â· ${room.guest_count}/${room.max_guests}",
+                        text = "ROOM ${room.code} · ${room.guest_count}/${room.max_guests}",
                         color = Color(0xFFA79BB8),
                         fontSize = if (compact) 9.sp else 11.sp,
                         fontWeight = FontWeight.Medium,
@@ -1249,7 +1306,7 @@ private fun ScoreStar(
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "â˜…",
+            text = "★",
             color = if (filled) Gold else Color.White.copy(alpha = 0.15f),
             fontSize = when {
                 compact && middle -> 50.sp
@@ -1480,7 +1537,7 @@ private fun PlaybackScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Bufferingâ€¦",
+                        text = "Buffering…",
                         color = Color.White.copy(alpha = 0.86f),
                         fontSize = if (compact) 11.sp else 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -1791,10 +1848,10 @@ private fun UpNextPanel(
                     ) {
                         room.rotation_turns.take(if (compact) 2 else 4).forEachIndexed { index, turn ->
                             if (index > 0) {
-                                Text("â†’", color = MutedText, fontSize = if (compact) 8.sp else 10.sp)
+                                Text("→", color = MutedText, fontSize = if (compact) 8.sp else 10.sp)
                             }
                             Text(
-                                text = "${turn.singer} Ã—${turn.count}",
+                                text = "${turn.singer} ×${turn.count}",
                                 color = Color.White,
                                 fontSize = if (compact) 8.sp else 10.sp,
                                 fontWeight = FontWeight.SemiBold,

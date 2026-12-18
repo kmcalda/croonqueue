@@ -72,6 +72,10 @@ generous read timeout.
   CroonQueue's TV-authenticated `resolve-public` metadata relay, just like the
   web TV. Only metadata JSON is relayed by the server; media bytes load directly
   in the Android TV player.
+- **Next-song prefetch/cache:** while a countdown runs or the current song plays,
+  the app resolves the upcoming song and next queued song in the background. A
+  bounded 6-entry, 5-minute resolution cache lets playback attach immediately
+  when the countdown ends instead of waiting for network extraction/relay.
 - The ExoPlayer codec selector deprioritizes the emulator's broken
   `c2.goldfish.h264.decoder` so API 37 emulators use `c2.android.avc.decoder`;
   real TV hardware decoder ordering is unchanged.
