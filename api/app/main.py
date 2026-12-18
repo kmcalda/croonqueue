@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import uuid
+from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,6 +71,7 @@ from .public_resolve import (
     PublicResolver,
     public_relay_enabled,
 )
+from .room_idle import IdleRoomSweeper, idle_room_timeout_seconds
 from .room_service import MAX_GUESTS, Guest, Room, RoomService
 from .search import InnerTubeSearchProvider, SearchProvider
 
@@ -92,9 +94,20 @@ class Hub:
         self.service = service
         self.connections: dict[str, set[WsClient]] = {}
         self._background_tasks: set[asyncio.Task[Any]] = set()
+        self._connection_listener: Callable[[str, int], None] | None = None
+
+    def set_connection_listener(self, listener: Callable[[str, int], None]) -> None:
+        self._connection_listener = listener
+
+    def _notify_connections(self, code: str) -> None:
+        if self._connection_listener is not None:
+            self._connection_listener(
+                code, len(self.connections.get(code, ()))
+            )
 
     def add(self, code: str, client: WsClient) -> None:
         self.connections.setdefault(code, set()).add(client)
+        self._notify_connections(code)
 
     def remove(self, code: str, client: WsClient) -> None:
         clients = self.connections.get(code)
@@ -103,6 +116,7 @@ class Hub:
         clients.discard(client)
         if not clients:
             self.connections.pop(code, None)
+        self._notify_connections(code)
 
     def tv_connected(self, code: str) -> bool:
         clients = self.connections.get(code, set())
@@ -327,6 +341,12 @@ def create_app(
     provider = search_provider or InnerTubeSearchProvider()
     service = RoomService(provider)
     hub = Hub(service)
+    idle_sweeper = IdleRoomSweeper(
+        service,
+        hub,
+        timeout_seconds=idle_room_timeout_seconds(),
+    )
+    hub.set_connection_listener(idle_sweeper.on_connections_changed)
     resolver = PlaybackResolver()
     relay_resolver = public_resolver or PublicResolver()
     embeddable = embeddable_checker or EmbeddableChecker()
@@ -374,6 +394,7 @@ def create_app(
         async def ticker() -> None:
             while True:
                 await asyncio.sleep(0.25)
+                idle_sweeper.sweep()
                 service.tick()
                 for code, room in list(service.rooms.items()):
                     if room.dirty:
@@ -400,6 +421,7 @@ def create_app(
     admin_auth = AdminAuth()
     app.state.service = service
     app.state.hub = hub
+    app.state.idle_sweeper = idle_sweeper
     app.state.admin_auth = admin_auth
     app.state.resolver = resolver
     app.state.public_resolver = relay_resolver
