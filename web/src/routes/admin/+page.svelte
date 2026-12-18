@@ -711,10 +711,6 @@
 										<Icon name="mic" size={13} /> {activeDetail.room.now_playing.added_by}
 									</span>
 								{/if}
-								<span class="pill" class:pink={activeDetail.room.phase === 'PLAYBACK'}>
-									{#if activeDetail.room.phase === 'IDLE'}<span class="pulse-dot"></span>{/if}
-									{phaseLabel(activeDetail.room)}
-								</span>
 							</div>
 						</div>
 
