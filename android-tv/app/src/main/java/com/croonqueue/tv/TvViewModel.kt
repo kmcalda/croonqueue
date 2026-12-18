@@ -75,6 +75,7 @@ data class TvUiState(
     val countdownHold: Boolean = false,
     val countdownExiting: Boolean = false,
     val countdownHoldLabel: String = "First singer",
+    val canGoBackFromSetup: Boolean = false,
 )
 
 class TvViewModel(application: Application) : AndroidViewModel(application) {
@@ -154,6 +155,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                         notice = null,
                         hasSavedSession = false,
                         savedRoomCode = null,
+                        canGoBackFromSetup = false,
                     )
                 }
             } catch (e: CancellationException) {
@@ -180,6 +182,20 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 socketStatus = RoomSocket.Status.CLOSED,
                 playerStatus = "IDLE",
                 playerNotice = null,
+                canGoBackFromSetup = true,
+            )
+        }
+    }
+
+    fun cancelServerSetup() {
+        if (!_ui.value.canGoBackFromSetup || _ui.value.busy) return
+        _ui.update {
+            it.copy(
+                screen = TvScreen.Home,
+                busy = false,
+                error = null,
+                notice = null,
+                canGoBackFromSetup = false,
             )
         }
     }
