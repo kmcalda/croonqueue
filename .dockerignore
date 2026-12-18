@@ -11,3 +11,5 @@ web/.svelte-kit
 web/build
 api/.pytest_cache
 api/**/__pycache__
+android-tv
+.github

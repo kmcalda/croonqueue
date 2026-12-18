@@ -2,6 +2,7 @@
 
 ## Stack and layout
 
+- Native Android TV client lives in `android-tv/` (self-contained Gradle/Kotlin/Compose for TV project, namespace `com.croonqueue.tv`, JDK 25 toolchain, AGP 9.5.3 built-in Kotlin, Media3/ExoPlayer + InnerTubeX v0.14.0). It is TV-role only, supports a configurable server URL, and resolves streams client-side. Excluded from Docker via `.dockerignore`; CI is `.github/workflows/android-tv.yml`. InnerTubeX is GPL-3.0. Build locally with Android Studio's JBR (`C:\Program Files\Android\Android Studio\jbr`) and `ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk`.
 - Browser baseline: **Baseline 2024**. Use the installed `modern-web-guidance` skill/CLI (`npx.cmd -y modern-web-guidance@latest search|retrieve ... --skill-version 2026_12_03-43a3eefc`) for HTML/CSS/client-JS work; `legacy-scan web/src` currently reports 0 findings.
 - SvelteKit 3 (Svelte 5, Vite 8, adapter-static) lives in `web/` and builds to `web/build/` with a `200.html` SPA fallback. FastAPI lives in `api/app/` and serves the static build, REST API, and WebSockets from one origin.
 - SvelteKit 3 removed `$lib` and `svelte.config.js`. Frontend config is in `web/vite.config.ts`; `#lib/...` imports are mapped in `web/package.json` `imports` and `web/tsconfig.json` `paths`. Keep both in sync.

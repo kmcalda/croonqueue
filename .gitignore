@@ -9,6 +9,15 @@ web/node_modules/
 web/.svelte-kit/
 web/build/
 
+# Android TV
+android-tv/.gradle/
+android-tv/**/build/
+android-tv/local.properties
+android-tv/.idea/
+android-tv/*.iml
+android-tv/**/*.iml
+android-tv/.kotlin/
+
 # Local config
 .env
 .env.*

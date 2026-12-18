@@ -1,0 +1,81 @@
+package com.croonqueue.tv.data
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class RoomSettings(
+    val qr_visible: Boolean = true,
+    val joins_locked: Boolean = false,
+    val strict_join: Boolean = false,
+    val ad_free: Boolean = false,
+    val guest_song_limit: Int = 4,
+    val songs_per_turn: Int = 2,
+    val first_come_first_served: Boolean = false,
+)
+
+@Serializable
+data class QueueItem(
+    val id: String = "",
+    val video_id: String = "",
+    val title: String = "",
+    val channel: String = "",
+    val thumbnail_url: String = "",
+    val duration_seconds: Int = 0,
+    val added_by: String = "",
+    val can_remove: Boolean = false,
+    val owned_by_viewer: Boolean = false,
+    val embeddable: Boolean? = null,
+)
+
+@Serializable
+data class RoomSnapshot(
+    val code: String = "",
+    val now_playing: QueueItem? = null,
+    val queue: List<QueueItem> = emptyList(),
+    val settings: RoomSettings = RoomSettings(),
+    val muted: Boolean = false,
+    val guest_count: Int = 0,
+    val max_guests: Int = 20,
+    val host_pin: String? = null,
+    val tv_connected: Boolean = false,
+    val host_connected: Boolean = false,
+    val playback: String? = null,
+    val playback_position_ms: Int = 0,
+    val playback_duration_ms: Int = 0,
+    val phase: String = "IDLE",
+    val countdown_seconds: Int = 0,
+    val countdown_total: Int = 0,
+    val countdown_paused: Boolean = false,
+    val score: Int? = null,
+    val score_stars: Int? = null,
+    val playback_error: String? = null,
+    val notice: String? = null,
+)
+
+@Serializable
+data class CreateRoomResponse(
+    val code: String = "",
+    val tv_token: String = "",
+    val host_pin: String = "",
+    val room: RoomSnapshot = RoomSnapshot(),
+)
+
+@Serializable
+data class HostState(
+    val room: RoomSnapshot = RoomSnapshot(),
+    val host_pin: String = "",
+    val join_url: String = "",
+    val tv_connected: Boolean = false,
+    val host_connected: Boolean = false,
+)
+
+@Serializable
+data class ApiErrorPayload(
+    val error: String? = null,
+)
+
+data class StoredSettings(
+    val serverUrl: String? = null,
+    val roomCode: String? = null,
+    val tvToken: String? = null,
+)

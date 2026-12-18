@@ -1,0 +1,79 @@
+package com.croonqueue.tv.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+class ApiException(
+    val status: Int,
+    message: String,
+) : Exception(message)
+
+class CroonQueueApi(
+    private val httpClient: OkHttpClient,
+    private val json: Json,
+) {
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun checkHealth(serverUrl: String) {
+        request("$serverUrl/health")
+    }
+
+    suspend fun createRoom(serverUrl: String): CreateRoomResponse {
+        val body = request("$serverUrl/api/rooms", method = "POST") ?: error("Empty response")
+        return json.decodeFromString(body)
+    }
+
+    suspend fun getTvState(serverUrl: String, roomCode: String, tvToken: String): HostState {
+        val body = request(
+            url = "$serverUrl/api/rooms/$roomCode/tv/state",
+            headers = mapOf("X-TV-Token" to tvToken),
+        ) ?: error("Empty response")
+        return json.decodeFromString(body)
+    }
+
+    suspend fun endRoomWithTvToken(serverUrl: String, roomCode: String, tvToken: String) {
+        request(
+            url = "$serverUrl/api/rooms/$roomCode",
+            method = "DELETE",
+            headers = mapOf("X-TV-Token" to tvToken),
+        )
+    }
+
+    suspend fun pauseTvRoom(serverUrl: String, roomCode: String, tvToken: String) {
+        request(
+            url = "$serverUrl/api/rooms/$roomCode/tv/pause",
+            method = "POST",
+            headers = mapOf("X-TV-Token" to tvToken),
+        )
+    }
+
+    private suspend fun request(
+        url: String,
+        method: String = "GET",
+        headers: Map<String, String> = emptyMap(),
+    ): String? = withContext(Dispatchers.IO) {
+        val builder = Request.Builder().url(url)
+        headers.forEach { (name, value) -> builder.header(name, value) }
+        if (method == "POST" || method == "PUT" || method == "PATCH") {
+            builder.method(method, "".toRequestBody(jsonMediaType))
+        } else {
+            builder.method(method, null)
+        }
+        httpClient.newCall(builder.build()).execute().use { response ->
+            val text = response.body.string()
+            if (!response.isSuccessful) {
+                val message = runCatching {
+                    json.decodeFromString<ApiErrorPayload>(text).error
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: "Request failed (${response.code})"
+                throw ApiException(response.code, message)
+            }
+            if (response.code == 204 || text.isBlank()) null else text
+        }
+    }
+}

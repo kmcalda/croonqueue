@@ -1,0 +1,791 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
+package com.croonqueue.tv
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import com.croonqueue.tv.data.ApiException
+import com.croonqueue.tv.data.CroonQueueApi
+import com.croonqueue.tv.data.DEFAULT_SERVER_URL
+import com.croonqueue.tv.data.HostState
+import com.croonqueue.tv.data.RoomSnapshot
+import com.croonqueue.tv.data.RoomSocket
+import com.croonqueue.tv.data.SettingsStore
+import com.croonqueue.tv.data.buildWsUrl
+import com.croonqueue.tv.data.deriveJoinUrl
+import com.croonqueue.tv.data.normalizeServerUrl
+import com.croonqueue.tv.player.InnerTubePlaybackResolver
+import com.croonqueue.tv.player.ResolvedMedia
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.put
+
+enum class TvScreen { Loading, Setup, Home, Room }
+
+data class TvUiState(
+    val screen: TvScreen = TvScreen.Loading,
+    val serverUrl: String = DEFAULT_SERVER_URL,
+    val room: RoomSnapshot? = null,
+    val joinUrl: String = "",
+    val hostPin: String = "",
+    val hostConnected: Boolean = false,
+    val socketStatus: RoomSocket.Status = RoomSocket.Status.CLOSED,
+    val busy: Boolean = false,
+    val error: String? = null,
+    val notice: String? = null,
+    val hasSavedSession: Boolean = false,
+    val savedRoomCode: String? = null,
+    val playerStatus: String = "IDLE",
+    val playerNotice: String? = null,
+)
+
+class TvViewModel(application: Application) : AndroidViewModel(application) {
+    private val container = (application as CroonQueueApplication).container
+    private val settings: SettingsStore = container.settings
+    private val api: CroonQueueApi = container.api
+    private val resolver: InnerTubePlaybackResolver = container.playbackResolver
+
+    private val _ui = MutableStateFlow(TvUiState())
+    val ui: StateFlow<TvUiState> = _ui.asStateFlow()
+
+    private val _player = MutableStateFlow<ExoPlayer?>(null)
+    val player: StateFlow<ExoPlayer?> = _player.asStateFlow()
+
+    private var activeServer = ""
+    private var activeCode = ""
+    private var activeToken = ""
+    private var socket: RoomSocket? = null
+    private var exoPlayer: ExoPlayer? = null
+    private var currentVideoId: String? = null
+    private var resolveJob: Job? = null
+    private var progressJob: Job? = null
+    private var endedSentFor: String? = null
+    private var errorSentFor: String? = null
+    private var errorRetriedFor: String? = null
+    private var endingRoom = false
+
+    init {
+        viewModelScope.launch {
+            val stored = settings.read()
+            val base = stored.serverUrl
+            if (base.isNullOrBlank()) {
+                _ui.value = TvUiState(screen = TvScreen.Setup, serverUrl = DEFAULT_SERVER_URL)
+            } else if (!stored.roomCode.isNullOrBlank() && !stored.tvToken.isNullOrBlank()) {
+                _ui.value = TvUiState(
+                    screen = TvScreen.Loading,
+                    serverUrl = base,
+                    busy = true,
+                    hasSavedSession = true,
+                    savedRoomCode = stored.roomCode,
+                )
+                loadSavedRoom(base, stored.roomCode, stored.tvToken)
+            } else {
+                _ui.value = TvUiState(screen = TvScreen.Home, serverUrl = base)
+            }
+        }
+    }
+
+    fun saveServerUrl(rawUrl: String) {
+        val normalized = try {
+            normalizeServerUrl(rawUrl)
+        } catch (e: IllegalArgumentException) {
+            _ui.update { it.copy(error = e.message ?: "Enter a valid server URL") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null) }
+            try {
+                api.checkHealth(normalized)
+                settings.setServerUrl(normalized)
+                _ui.update {
+                    it.copy(
+                        screen = TvScreen.Home,
+                        serverUrl = normalized,
+                        busy = false,
+                        error = null,
+                        notice = null,
+                        hasSavedSession = false,
+                        savedRoomCode = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(busy = false, error = userMessage(e)) }
+            }
+        }
+    }
+
+    fun editServer() {
+        stopPlayback()
+        closeSocket()
+        activeServer = ""
+        activeCode = ""
+        activeToken = ""
+        _ui.update {
+            it.copy(
+                screen = TvScreen.Setup,
+                room = null,
+                busy = false,
+                error = null,
+                notice = null,
+                socketStatus = RoomSocket.Status.CLOSED,
+                playerStatus = "IDLE",
+                playerNotice = null,
+            )
+        }
+    }
+
+    fun startRoom() {
+        if (_ui.value.busy) return
+        val base = _ui.value.serverUrl
+        viewModelScope.launch {
+            _ui.update { it.copy(busy = true, error = null, notice = null) }
+            try {
+                val created = api.createRoom(base)
+                settings.saveSession(created.code, created.tv_token)
+                val state = try {
+                    api.getTvState(base, created.code, created.tv_token)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                enterRoom(
+                    base = base,
+                    code = created.code,
+                    token = created.tv_token,
+                    room = state?.room ?: created.room,
+                    joinUrl = state?.join_url?.takeIf { it.isNotBlank() }
+                        ?: deriveJoinUrl(base, created.code),
+                    hostPin = state?.host_pin?.takeIf { it.isNotBlank() } ?: created.host_pin,
+                    hostConnected = state?.host_connected ?: false,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(busy = false, error = userMessage(e)) }
+            }
+        }
+    }
+
+    fun resumeSavedRoom() {
+        viewModelScope.launch {
+            val stored = settings.read()
+            val base = stored.serverUrl
+            val code = stored.roomCode
+            val token = stored.tvToken
+            if (base.isNullOrBlank() || code.isNullOrBlank() || token.isNullOrBlank()) {
+                _ui.update {
+                    it.copy(
+                        hasSavedSession = false,
+                        savedRoomCode = null,
+                        error = "No saved TV room to resume.",
+                    )
+                }
+                return@launch
+            }
+            _ui.update {
+                it.copy(
+                    screen = TvScreen.Loading,
+                    serverUrl = base,
+                    busy = true,
+                    error = null,
+                    notice = null,
+                )
+            }
+            loadSavedRoom(base, code, token)
+        }
+    }
+
+    fun forgetSavedRoom() {
+        viewModelScope.launch {
+            settings.clearSession()
+            _ui.update {
+                it.copy(
+                    hasSavedSession = false,
+                    savedRoomCode = null,
+                    notice = "Saved TV session forgotten.",
+                )
+            }
+        }
+    }
+
+    fun pauseAndExit() {
+        val base = activeServer
+        val code = activeCode
+        val token = activeToken
+        stopPlayback()
+        closeSocket()
+        activeServer = ""
+        activeCode = ""
+        activeToken = ""
+        viewModelScope.launch {
+            if (code.isNotBlank() && token.isNotBlank()) {
+                try {
+                    api.pauseTvRoom(base, code, token)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Best-effort pause; exiting locally should still work offline.
+                }
+            }
+            _ui.update {
+                it.copy(
+                    screen = TvScreen.Home,
+                    room = null,
+                    busy = false,
+                    error = null,
+                    notice = "TV paused. Resume this room from Home.",
+                    hasSavedSession = true,
+                    savedRoomCode = code,
+                    hostPin = "",
+                    joinUrl = "",
+                    socketStatus = RoomSocket.Status.CLOSED,
+                    playerStatus = "IDLE",
+                    playerNotice = null,
+                )
+            }
+        }
+    }
+
+    fun endRoom() {
+        if (_ui.value.busy) return
+        val base = activeServer
+        val code = activeCode
+        val token = activeToken
+        viewModelScope.launch {
+            endingRoom = true
+            _ui.update { it.copy(busy = true, error = null) }
+            try {
+                api.endRoomWithTvToken(base, code, token)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                if (e.status != 404) {
+                    endingRoom = false
+                    _ui.update { it.copy(busy = false, error = userMessage(e)) }
+                    return@launch
+                }
+            } catch (e: Exception) {
+                endingRoom = false
+                _ui.update { it.copy(busy = false, error = userMessage(e)) }
+                return@launch
+            }
+            settings.clearSession()
+            stopPlayback()
+            closeSocket()
+            activeServer = ""
+            activeCode = ""
+            activeToken = ""
+            endingRoom = false
+            _ui.update {
+                it.copy(
+                    screen = TvScreen.Home,
+                    room = null,
+                    busy = false,
+                    error = null,
+                    notice = "Room ended.",
+                    hasSavedSession = false,
+                    savedRoomCode = null,
+                    hostPin = "",
+                    joinUrl = "",
+                    socketStatus = RoomSocket.Status.CLOSED,
+                    playerStatus = "IDLE",
+                    playerNotice = null,
+                )
+            }
+        }
+    }
+
+    fun togglePlayback() {
+        if (_ui.value.room?.phase != "PLAYBACK") return
+        val activePlayer = exoPlayer ?: return
+        val shouldPlay = !activePlayer.playWhenReady
+        activePlayer.playWhenReady = shouldPlay
+        val videoId = currentVideoId ?: return
+        reportPlayerState(if (shouldPlay) "PLAYING" else "PAUSED", activePlayer, videoId)
+    }
+
+    fun dismissError() {
+        _ui.update { it.copy(error = null) }
+    }
+
+    fun dismissNotice() {
+        _ui.update { it.copy(notice = null) }
+    }
+
+    override fun onCleared() {
+        stopPlayback()
+        closeSocket()
+        exoPlayer?.release()
+        exoPlayer = null
+        _player.value = null
+    }
+
+    private suspend fun loadSavedRoom(base: String, code: String, token: String) {
+        try {
+            val state = api.getTvState(base, code, token)
+            enterRoom(
+                base = base,
+                code = code,
+                token = token,
+                room = state.room,
+                joinUrl = state.join_url.takeIf { it.isNotBlank() } ?: deriveJoinUrl(base, code),
+                hostPin = state.host_pin,
+                hostConnected = state.host_connected,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            if (e.status == 404 || e.status == 401) {
+                settings.clearSession()
+                _ui.update {
+                    it.copy(
+                        screen = TvScreen.Home,
+                        serverUrl = base,
+                        busy = false,
+                        error = null,
+                        notice = "Previous room ended or the server restarted.",
+                        hasSavedSession = false,
+                        savedRoomCode = null,
+                    )
+                }
+            } else {
+                _ui.update {
+                    it.copy(
+                        screen = TvScreen.Home,
+                        serverUrl = base,
+                        busy = false,
+                        error = userMessage(e),
+                        hasSavedSession = true,
+                        savedRoomCode = code,
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            _ui.update {
+                it.copy(
+                    screen = TvScreen.Home,
+                    serverUrl = base,
+                    busy = false,
+                    error = userMessage(e),
+                    hasSavedSession = true,
+                    savedRoomCode = code,
+                )
+            }
+        }
+    }
+
+    private fun enterRoom(
+        base: String,
+        code: String,
+        token: String,
+        room: RoomSnapshot,
+        joinUrl: String,
+        hostPin: String,
+        hostConnected: Boolean,
+    ) {
+        stopPlayback()
+        closeSocket()
+        activeServer = base
+        activeCode = code
+        activeToken = token
+        endingRoom = false
+        val newSocket = RoomSocket(container.httpClient, container.json)
+        val listener = object : RoomSocket.Listener {
+            override fun onMessage(message: JsonObject) {
+                viewModelScope.launch {
+                    if (socket === newSocket) handleSocketMessage(message)
+                }
+            }
+
+            override fun onStatus(status: RoomSocket.Status) {
+                viewModelScope.launch {
+                    if (socket === newSocket && _ui.value.screen == TvScreen.Room) {
+                        _ui.update { it.copy(socketStatus = status) }
+                    }
+                }
+            }
+
+            override fun onFatal(code: Int, reason: String) {
+                viewModelScope.launch {
+                    if (socket === newSocket) handleSocketFatal(code, reason)
+                }
+            }
+        }
+        socket = newSocket
+        _ui.update {
+            it.copy(
+                screen = TvScreen.Room,
+                serverUrl = base,
+                room = room,
+                joinUrl = joinUrl,
+                hostPin = hostPin,
+                hostConnected = hostConnected,
+                socketStatus = RoomSocket.Status.CONNECTING,
+                busy = false,
+                error = null,
+                notice = null,
+                hasSavedSession = true,
+                savedRoomCode = code,
+                playerStatus = "IDLE",
+                playerNotice = null,
+            )
+        }
+        newSocket.connect(buildWsUrl(base, code, token), listener)
+    }
+
+    private fun handleSocketMessage(message: JsonObject) {
+        when (message.str("type")) {
+            "snapshot" -> {
+                val roomElement = message["room"] ?: return
+                val room = try {
+                    container.json.decodeFromJsonElement<RoomSnapshot>(roomElement)
+                } catch (_: Exception) {
+                    return
+                }
+                _ui.update {
+                    it.copy(
+                        room = room,
+                        hostConnected = room.host_connected,
+                        hostPin = room.host_pin?.takeIf { pin -> pin.isNotBlank() } ?: it.hostPin,
+                    )
+                }
+                applyMute(room.muted)
+                if (room.phase != "PLAYBACK") {
+                    stopPlaybackIfActive()
+                }
+            }
+
+            "sync" -> {
+                if (message.str("phase") == "PLAYBACK") {
+                    val videoId = message.str("video_id") ?: return
+                    val positionMs = message.long("position_ms") ?: 0L
+                    val paused = message.str("playback") == "PAUSED"
+                    playVideo(videoId, positionMs, paused, maxHeight = 1080)
+                }
+            }
+
+            "command" -> when (message.str("command")) {
+                "play" -> {
+                    val videoId = message.str("video_id") ?: return
+                    playVideo(videoId, message.long("position_ms") ?: 0L, paused = false, maxHeight = 1080)
+                }
+
+                "pause" -> pausePlayback()
+                "stop" -> stopPlayback()
+            }
+
+            "error" -> {
+                val text = message.str("error")
+                if (!text.isNullOrBlank()) {
+                    _ui.update { it.copy(error = text) }
+                }
+            }
+        }
+    }
+
+    private fun handleSocketFatal(code: Int, reason: String) {
+        if (endingRoom || _ui.value.screen != TvScreen.Room) return
+        val message = when (code) {
+            4404 -> "This room has ended or the server restarted."
+            4401 -> "TV session is no longer valid. Start a new room."
+            else -> reason.takeIf { it.isNotBlank() } ?: "Room connection closed."
+        }
+        stopPlayback()
+        closeSocket()
+        activeServer = ""
+        activeCode = ""
+        activeToken = ""
+        viewModelScope.launch {
+            settings.clearSession()
+            _ui.update {
+                it.copy(
+                    screen = TvScreen.Home,
+                    room = null,
+                    busy = false,
+                    error = null,
+                    notice = message,
+                    hasSavedSession = false,
+                    savedRoomCode = null,
+                    hostPin = "",
+                    joinUrl = "",
+                    socketStatus = RoomSocket.Status.CLOSED,
+                    playerStatus = "IDLE",
+                    playerNotice = null,
+                )
+            }
+        }
+    }
+
+    private fun playVideo(videoId: String, positionMs: Long, paused: Boolean, maxHeight: Int) {
+        if (videoId.isBlank()) return
+        val activePlayer = exoPlayer
+        if (currentVideoId == videoId && activePlayer != null && maxHeight == 1080) {
+            activePlayer.seekTo(positionMs.coerceAtLeast(0L))
+            activePlayer.playWhenReady = !paused
+            reportPlayerState(if (paused) "PAUSED" else "PLAYING", activePlayer, videoId)
+            return
+        }
+        if (currentVideoId != videoId) {
+            endedSentFor = null
+            errorSentFor = null
+            errorRetriedFor = null
+        }
+        beginLoad(videoId, positionMs.coerceAtLeast(0L), paused, maxHeight)
+    }
+
+    private fun beginLoad(videoId: String, positionMs: Long, paused: Boolean, maxHeight: Int) {
+        currentVideoId = videoId
+        resolveJob?.cancel()
+        progressJob?.cancel()
+        progressJob = null
+        exoPlayer?.let { player ->
+            player.stop()
+            player.clearMediaItems()
+        }
+        _ui.update { it.copy(playerStatus = "LOADING", playerNotice = null) }
+        resolveJob = viewModelScope.launch {
+            try {
+                val media = withContext(Dispatchers.IO) {
+                    resolveWithFallback(videoId, maxHeight)
+                }
+                if (currentVideoId != videoId) return@launch
+                val activePlayer = ensurePlayer()
+                attachMedia(activePlayer, media, positionMs, paused)
+                startProgressLoop(videoId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (currentVideoId == videoId) {
+                    sendPlayerError(videoId, "Could not play this video on TV")
+                }
+            }
+        }
+    }
+
+    private suspend fun resolveWithFallback(videoId: String, maxHeight: Int): ResolvedMedia {
+        return try {
+            resolver.resolve(videoId, maxHeight)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (maxHeight > 720) resolver.resolve(videoId, 720) else throw e
+        }
+    }
+
+    private fun ensurePlayer(): ExoPlayer {
+        exoPlayer?.let { return it }
+        val created = ExoPlayer.Builder(getApplication<Application>()).build()
+        created.addListener(
+            object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    val activePlayer = exoPlayer ?: return
+                    val videoId = currentVideoId ?: return
+                    when (playbackState) {
+                        Player.STATE_IDLE -> Unit
+                        Player.STATE_BUFFERING -> reportPlayerState("LOADING", activePlayer, videoId)
+                        Player.STATE_READY -> {
+                            val state = when {
+                                activePlayer.playWhenReady && activePlayer.isPlaying -> "PLAYING"
+                                activePlayer.playWhenReady -> "LOADING"
+                                else -> "PAUSED"
+                            }
+                            reportPlayerState(state, activePlayer, videoId)
+                        }
+
+                        Player.STATE_ENDED -> sendEnded(videoId)
+                    }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    val activePlayer = exoPlayer ?: return
+                    val videoId = currentVideoId ?: return
+                    if (activePlayer.playbackState != Player.STATE_READY) return
+                    reportPlayerState(if (isPlaying) "PLAYING" else "PAUSED", activePlayer, videoId)
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    val videoId = currentVideoId ?: return
+                    handlePlaybackError(videoId)
+                }
+            },
+        )
+        exoPlayer = created
+        _player.value = created
+        created.volume = if (_ui.value.room?.muted == true) 0f else 1f
+        return created
+    }
+
+    private fun attachMedia(
+        activePlayer: ExoPlayer,
+        media: ResolvedMedia,
+        positionMs: Long,
+        paused: Boolean,
+    ) {
+        val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setDefaultRequestProperties(media.headers)
+            .setAllowCrossProtocolRedirects(true)
+        val videoItem = MediaItem.Builder()
+            .setUri(media.videoUrl)
+            .setMimeType(media.videoMimeType)
+            .build()
+        val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+            .createMediaSource(videoItem)
+        val source = if (!media.audioUrl.isNullOrBlank()) {
+            val audioItem = MediaItem.Builder()
+                .setUri(media.audioUrl)
+                .setMimeType(media.audioMimeType ?: "audio/mp4")
+                .build()
+            val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                .createMediaSource(audioItem)
+            MergingMediaSource(videoSource, audioSource)
+        } else {
+            videoSource
+        }
+        activePlayer.setMediaSource(source)
+        activePlayer.seekTo(positionMs.coerceAtLeast(0L))
+        activePlayer.prepare()
+        activePlayer.playWhenReady = !paused
+        activePlayer.volume = if (_ui.value.room?.muted == true) 0f else 1f
+    }
+
+    private fun handlePlaybackError(videoId: String) {
+        if (errorSentFor == videoId) return
+        if (errorRetriedFor != videoId) {
+            errorRetriedFor = videoId
+            val positionMs = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            beginLoad(videoId, positionMs, paused = false, maxHeight = 720)
+        } else {
+            sendPlayerError(videoId, "Could not play this video on TV")
+        }
+    }
+
+    private fun startProgressLoop(videoId: String) {
+        progressJob?.cancel()
+        progressJob = viewModelScope.launch {
+            while (isActive && currentVideoId == videoId) {
+                delay(1000)
+                val activePlayer = exoPlayer ?: continue
+                if (currentVideoId != videoId) break
+                if (activePlayer.isPlaying && _ui.value.room?.phase == "PLAYBACK") {
+                    reportPlayerState("PLAYING", activePlayer, videoId)
+                }
+            }
+        }
+    }
+
+    private fun reportPlayerState(state: String, activePlayer: ExoPlayer, videoId: String) {
+        val room = _ui.value.room
+        val durationMs = activePlayer.duration.takeIf { it > 0 }
+            ?: (room?.playback_duration_ms ?: 0).toLong()
+        val payload = buildJsonObject {
+            put("type", "player_state")
+            put("video_id", videoId)
+            put("state", state)
+            put("position_ms", activePlayer.currentPosition.coerceAtLeast(0L))
+            put("duration_ms", durationMs.coerceAtLeast(0L))
+        }
+        socket?.send(payload)
+        _ui.update { it.copy(playerStatus = state) }
+    }
+
+    private fun sendEnded(videoId: String) {
+        if (endedSentFor == videoId) return
+        endedSentFor = videoId
+        socket?.send(
+            buildJsonObject {
+                put("type", "ended")
+                put("video_id", videoId)
+            },
+        )
+        _ui.update { it.copy(playerStatus = "ENDED") }
+    }
+
+    private fun sendPlayerError(videoId: String, message: String) {
+        if (errorSentFor == videoId) return
+        errorSentFor = videoId
+        socket?.send(
+            buildJsonObject {
+                put("type", "player_error")
+                put("video_id", videoId)
+                put("message", message)
+            },
+        )
+        _ui.update { it.copy(playerStatus = "ERROR", playerNotice = message) }
+    }
+
+    private fun pausePlayback() {
+        val activePlayer = exoPlayer ?: return
+        activePlayer.playWhenReady = false
+        val videoId = currentVideoId ?: return
+        reportPlayerState("PAUSED", activePlayer, videoId)
+    }
+
+    private fun stopPlaybackIfActive() {
+        if (currentVideoId != null || exoPlayer != null || _ui.value.playerStatus != "IDLE") {
+            stopPlayback()
+        }
+    }
+
+    private fun stopPlayback() {
+        resolveJob?.cancel()
+        resolveJob = null
+        progressJob?.cancel()
+        progressJob = null
+        currentVideoId = null
+        endedSentFor = null
+        errorSentFor = null
+        errorRetriedFor = null
+        exoPlayer?.let { player ->
+            player.stop()
+            player.clearMediaItems()
+        }
+        _ui.update { it.copy(playerStatus = "IDLE", playerNotice = null) }
+    }
+
+    private fun applyMute(muted: Boolean) {
+        exoPlayer?.volume = if (muted) 0f else 1f
+    }
+
+    private fun closeSocket() {
+        val active = socket
+        socket = null
+        active?.close()
+    }
+
+    private fun userMessage(error: Throwable): String = when (error) {
+        is ApiException -> error.message ?: "Request failed (${error.status})"
+        else -> error.message?.takeIf { it.isNotBlank() }
+            ?: "Network error. Check the server URL and connection."
+    }
+}
+
+private fun JsonObject.str(key: String): String? =
+    (this[key] as? JsonPrimitive)?.contentOrNull
+
+private fun JsonObject.long(key: String): Long? =
+    (this[key] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
