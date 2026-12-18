@@ -16,7 +16,8 @@ guest controls remain on the web/mobile app.
   via Media3/ExoPlayer. Media bytes and signed URLs never pass through the
   CroonQueue backend.
 - Web-parity Compose TV UI: waiting/queue-ready screen, circular countdown
-  ring with countdown ticks, animated score count-up/stars/badge/confetti with
+  ring with countdown ticks (held over the video until playback actually starts,
+  then for 2 seconds before fading out), animated score count-up/stars/badge/confetti with
   applause + chime sounds, and a web-style auto-hiding playback HUD (floating
   topbar, bottom Play/Pause/Skip/Stop pill, persistent room chip, corner
   mute/room-options buttons, final-15s up-next panel).

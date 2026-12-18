@@ -149,6 +149,57 @@ fun RoomScreen(
     var roomMenuOpen by remember { mutableStateOf(false) }
     var visibleToast by remember { mutableStateOf<String?>(null) }
     val toastText = ui.error ?: ui.playerNotice ?: room.notice ?: ui.notice
+    val songKey = room.now_playing?.id ?: room.now_playing?.video_id ?: room.code
+
+    // Keep the countdown overlay over the video after the server switches to
+    // PLAYBACK, wait until ExoPlayer is actually playing, hold for 2 seconds,
+    // then fade out over 430ms — matching the web TV.
+    var previousPhase by remember { mutableStateOf(room.phase) }
+    var countdownHold by remember { mutableStateOf(false) }
+    var countdownExiting by remember { mutableStateOf(false) }
+    var holdPlayingStarted by remember { mutableStateOf(false) }
+    var heldCountdownLabel by remember { mutableStateOf("First singer") }
+
+    LaunchedEffect(room.phase, songKey) {
+        val previous = previousPhase
+        if ((previous == "INTRO" || previous == "NEXT") &&
+            room.phase == "PLAYBACK" &&
+            room.now_playing != null
+        ) {
+            heldCountdownLabel = if (previous == "INTRO") "First singer" else "Next singer"
+            countdownHold = true
+            countdownExiting = false
+            holdPlayingStarted = false
+        } else if (room.phase != "PLAYBACK") {
+            countdownHold = false
+            countdownExiting = false
+            holdPlayingStarted = false
+        }
+        previousPhase = room.phase
+    }
+
+    LaunchedEffect(ui.playerStatus, countdownHold) {
+        if (countdownHold && !holdPlayingStarted && ui.playerStatus == "PLAYING") {
+            holdPlayingStarted = true
+        }
+    }
+
+    LaunchedEffect(countdownHold, holdPlayingStarted, room.phase, songKey) {
+        if (countdownHold && holdPlayingStarted && room.phase == "PLAYBACK") {
+            delay(2000)
+            if (countdownHold && room.phase == "PLAYBACK") {
+                countdownExiting = true
+                delay(430)
+                countdownHold = false
+                countdownExiting = false
+                holdPlayingStarted = false
+            }
+        }
+    }
+
+    val heldOverlayActive = room.phase == "PLAYBACK" &&
+        room.now_playing != null &&
+        (countdownHold || countdownExiting)
 
     LaunchedEffect(toastText) {
         visibleToast = toastText?.takeIf { it.isNotBlank() }
@@ -174,6 +225,7 @@ fun RoomScreen(
                         nowPlaying = nowPlaying,
                         ui = ui,
                         player = player,
+                        holdActive = heldOverlayActive,
                         onTogglePlayback = onTogglePlayback,
                         onSkip = onSkip,
                         onStop = onStop,
@@ -184,6 +236,16 @@ fun RoomScreen(
             }
 
             else -> WaitingScreen(room = room, ui = ui, onPlayQueued = onPlayQueued)
+        }
+
+        if (heldOverlayActive) {
+            CountdownScreen(
+                room = room,
+                sounds = sounds,
+                heldLabel = heldCountdownLabel,
+                starting = true,
+                exiting = countdownExiting,
+            )
         }
 
         RoomCornerActions(
@@ -743,11 +805,15 @@ private fun QrJoinCard(
 private fun CountdownScreen(
     room: RoomSnapshot,
     sounds: ScoreSounds,
+    heldLabel: String? = null,
+    starting: Boolean = false,
+    exiting: Boolean = false,
 ) {
     val songKey = room.now_playing?.id ?: room.now_playing?.video_id ?: room.code
     var lastSeconds by remember(room.phase, songKey) { mutableIntStateOf(room.countdown_seconds) }
-    LaunchedEffect(room.countdown_seconds, room.countdown_paused, room.phase, songKey) {
-        if (room.countdown_seconds < lastSeconds &&
+    LaunchedEffect(room.countdown_seconds, room.countdown_paused, room.phase, songKey, heldLabel) {
+        if (heldLabel == null &&
+            room.countdown_seconds < lastSeconds &&
             !room.countdown_paused &&
             room.countdown_seconds > 0
         ) {
@@ -758,109 +824,157 @@ private fun CountdownScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 520.dp
-        AmbientWaitingBackdrop {
+        val headerLabel = heldLabel?.uppercase()
+            ?: if (room.phase == "INTRO") "FIRST SINGER" else "NEXT SINGER"
+        val seconds = if (heldLabel != null) 0 else room.countdown_seconds
+        val progress = if (heldLabel != null) 0f else room.countdownSecondsFraction()
+        val paused = !starting && room.countdown_paused
+        val content: @Composable () -> Unit = {
+            CountdownStageContent(
+                room = room,
+                compact = compact,
+                headerLabel = headerLabel,
+                seconds = seconds,
+                progress = progress,
+                paused = paused,
+                starting = starting,
+            )
+        }
+        if (heldLabel == null) {
+            AmbientWaitingBackdrop { content() }
+        } else {
+            val overlayAlpha by animateFloatAsState(
+                targetValue = if (exiting) 0f else 1f,
+                animationSpec = tween(durationMillis = 430, easing = LinearEasing),
+                label = "countdown-exit",
+            )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(
-                        start = if (compact) 16.dp else 42.dp,
-                        end = if (compact) 16.dp else 42.dp,
-                        top = if (compact) 12.dp else 30.dp,
-                        bottom = if (compact) 44.dp else 60.dp,
+                    .graphicsLayer { alpha = overlayAlpha.coerceIn(0f, 1f) }
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xCC1A0C2B), Color(0xE60B0715)),
+                        ),
                     ),
-                contentAlignment = Alignment.Center,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(if (compact) 20.dp else 32.dp),
-                    color = Color(0xFF0D0719).copy(alpha = 0.58f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
-                    modifier = Modifier.fillMaxWidth().widthIn(max = 1120.dp),
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun CountdownStageContent(
+    room: RoomSnapshot,
+    compact: Boolean,
+    headerLabel: String,
+    seconds: Int,
+    progress: Float,
+    paused: Boolean,
+    starting: Boolean,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                start = if (compact) 16.dp else 42.dp,
+                end = if (compact) 16.dp else 42.dp,
+                top = if (compact) 12.dp else 30.dp,
+                bottom = if (compact) 44.dp else 60.dp,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(if (compact) 20.dp else 32.dp),
+            color = Color(0xFF0D0719).copy(alpha = 0.58f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
+            modifier = Modifier.fillMaxWidth().widthIn(max = 1120.dp),
+        ) {
+            Column(Modifier.padding(if (compact) 16.dp else 30.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.padding(if (compact) 16.dp else 30.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Image(
-                                    painter = painterResource(R.drawable.app_mark),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(if (compact) 24.dp else 34.dp),
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = if (room.phase == "INTRO") "FIRST SINGER" else "NEXT SINGER",
-                                    color = MutedText,
-                                    fontSize = if (compact) 11.sp else 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.5.sp,
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = room.now_playing?.added_by?.takeIf { it.isNotBlank() } ?: "Singer",
-                                    color = Color.White,
-                                    fontSize = if (compact) 17.sp else 24.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (room.countdown_paused) {
-                                PillLabel(
-                                    text = "Countdown paused",
-                                    color = Color(0xFFFACC15),
-                                    compact = compact,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(if (compact) 10.dp else 20.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RemoteThumbnail(
-                                url = room.now_playing?.thumbnail_url.orEmpty(),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(if (compact) 14.dp else 22.dp))
-                                    .border(
-                                        BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                                        RoundedCornerShape(if (compact) 14.dp else 22.dp),
-                                    ),
-                            )
-                            Spacer(Modifier.width(if (compact) 18.dp else 42.dp))
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                CountdownRing(
-                                    progress = room.countdownSecondsFraction(),
-                                    seconds = room.countdown_seconds,
-                                    paused = room.countdown_paused,
-                                    compact = compact,
-                                )
-                                Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
-                                Text(
-                                    text = room.now_playing?.title.orEmpty(),
-                                    color = Color.White,
-                                    fontSize = if (compact) 21.sp else 34.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    lineHeight = if (compact) 23.sp else 37.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = room.now_playing?.channel.orEmpty(),
-                                    color = MutedText,
-                                    fontSize = if (compact) 12.sp else 16.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(R.drawable.app_mark),
+                            contentDescription = null,
+                            modifier = Modifier.size(if (compact) 24.dp else 34.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = headerLabel,
+                            color = MutedText,
+                            fontSize = if (compact) 11.sp else 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.5.sp,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = room.now_playing?.added_by?.takeIf { it.isNotBlank() } ?: "Singer",
+                            color = Color.White,
+                            fontSize = if (compact) 17.sp else 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (paused) {
+                        PillLabel(
+                            text = "Countdown paused",
+                            color = Color(0xFFFACC15),
+                            compact = compact,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(if (compact) 10.dp else 20.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RemoteThumbnail(
+                        url = room.now_playing?.thumbnail_url.orEmpty(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(if (compact) 14.dp else 22.dp))
+                            .border(
+                                BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                                RoundedCornerShape(if (compact) 14.dp else 22.dp),
+                            ),
+                    )
+                    Spacer(Modifier.width(if (compact) 18.dp else 42.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        CountdownRing(
+                            progress = progress,
+                            seconds = seconds,
+                            paused = paused,
+                            starting = starting,
+                            compact = compact,
+                        )
+                        Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
+                        Text(
+                            text = room.now_playing?.title.orEmpty(),
+                            color = Color.White,
+                            fontSize = if (compact) 21.sp else 34.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            lineHeight = if (compact) 23.sp else 37.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = room.now_playing?.channel.orEmpty(),
+                            color = MutedText,
+                            fontSize = if (compact) 12.sp else 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -878,6 +992,7 @@ private fun CountdownRing(
     progress: Float,
     seconds: Int,
     paused: Boolean,
+    starting: Boolean,
     compact: Boolean,
 ) {
     val animatedProgress by animateFloatAsState(
@@ -922,8 +1037,12 @@ private fun CountdownRing(
                 lineHeight = if (compact) 44.sp else 64.sp,
             )
             Text(
-                text = if (paused) "PAUSED" else "SECONDS",
-                color = MutedText,
+                text = when {
+                    starting -> "STARTING"
+                    paused -> "PAUSED"
+                    else -> "SECONDS"
+                },
+                color = if (starting) WaitingCyan else MutedText,
                 fontSize = if (compact) 8.sp else 10.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.4.sp,
@@ -1308,6 +1427,7 @@ private fun PlaybackScreen(
     nowPlaying: QueueItem,
     ui: TvUiState,
     player: ExoPlayer?,
+    holdActive: Boolean,
     onTogglePlayback: () -> Unit,
     onSkip: () -> Unit,
     onStop: () -> Unit,
@@ -1327,20 +1447,21 @@ private fun PlaybackScreen(
 
         // Match the web TV: HUD starts hidden during playback, shows while paused,
         // and any pointer/key activity reveals it for 3.2 seconds while playing.
-        LaunchedEffect(room.playback) {
-            hudVisible = room.playback == "PAUSED"
+        // While the countdown overlay is still held over the video, HUD stays hidden.
+        LaunchedEffect(room.playback, holdActive) {
+            hudVisible = !holdActive && room.playback == "PAUSED"
             hudActivity = 0
         }
-        LaunchedEffect(hudVisible, hudActivity, room.playback) {
-            if (hudVisible && room.playback != "PAUSED") {
+        LaunchedEffect(hudVisible, hudActivity, room.playback, holdActive) {
+            if (!holdActive && hudVisible && room.playback != "PAUSED") {
                 delay(3200)
                 hudVisible = false
             }
         }
-        LaunchedEffect(hudVisible) {
+        LaunchedEffect(hudVisible, holdActive) {
             delay(60)
             try {
-                if (hudVisible) {
+                if (!holdActive && hudVisible) {
                     primaryControlFocusRequester.requestFocus()
                 } else {
                     rootFocusRequester.requestFocus()
@@ -1350,8 +1471,10 @@ private fun PlaybackScreen(
             }
         }
         val revealHud = {
-            hudVisible = true
-            hudActivity += 1
+            if (!holdActive) {
+                hudVisible = true
+                hudActivity += 1
+            }
         }
 
         Box(
