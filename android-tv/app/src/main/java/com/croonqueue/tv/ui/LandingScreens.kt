@@ -1,7 +1,18 @@
 package com.croonqueue.tv.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -36,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,9 +63,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -102,11 +117,7 @@ internal fun LandingLoadingScreen(ui: TvUiState) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     BrandLockup(height = if (compact) 150.dp else 210.dp)
                     Spacer(Modifier.height(if (compact) 10.dp else 18.dp))
-                    CircularProgressIndicator(
-                        color = LandingPink,
-                        strokeWidth = 3.dp,
-                        modifier = Modifier.size(if (compact) 30.dp else 38.dp),
-                    )
+                    BrandedLoadingSpinner(compact)
                     Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
                     Text(
                         text = "Connecting to CroonQueue…",
@@ -114,14 +125,27 @@ internal fun LandingLoadingScreen(ui: TvUiState) {
                         fontSize = if (compact) 16.sp else 20.sp,
                         fontWeight = FontWeight.Bold,
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
                     val savedCode = ui.savedRoomCode?.takeIf { it.isNotBlank() }
-                    Text(
-                        text = if (savedCode != null) "Restoring TV room $savedCode" else "Getting your TV room ready",
+                    StatusPill(
+                        text = if (savedCode != null) "Restoring room $savedCode" else "Getting your TV room ready",
                         color = LandingCyan,
-                        fontSize = if (compact) 12.sp else 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        compact = compact,
                     )
+                    Spacer(Modifier.height(if (compact) 5.dp else 8.dp))
+                    val serverHost = ui.serverUrl
+                        .removePrefix("https://")
+                        .removePrefix("http://")
+                        .trimEnd('/')
+                    if (serverHost.isNotBlank()) {
+                        Text(
+                            text = serverHost,
+                            color = LandingMuted.copy(alpha = 0.75f),
+                            fontSize = if (compact) 10.sp else 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -204,6 +228,14 @@ internal fun LandingSetupScreen(
                         shape = RoundedCornerShape(if (compact) 12.dp else 14.dp),
                         label = { Text("Server URL") },
                         placeholder = { Text(DEFAULT_SERVER_URL) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_settings),
+                                contentDescription = null,
+                                tint = LandingCyan.copy(alpha = 0.9f),
+                                modifier = Modifier.size(if (compact) 17.dp else 19.dp),
+                            )
+                        },
                         textStyle = TextStyle(
                             color = Color.White,
                             fontSize = if (compact) 13.sp else 15.sp,
@@ -318,8 +350,8 @@ internal fun LandingHomeScreen(
                             .padding(
                                 start = if (compact) 34.dp else 52.dp,
                                 end = if (compact) 34.dp else 52.dp,
-                                top = if (compact) 56.dp else 76.dp,
-                                bottom = if (compact) 12.dp else 24.dp,
+                                top = if (compact) 50.dp else 76.dp,
+                                bottom = if (compact) 10.dp else 24.dp,
                             ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(if (compact) 26.dp else 48.dp),
@@ -372,7 +404,7 @@ internal fun LandingHomeScreen(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(
-                            top = if (compact) 8.dp else 18.dp,
+                            top = if (compact) 6.dp else 18.dp,
                             end = if (compact) 16.dp else 24.dp,
                         ),
                 )
@@ -407,7 +439,7 @@ private fun LandingHero(
         )
         Spacer(Modifier.height(if (compact) 11.dp else 18.dp))
         Row(
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FeatureChip(R.drawable.ic_tv, "Big-screen player", LandingPink, compact)
@@ -484,7 +516,7 @@ private fun LandingActions(
                     )
                     StatusPill(text = "Ready to resume", color = LandingGreen, compact = compact)
                 }
-                Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+                Spacer(Modifier.height(if (compact) 3.dp else 8.dp))
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         text = "Room ",
@@ -507,7 +539,7 @@ private fun LandingActions(
                     fontSize = if (compact) 11.sp else 13.sp,
                     lineHeight = if (compact) 15.sp else 18.sp,
                 )
-                Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
+                Spacer(Modifier.height(if (compact) 6.dp else 16.dp))
                 if (ui.busy) {
                     BusyRow(text = "Creating room / contacting server…", compact = compact)
                 } else {
@@ -518,7 +550,7 @@ private fun LandingActions(
                         compact = compact,
                         modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus),
                     )
-                    Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+                    Spacer(Modifier.height(if (compact) 5.dp else 10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp),
@@ -646,35 +678,67 @@ private fun LandingCornerIconButton(
         animationSpec = tween(durationMillis = 140),
         label = "landing-corner-scale",
     )
-    IconButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier
-            .size(if (compact) 44.dp else 48.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                alpha = if (enabled) 1f else 0.55f
-            }
-            .background(
-                Brush.linearGradient(listOf(Color(0xCC241536), Color(0xCC160D28))),
-                CircleShape,
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .border(
-                BorderStroke(
-                    width = if (focused && enabled) 2.dp else 1.dp,
-                    color = if (focused && enabled) Color.White else Color.White.copy(alpha = 0.18f),
-                ),
-                CircleShape,
-            ),
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = contentDescription,
-            tint = Color.White,
-            modifier = Modifier.size(if (compact) 20.dp else 22.dp),
-        )
+        AnimatedVisibility(
+            visible = focused && enabled,
+            enter = fadeIn(tween(150)) +
+                expandHorizontally(tween(170), expandFrom = Alignment.End),
+            exit = fadeOut(tween(120)) +
+                shrinkHorizontally(tween(150), shrinkTowards = Alignment.End),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xE61B102E),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                ) {
+                    Text(
+                        text = contentDescription,
+                        color = Color.White,
+                        fontSize = if (compact) 11.sp else 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(
+                            horizontal = if (compact) 9.dp else 11.dp,
+                            vertical = if (compact) 5.dp else 6.dp,
+                        ),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+        }
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier
+                .size(if (compact) 40.dp else 48.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = if (enabled) 1f else 0.55f
+                }
+                .background(
+                    Brush.linearGradient(listOf(Color(0xCC241536), Color(0xCC160D28))),
+                    CircleShape,
+                )
+                .onFocusChanged { focused = it.isFocused }
+                .border(
+                    BorderStroke(
+                        width = if (focused && enabled) 2.dp else 1.dp,
+                        color = if (focused && enabled) Color.White else Color.White.copy(alpha = 0.18f),
+                    ),
+                    CircleShape,
+                ),
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = contentDescription,
+                tint = Color.White,
+                modifier = Modifier.size(if (compact) 19.dp else 22.dp),
+            )
+        }
     }
 }
 
@@ -683,20 +747,33 @@ private fun BrandLockup(
     height: Dp,
     modifier: Modifier = Modifier,
 ) {
+    val glowTransition = rememberInfiniteTransition(label = "brand-glow")
+    val glowPulse by glowTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 4200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "brand-glow-pulse",
+    )
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Canvas(Modifier.matchParentSize()) {
             val center = Offset(size.width * 0.5f, size.height * 0.48f)
+            val glowScale = 0.94f + 0.12f * glowPulse
+            val glowAlpha = 0.75f + 0.25f * glowPulse
+            val radius = size.maxDimension * 0.64f * glowScale
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        LandingPink.copy(alpha = 0.24f),
-                        LandingPurple.copy(alpha = 0.13f),
+                        LandingPink.copy(alpha = 0.24f * glowAlpha),
+                        LandingPurple.copy(alpha = 0.13f * glowAlpha),
                         Color.Transparent,
                     ),
                     center = center,
-                    radius = size.maxDimension * 0.64f,
+                    radius = radius,
                 ),
-                radius = size.maxDimension * 0.64f,
+                radius = radius,
                 center = center,
             )
         }
@@ -707,6 +784,58 @@ private fun BrandLockup(
             modifier = Modifier
                 .height(height)
                 .aspectRatio(599f / 495f),
+        )
+    }
+}
+
+@Composable
+private fun BrandedLoadingSpinner(compact: Boolean) {
+    val transition = rememberInfiniteTransition(label = "loading-spinner")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "loading-spinner-rotation",
+    )
+    Canvas(
+        modifier = Modifier
+            .size(if (compact) 36.dp else 44.dp)
+            .graphicsLayer { rotationZ = rotation },
+    ) {
+        val stroke = size.minDimension * 0.105f
+        val inset = stroke / 2f
+        val arcSize = Size(size.width - stroke, size.height - stroke)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(LandingPink.copy(alpha = 0.32f), Color.Transparent),
+                center = Offset(size.width / 2f, size.height / 2f),
+                radius = size.minDimension * 0.72f,
+            ),
+            radius = size.minDimension * 0.72f,
+            center = Offset(size.width / 2f, size.height / 2f),
+        )
+        drawArc(
+            color = Color.White.copy(alpha = 0.12f),
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+        drawArc(
+            brush = Brush.sweepGradient(
+                listOf(LandingPink, LandingPurple, LandingCyan, LandingPink),
+            ),
+            startAngle = -90f,
+            sweepAngle = 250f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
         )
     }
 }
@@ -743,7 +872,7 @@ private fun GlassCard(
                 shape,
             )
             .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
-            .padding(if (compact) 14.dp else 22.dp),
+            .padding(if (compact) 12.dp else 22.dp),
         content = content,
     )
 }
@@ -761,22 +890,22 @@ private fun FeatureChip(
             .background(Color.White.copy(alpha = 0.045f))
             .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
             .padding(
-                horizontal = if (compact) 7.dp else 9.dp,
+                horizontal = if (compact) 7.dp else 8.dp,
                 vertical = if (compact) 5.dp else 6.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Image(
             painter = painterResource(iconRes),
             contentDescription = null,
             colorFilter = ColorFilter.tint(tint),
-            modifier = Modifier.size(12.dp),
+            modifier = Modifier.size(11.dp),
         )
         Text(
             text = text,
             color = LandingMuted,
-            fontSize = 11.sp,
+            fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )

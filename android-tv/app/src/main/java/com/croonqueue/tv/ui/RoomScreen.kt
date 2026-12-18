@@ -45,7 +45,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,6 +74,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -126,6 +126,7 @@ private val MutedText = Color(0xFFB8ACC9)
 private val Gold = Color(0xFFF7B84A)
 private const val CountdownRingRadius = 54f
 private const val CountdownRingCircumference = 2f * Math.PI.toFloat() * CountdownRingRadius
+private enum class RoomDialog { Hidden, Options, ConfirmEnd }
 
 @Composable
 fun RoomScreen(
@@ -155,9 +156,25 @@ fun RoomScreen(
         onDispose { sounds.release() }
     }
 
-    var confirmEnd by remember { mutableStateOf(false) }
-    var roomMenuOpen by remember { mutableStateOf(false) }
+    var roomDialog by remember { mutableStateOf(RoomDialog.Hidden) }
+    val menuFocusRequester = remember { FocusRequester() }
+    var restoreMenuFocus by remember { mutableStateOf(false) }
     var visibleToast by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(roomDialog) {
+        if (roomDialog == RoomDialog.Hidden) {
+            if (restoreMenuFocus) {
+                restoreMenuFocus = false
+                delay(100)
+                try {
+                    menuFocusRequester.requestFocus()
+                } catch (_: Exception) {
+                    // The corner button can be absent during a phase transition.
+                }
+            }
+        } else {
+            restoreMenuFocus = true
+        }
+    }
     val toastText = ui.error ?: ui.playerNotice ?: room.notice ?: ui.notice
     // The ViewModel owns the countdown hold so the overlay appears in the exact
     // same snapshot as phase PLAYBACK (no one-frame flash between 1 and 0), waits
@@ -223,7 +240,8 @@ fun RoomScreen(
         RoomCornerActions(
             muted = room.muted,
             onToggleMute = onToggleMute,
-            onRoomMenu = { roomMenuOpen = true },
+            onRoomMenu = { roomDialog = RoomDialog.Options },
+            menuButtonModifier = Modifier.focusRequester(menuFocusRequester),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(horizontal = if (room.phase == "PLAYBACK") 16.dp else 12.dp, vertical = 10.dp),
@@ -244,82 +262,170 @@ fun RoomScreen(
         }
     }
 
-    if (roomMenuOpen) {
-        AlertDialog(
-            onDismissRequest = { roomMenuOpen = false },
-            title = {
-                Column {
-                    Text(
-                        text = "ROOM ${room.code}",
-                        color = Color(0xFFA79BB8),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.5.sp,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text("TV room options", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                }
+    when (roomDialog) {
+        RoomDialog.Options -> RoomOptionsDialog(
+            roomCode = room.code,
+            onDismiss = { roomDialog = RoomDialog.Hidden },
+            onLeave = {
+                roomDialog = RoomDialog.Hidden
+                onPauseAndExit()
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Stops playback and returns home. The room stays active and you can resume it from the home screen.",
-                        color = Color(0xFFB8ACC9),
-                        fontSize = 12.sp,
-                    )
-                    TvButton(
-                        text = "Leave TV room",
-                        primary = false,
-                        onClick = {
-                            roomMenuOpen = false
-                            onPauseAndExit()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TvButton(
-                        text = "End room",
-                        danger = true,
-                        onClick = {
-                            roomMenuOpen = false
-                            confirmEnd = true
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+            onRequestEnd = { roomDialog = RoomDialog.ConfirmEnd },
+        )
+
+        RoomDialog.ConfirmEnd -> EndRoomDialog(
+            roomCode = room.code,
+            onDismiss = { roomDialog = RoomDialog.Hidden },
+            onEndRoom = {
+                roomDialog = RoomDialog.Hidden
+                onEndRoom()
             },
-            confirmButton = {
-                TvButton(
-                    text = "Cancel",
-                    primary = false,
-                    onClick = { roomMenuOpen = false },
-                )
-            },
+        )
+
+        RoomDialog.Hidden -> Unit
+    }
+}
+
+@Composable
+private fun RoomOptionsDialog(
+    roomCode: String,
+    onDismiss: () -> Unit,
+    onLeave: () -> Unit,
+    onRequestEnd: () -> Unit,
+) {
+    val leaveFocus = remember { FocusRequester() }
+    TvDialog(
+        accent = DialogCyan,
+        onDismissRequest = onDismiss,
+        initialFocus = leaveFocus,
+    ) { compact ->
+        Text(
+            text = "ROOM $roomCode",
+            color = DialogMuted.copy(alpha = 0.85f),
+            fontSize = if (compact) 9.sp else 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.6.sp,
+        )
+        Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
+        Text(
+            text = "TV room options",
+            color = Color.White,
+            fontSize = if (compact) 22.sp else 28.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.4).sp,
+        )
+        Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+        Text(
+            text = "Stop playback and return home, or end this room for everyone.",
+            color = DialogMuted,
+            fontSize = if (compact) 11.sp else 13.sp,
+            lineHeight = if (compact) 15.sp else 18.sp,
+        )
+        Spacer(Modifier.height(if (compact) 12.dp else 18.dp))
+        TvDialogActionRow(
+            iconRes = R.drawable.ic_logout,
+            title = "Leave TV room",
+            description = "Stops playback and returns home. The room stays active and can be resumed later.",
+            tint = DialogCyan,
+            compact = compact,
+            onClick = onLeave,
+            modifier = Modifier.fillMaxWidth().focusRequester(leaveFocus),
+        )
+        Spacer(Modifier.height(if (compact) 7.dp else 10.dp))
+        TvDialogActionRow(
+            iconRes = R.drawable.ic_stop,
+            title = "End room",
+            description = "Close room $roomCode for everyone. Guests and the host panel will be disconnected.",
+            tint = DialogDanger,
+            compact = compact,
+            danger = true,
+            onClick = onRequestEnd,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
+        TvDialogButton(
+            text = "Cancel",
+            onClick = onDismiss,
+            primary = false,
+            compact = compact,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
+}
 
-    if (confirmEnd) {
-        AlertDialog(
-            onDismissRequest = { confirmEnd = false },
-            title = { Text("End this room?") },
-            text = { Text("End room ${room.code} for everyone? Guests on their phones and the host panel will be disconnected.") },
-            confirmButton = {
-                TvButton(
-                    text = "End room",
-                    danger = true,
-                    onClick = {
-                        confirmEnd = false
-                        onEndRoom()
-                    },
+@Composable
+private fun EndRoomDialog(
+    roomCode: String,
+    onDismiss: () -> Unit,
+    onEndRoom: () -> Unit,
+) {
+    val keepFocus = remember { FocusRequester() }
+    TvDialog(
+        accent = DialogDanger,
+        onDismissRequest = onDismiss,
+        initialFocus = keepFocus,
+    ) { compact ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 32.dp else 38.dp)
+                    .clip(CircleShape)
+                    .background(DialogDanger.copy(alpha = 0.18f))
+                    .border(1.dp, DialogDanger.copy(alpha = 0.4f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_stop),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(Color(0xFFFFD1DA)),
+                    modifier = Modifier.size(if (compact) 15.dp else 17.dp),
                 )
-            },
-            dismissButton = {
-                TvButton(
-                    text = "Keep room",
-                    primary = false,
-                    onClick = { confirmEnd = false },
-                )
-            },
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "END ROOM · $roomCode",
+                color = Color(0xFFFDA4AF),
+                fontSize = if (compact) 9.sp else 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp,
+            )
+        }
+        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+        Text(
+            text = "End this room?",
+            color = Color.White,
+            fontSize = if (compact) 22.sp else 28.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.4).sp,
         )
+        Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+        Text(
+            text = "End room $roomCode for everyone? Guests on their phones and the host panel will be disconnected.",
+            color = DialogMuted,
+            fontSize = if (compact) 11.sp else 13.sp,
+            lineHeight = if (compact) 15.sp else 18.sp,
+        )
+        Spacer(Modifier.height(if (compact) 14.dp else 20.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+        ) {
+            TvDialogButton(
+                text = "Keep room",
+                onClick = onDismiss,
+                primary = false,
+                compact = compact,
+                modifier = Modifier.weight(1f).focusRequester(keepFocus),
+            )
+            TvDialogButton(
+                text = "End room",
+                onClick = onEndRoom,
+                danger = true,
+                iconRes = R.drawable.ic_stop,
+                compact = compact,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
@@ -328,6 +434,7 @@ private fun RoomCornerActions(
     muted: Boolean,
     onToggleMute: () -> Unit,
     onRoomMenu: () -> Unit,
+    menuButtonModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -345,6 +452,7 @@ private fun RoomCornerActions(
             iconRes = R.drawable.ic_logout,
             contentDescription = "Room options",
             onClick = onRoomMenu,
+            modifier = menuButtonModifier,
         )
     }
 }
@@ -354,6 +462,7 @@ private fun CornerIconButton(
     iconRes: Int,
     contentDescription: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     active: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -365,7 +474,7 @@ private fun CornerIconButton(
     }
     IconButton(
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .size(40.dp)
             .onFocusChanged { focused = it.isFocused }
             .background(background, CircleShape)

@@ -10,6 +10,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,9 +20,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.croonqueue.tv.R
 
 val TvBackground = Color(0xFF120A1F)
 val TvSurface = Color(0xFF1E1330)
@@ -32,6 +37,45 @@ val TvCyan = Color(0xFF39D5F2)
 val TvTextMuted = Color(0xFFBFAED6)
 val TvDanger = Color(0xFF7F1D1D)
 val TvSuccess = Color(0xFF166534)
+
+val PlusJakartaSans = FontFamily(
+    Font(R.font.plus_jakarta_sans_regular, FontWeight.Normal),
+    Font(R.font.plus_jakarta_sans_medium, FontWeight.Medium),
+    Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold),
+    Font(R.font.plus_jakarta_sans_extrabold, FontWeight.ExtraBold),
+)
+
+private fun tvStyle(
+    weight: FontWeight,
+    size: Int,
+    lineHeight: Int,
+    letterSpacing: Double = 0.0,
+): TextStyle = TextStyle(
+    fontFamily = PlusJakartaSans,
+    fontWeight = weight,
+    fontSize = size.sp,
+    lineHeight = lineHeight.sp,
+    letterSpacing = letterSpacing.sp,
+)
+
+private val TvTypography = Typography(
+    displayLarge = tvStyle(FontWeight.Normal, 57, 64, -0.25),
+    displayMedium = tvStyle(FontWeight.Normal, 45, 52),
+    displaySmall = tvStyle(FontWeight.Normal, 36, 44),
+    headlineLarge = tvStyle(FontWeight.Normal, 32, 40),
+    headlineMedium = tvStyle(FontWeight.Normal, 28, 36),
+    headlineSmall = tvStyle(FontWeight.Normal, 24, 32),
+    titleLarge = tvStyle(FontWeight.Normal, 22, 28),
+    titleMedium = tvStyle(FontWeight.Medium, 16, 24, 0.15),
+    titleSmall = tvStyle(FontWeight.Medium, 14, 20, 0.1),
+    bodyLarge = tvStyle(FontWeight.Normal, 16, 24, 0.5),
+    bodyMedium = tvStyle(FontWeight.Normal, 14, 20, 0.25),
+    bodySmall = tvStyle(FontWeight.Normal, 12, 16, 0.4),
+    labelLarge = tvStyle(FontWeight.Medium, 14, 20, 0.1),
+    labelMedium = tvStyle(FontWeight.Medium, 12, 16, 0.5),
+    labelSmall = tvStyle(FontWeight.Medium, 11, 16, 0.5),
+)
 
 @Composable
 fun CroonQueueTvTheme(content: @Composable () -> Unit) {
@@ -49,6 +93,7 @@ fun CroonQueueTvTheme(content: @Composable () -> Unit) {
             onSurfaceVariant = Color.White,
             error = Color(0xFFFCA5A5),
         ),
+        typography = TvTypography,
         content = content,
     )
 }

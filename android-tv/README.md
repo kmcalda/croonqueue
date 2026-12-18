@@ -29,10 +29,17 @@ guest controls remain on the web/mobile app.
   blobs, sweeping beams, floating orbs and note tiles, twinkling stars,
   bouncing EQ bars, and vignette.
 - Polished ambient landing/setup/loading screens: two-column web-parity hero
-  with the full CroonQueue logo lockup, feature chips, saved-session resume
-  card, server info card, top-right settings icon to change servers, blurred
-  glass cards, D-pad auto-focused primary actions, Render URL quick-fill, and
+  with the full CroonQueue logo lockup and breathing glow, feature chips,
+  saved-session resume card, server info card, top-right settings icon (shows a
+  “Change server” label on D-pad focus), blurred glass cards, D-pad auto-focused
+  primary actions, Render URL quick-fill, branded gradient loading spinner, and
   Back navigation when changing servers.
+- Branded Plus Jakarta Sans typography (`res/font/plus_jakarta_sans_*.ttf`,
+  SIL OFL license in `licenses/OFL-PlusJakartaSans.txt`) applied through the
+  Compose theme, matching the web app, with a branded launch window.
+- Glass room dialogs for **TV room options** and **End room** confirmation with
+  D-pad auto-focused safe actions, focus trapping, and focus restoration back
+  to the room corner button.
 - Supports HTTP servers on a local LAN (cleartext enabled for self-hosted use).
 
 ## Requirements
@@ -101,5 +108,7 @@ generous read timeout.
 
 InnerTubeX and NewPipeExtractor are licensed under **GPL-3.0**. Distributing
 this app with these dependencies has GPL obligations; review licensing before
-publishing to a store or distributing binaries outside this repository. Neither
-project is affiliated with or endorsed by YouTube or Google.
+publishing to a store or distributing binaries outside this repository. Plus
+Jakarta Sans is bundled under the **SIL Open Font License 1.1** (see
+`licenses/OFL-PlusJakartaSans.txt`). Neither InnerTubeX/NewPipeExtractor nor
+this project is affiliated with or endorsed by YouTube or Google.
