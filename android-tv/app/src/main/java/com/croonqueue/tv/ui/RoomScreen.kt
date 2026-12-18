@@ -149,57 +149,12 @@ fun RoomScreen(
     var roomMenuOpen by remember { mutableStateOf(false) }
     var visibleToast by remember { mutableStateOf<String?>(null) }
     val toastText = ui.error ?: ui.playerNotice ?: room.notice ?: ui.notice
-    val songKey = room.now_playing?.id ?: room.now_playing?.video_id ?: room.code
-
-    // Keep the countdown overlay over the video after the server switches to
-    // PLAYBACK, wait until ExoPlayer is actually playing, hold for 2 seconds,
-    // then fade out over 430ms — matching the web TV.
-    var previousPhase by remember { mutableStateOf(room.phase) }
-    var countdownHold by remember { mutableStateOf(false) }
-    var countdownExiting by remember { mutableStateOf(false) }
-    var holdPlayingStarted by remember { mutableStateOf(false) }
-    var heldCountdownLabel by remember { mutableStateOf("First singer") }
-
-    LaunchedEffect(room.phase, songKey) {
-        val previous = previousPhase
-        if ((previous == "INTRO" || previous == "NEXT") &&
-            room.phase == "PLAYBACK" &&
-            room.now_playing != null
-        ) {
-            heldCountdownLabel = if (previous == "INTRO") "First singer" else "Next singer"
-            countdownHold = true
-            countdownExiting = false
-            holdPlayingStarted = false
-        } else if (room.phase != "PLAYBACK") {
-            countdownHold = false
-            countdownExiting = false
-            holdPlayingStarted = false
-        }
-        previousPhase = room.phase
-    }
-
-    LaunchedEffect(ui.playerStatus, countdownHold) {
-        if (countdownHold && !holdPlayingStarted && ui.playerStatus == "PLAYING") {
-            holdPlayingStarted = true
-        }
-    }
-
-    LaunchedEffect(countdownHold, holdPlayingStarted, room.phase, songKey) {
-        if (countdownHold && holdPlayingStarted && room.phase == "PLAYBACK") {
-            delay(2000)
-            if (countdownHold && room.phase == "PLAYBACK") {
-                countdownExiting = true
-                delay(430)
-                countdownHold = false
-                countdownExiting = false
-                holdPlayingStarted = false
-            }
-        }
-    }
-
+    // The ViewModel owns the countdown hold so the overlay appears in the exact
+    // same snapshot as phase PLAYBACK (no one-frame flash between 1 and 0), waits
+    // until ExoPlayer is actually playing, holds 2s, then fades for 430ms.
     val heldOverlayActive = room.phase == "PLAYBACK" &&
         room.now_playing != null &&
-        (countdownHold || countdownExiting)
+        (ui.countdownHold || ui.countdownExiting)
 
     LaunchedEffect(toastText) {
         visibleToast = toastText?.takeIf { it.isNotBlank() }
@@ -242,9 +197,9 @@ fun RoomScreen(
             CountdownScreen(
                 room = room,
                 sounds = sounds,
-                heldLabel = heldCountdownLabel,
+                heldLabel = ui.countdownHoldLabel,
                 starting = true,
-                exiting = countdownExiting,
+                exiting = ui.countdownExiting,
             )
         }
 

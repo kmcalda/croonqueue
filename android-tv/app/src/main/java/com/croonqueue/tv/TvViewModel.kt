@@ -64,6 +64,9 @@ data class TvUiState(
     val savedRoomCode: String? = null,
     val playerStatus: String = "IDLE",
     val playerNotice: String? = null,
+    val countdownHold: Boolean = false,
+    val countdownExiting: Boolean = false,
+    val countdownHoldLabel: String = "First singer",
 )
 
 class TvViewModel(application: Application) : AndroidViewModel(application) {
@@ -90,6 +93,8 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private var errorSentFor: String? = null
     private var errorRetriedFor: String? = null
     private var endingRoom = false
+    private var countdownHoldTimerJob: Job? = null
+    private var countdownHoldPlayingStarted = false
 
     init {
         viewModelScope.launch {
@@ -242,6 +247,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         val base = activeServer
         val code = activeCode
         val token = activeToken
+        cancelCountdownHold()
         stopPlayback()
         closeSocket()
         activeServer = ""
@@ -300,6 +306,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             settings.clearSession()
+            cancelCountdownHold()
             stopPlayback()
             closeSocket()
             activeServer = ""
@@ -384,6 +391,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        cancelCountdownHold()
         stopPlayback()
         closeSocket()
         exoPlayer?.release()
@@ -456,6 +464,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         stopPlayback()
         closeSocket()
+        cancelCountdownHold()
         activeServer = base
         activeCode = code
         activeToken = token
@@ -499,6 +508,9 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 savedRoomCode = code,
                 playerStatus = "IDLE",
                 playerNotice = null,
+                countdownHold = false,
+                countdownExiting = false,
+                countdownHoldLabel = "First singer",
             )
         }
         newSocket.connect(buildWsUrl(base, code, token), listener)
@@ -513,12 +525,36 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 } catch (_: Exception) {
                     return
                 }
-                _ui.update {
-                    it.copy(
+                val previousPhase = _ui.value.room?.phase
+                val holdTransition = (previousPhase == "INTRO" || previousPhase == "NEXT") &&
+                    room.phase == "PLAYBACK" &&
+                    room.now_playing != null
+                val holdLabel = if (previousPhase == "INTRO") "First singer" else "Next singer"
+                if (holdTransition) {
+                    cancelCountdownHold()
+                } else if (room.phase != "PLAYBACK") {
+                    cancelCountdownHold()
+                }
+                _ui.update { state ->
+                    state.copy(
                         room = room,
                         hostConnected = room.host_connected,
-                        hostPin = room.host_pin?.takeIf { pin -> pin.isNotBlank() } ?: it.hostPin,
+                        hostPin = room.host_pin?.takeIf { pin -> pin.isNotBlank() } ?: state.hostPin,
+                        countdownHold = when {
+                            holdTransition -> true
+                            room.phase != "PLAYBACK" -> false
+                            else -> state.countdownHold
+                        },
+                        countdownExiting = when {
+                            holdTransition -> false
+                            room.phase != "PLAYBACK" -> false
+                            else -> state.countdownExiting
+                        },
+                        countdownHoldLabel = if (holdTransition) holdLabel else state.countdownHoldLabel,
                     )
+                }
+                if (holdTransition && _ui.value.playerStatus == "PLAYING") {
+                    noteCountdownHoldPlaybackStarted()
                 }
                 applyMute(room.muted)
                 if (room.phase != "PLAYBACK") {
@@ -561,6 +597,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             4401 -> "TV session is no longer valid. Start a new room."
             else -> reason.takeIf { it.isNotBlank() } ?: "Room connection closed."
         }
+        cancelCountdownHold()
         stopPlayback()
         closeSocket()
         activeServer = ""
@@ -831,6 +868,30 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         }
         socket?.send(payload)
         _ui.update { it.copy(playerStatus = state) }
+        if (state == "PLAYING") {
+            noteCountdownHoldPlaybackStarted()
+        }
+    }
+
+    private fun cancelCountdownHold() {
+        countdownHoldTimerJob?.cancel()
+        countdownHoldTimerJob = null
+        countdownHoldPlayingStarted = false
+    }
+
+    private fun noteCountdownHoldPlaybackStarted() {
+        if (!_ui.value.countdownHold || countdownHoldPlayingStarted) return
+        countdownHoldPlayingStarted = true
+        countdownHoldTimerJob?.cancel()
+        countdownHoldTimerJob = viewModelScope.launch {
+            delay(2000)
+            if (_ui.value.countdownHold && _ui.value.room?.phase == "PLAYBACK") {
+                _ui.update { it.copy(countdownExiting = true) }
+                delay(430)
+                _ui.update { it.copy(countdownHold = false, countdownExiting = false) }
+            }
+            countdownHoldPlayingStarted = false
+        }
     }
 
     private fun sendEnded(videoId: String) {
