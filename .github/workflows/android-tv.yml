@@ -23,7 +23,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
       - name: Install Android SDK platform
         run: sdkmanager "platforms;android-37.2" "build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v5
