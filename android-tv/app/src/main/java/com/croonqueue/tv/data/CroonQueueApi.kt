@@ -2,11 +2,18 @@ package com.croonqueue.tv.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+
+@Serializable
+private data class HostCommandBody(
+    val command: String,
+)
 
 class ApiException(
     val status: Int,
@@ -66,15 +73,30 @@ class CroonQueueApi(
         return json.decodeFromString(body)
     }
 
+    suspend fun hostCommand(
+        serverUrl: String,
+        roomCode: String,
+        hostPin: String,
+        command: String,
+    ) {
+        request(
+            url = "$serverUrl/api/rooms/$roomCode/host/command",
+            method = "POST",
+            headers = mapOf("X-Host-Pin" to hostPin),
+            body = json.encodeToString(HostCommandBody(command)),
+        )
+    }
+
     private suspend fun request(
         url: String,
         method: String = "GET",
         headers: Map<String, String> = emptyMap(),
+        body: String? = null,
     ): String? = withContext(Dispatchers.IO) {
         val builder = Request.Builder().url(url)
         headers.forEach { (name, value) -> builder.header(name, value) }
         if (method == "POST" || method == "PUT" || method == "PATCH") {
-            builder.method(method, "".toRequestBody(jsonMediaType))
+            builder.method(method, (body ?: "").toRequestBody(jsonMediaType))
         } else {
             builder.method(method, null)
         }

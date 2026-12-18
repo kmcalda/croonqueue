@@ -28,10 +28,18 @@ data class QueueItem(
 )
 
 @Serializable
+data class RotationTurn(
+    val singer: String = "",
+    val count: Int = 0,
+    val song_ids: List<String> = emptyList(),
+)
+
+@Serializable
 data class RoomSnapshot(
     val code: String = "",
     val now_playing: QueueItem? = null,
     val queue: List<QueueItem> = emptyList(),
+    val rotation_turns: List<RotationTurn> = emptyList(),
     val settings: RoomSettings = RoomSettings(),
     val muted: Boolean = false,
     val guest_count: Int = 0,

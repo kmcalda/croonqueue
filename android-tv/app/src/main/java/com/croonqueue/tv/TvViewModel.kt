@@ -334,6 +334,32 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         reportPlayerState(if (shouldPlay) "PLAYING" else "PAUSED", activePlayer, videoId)
     }
 
+    fun playQueuedSongs() {
+        sendHostCommand("play")
+    }
+
+    fun skipSong() {
+        sendHostCommand("skip")
+    }
+
+    fun stopSong() {
+        sendHostCommand("stop")
+    }
+
+    private fun sendHostCommand(command: String) {
+        val pin = _ui.value.hostPin.ifBlank { _ui.value.room?.host_pin.orEmpty() }
+        if (pin.isBlank() || activeCode.isBlank()) return
+        viewModelScope.launch {
+            try {
+                api.hostCommand(activeServer, activeCode, pin, command)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(notice = userMessage(e)) }
+            }
+        }
+    }
+
     fun dismissError() {
         _ui.update { it.copy(error = null) }
     }
