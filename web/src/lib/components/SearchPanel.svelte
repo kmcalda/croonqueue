@@ -803,4 +803,141 @@
 		font-size: 0.74rem;
 		padding-top: 0.7rem;
 	}
+
+	/* Visual refinement pass */
+
+	.search-panel {
+		gap: 0.9rem;
+	}
+
+	.search-sticky {
+		top: 0.65rem;
+		padding: 0.65rem;
+		margin: -0.65rem;
+		border-radius: 20px;
+		border-color: rgba(255, 255, 255, 0.075);
+		background: rgba(12, 7, 24, 0.78);
+		box-shadow: 0 14px 32px rgba(0, 0, 0, 0.14);
+	}
+
+	.search-sticky:focus-within {
+		border-color: rgba(49, 217, 245, 0.28);
+		background: rgba(12, 7, 24, 0.9);
+	}
+
+	.mode-row {
+		gap: 0.4rem;
+		padding-bottom: 0.05rem;
+	}
+
+	.mode-pill {
+		min-height: 2.25rem;
+		padding: 0.4rem 0.78rem;
+		font-size: 0.73rem;
+	}
+
+	.search-input-wrap :global(.search-input-icon) {
+		left: 0.9rem;
+		color: var(--muted);
+	}
+
+	.search-input-wrap .input {
+		padding-left: 2.55rem;
+	}
+
+	.search-box .btn {
+		min-width: 5.4rem;
+		min-height: 2.85rem;
+		border-radius: 14px;
+	}
+
+	.suggestions-menu {
+		padding: 0.35rem;
+		border-radius: 16px;
+		border-color: rgba(255, 255, 255, 0.14);
+		background: rgba(16, 9, 30, 0.97);
+		box-shadow: 0 22px 50px rgba(0, 0, 0, 0.5);
+	}
+
+	.suggestion-item {
+		padding: 0.62rem 0.7rem;
+		border-radius: 0.75rem;
+		font-size: 0.83rem;
+	}
+
+	.skeleton-card {
+		border-radius: 18px;
+	}
+
+	.results-skeleton {
+		gap: 0.65rem;
+	}
+
+	.results-head {
+		padding: 0.2rem 0.2rem 0;
+	}
+
+	.results-card {
+		padding-top: 0.35rem;
+		padding-bottom: 0.85rem;
+		border-radius: 22px;
+	}
+
+	.search-actions {
+		width: 5.8rem;
+		gap: 0.4rem;
+	}
+
+	.search-actions .btn {
+		min-height: 2.35rem;
+		border-radius: 999px;
+	}
+
+	.search-actions .search-star {
+		width: 2.1rem;
+		height: 2.1rem;
+	}
+
+	.queued-hint {
+		margin-top: 0.2rem;
+		font-size: 0.69rem;
+		line-height: 1.3;
+		color: #fde68a;
+	}
+
+	.results-sentinel {
+		min-height: 2.6rem;
+		padding-top: 0.75rem;
+	}
+
+	.results-end {
+		padding-top: 0.8rem;
+	}
+
+	@media (max-width: 440px) {
+		.search-sticky {
+			top: 0.45rem;
+			padding: 0.55rem;
+			margin: -0.55rem;
+			border-radius: 18px;
+		}
+
+		.search-box .btn {
+			min-width: 4.7rem;
+			padding-inline: 0.75rem;
+		}
+
+		.search-actions {
+			width: 5.15rem;
+		}
+
+		.results-card .result-item {
+			gap: 0.6rem;
+		}
+
+		.results-card .result-item .thumbnail {
+			width: 4.9rem;
+			height: 2.8rem;
+		}
+	}
 </style>

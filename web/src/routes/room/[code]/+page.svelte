@@ -357,6 +357,13 @@
 		</div>
 	</header>
 
+	{#if room && status !== 'open'}
+		<div class="connection-banner" role="status">
+			<span class="pulse-dot"></span>
+			{status === 'connecting' ? 'Reconnecting to room…' : 'Connection lost — reconnecting…'}
+		</div>
+	{/if}
+
 	{#if toast || error}
 		<div class="floating-toast-layer">
 			{#if toast}
@@ -376,7 +383,7 @@
 		</div>
 	{:else}
 		{#if turnText}
-			<div class="turn-banner" class:waiting={!room.guest_is_singing} style="margin-bottom: 0.85rem">
+			<div class="turn-banner" class:waiting={!room.guest_is_singing}>
 				{#if room.guest_is_singing}
 					<span class="pulse-dot"></span>{turnText}
 				{:else}
@@ -437,7 +444,7 @@
 						<div class="progress">
 							<div class="progress-bar" style={`width: ${progressPercent}%`}></div>
 						</div>
-						<div class="row spread tiny muted" style="margin-top: 0.3rem">
+						<div class="row spread tiny muted progress-times">
 							<span>{formatMs(room.playback_position_ms)}</span>
 							<span>{formatMs(room.playback_duration_ms)}</span>
 						</div>
@@ -485,7 +492,7 @@
 						</div>
 					{:else}
 						{#if room.rotation_turns?.length}
-							<div class="turn-strip" style="margin-bottom: 0.45rem">
+							<div class="turn-strip">
 								{#each room.rotation_turns.slice(0, 6) as turn, turnIndex (turnIndex)}
 									{#if turnIndex > 0}<span class="turn-arrow">→</span>{/if}
 									<span class="turn-chip">
@@ -727,5 +734,37 @@
 
 	.fav-item .result-actions .btn-success:disabled {
 		opacity: 0.92;
+	}
+
+	/* Visual refinement pass */
+
+	.guest-brand-text > span:first-child {
+		font-size: 0.98rem;
+		font-weight: 800;
+		letter-spacing: -0.015em;
+	}
+
+	.guest-name {
+		max-width: 12.5rem;
+		color: var(--muted);
+		font-size: 0.67rem;
+	}
+
+	.now-card .meta {
+		margin-top: 0.2rem;
+	}
+
+	.favorites-card {
+		padding-bottom: 0.85rem;
+	}
+
+	.fav-item .result-actions {
+		width: 5.8rem;
+		gap: 0.4rem;
+	}
+
+	.fav-item .result-actions .btn {
+		min-height: 2.35rem;
+		border-radius: 999px;
 	}
 </style>

@@ -111,6 +111,7 @@
 
 	.code-change-form .code-input {
 		width: 8.5rem;
+		min-height: 2.65rem;
 		text-align: center;
 		letter-spacing: 0.12em;
 	}

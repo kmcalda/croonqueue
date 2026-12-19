@@ -1890,4 +1890,144 @@
 			min-height: 2.35rem;
 		}
 	}
+
+	/* Visual refinement pass */
+
+	.admin-shell {
+		width: min(1280px, 100%);
+		padding-top: 1.2rem;
+	}
+
+	.admin-header {
+		padding: 0.7rem 0.85rem;
+		border-radius: 20px;
+		border: 1px solid rgba(255, 255, 255, 0.12);
+		background: linear-gradient(145deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025));
+		box-shadow: var(--shadow-card);
+		backdrop-filter: blur(16px) saturate(1.08);
+	}
+
+	.admin-center {
+		min-height: 12rem;
+	}
+
+	.admin-login-card {
+		margin-top: 2rem;
+		padding: 1.5rem;
+		border-radius: 24px;
+		background: linear-gradient(155deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.03));
+		box-shadow:
+			0 24px 60px rgba(0, 0, 0, 0.28),
+			inset 0 1px 0 rgba(255, 255, 255, 0.07);
+	}
+
+	.admin-layout {
+		gap: 1.1rem;
+	}
+
+	.admin-rooms-card,
+	.admin-detail {
+		padding: 1.15rem;
+		border-radius: 22px;
+	}
+
+	.admin-room-row {
+		padding: 0.75rem;
+		border-radius: 14px;
+		border-color: rgba(255, 255, 255, 0.09);
+		background: rgba(255, 255, 255, 0.03);
+		transition:
+			transform 0.16s ease,
+			border-color 0.16s ease,
+			background 0.16s ease,
+			box-shadow 0.16s ease;
+	}
+
+	.admin-room-row:hover {
+		transform: translateY(-1px);
+		border-color: rgba(255, 255, 255, 0.2);
+		background: rgba(255, 255, 255, 0.06);
+	}
+
+	.admin-room-row.active {
+		border-color: rgba(49, 217, 245, 0.5);
+		background: linear-gradient(135deg, rgba(49, 217, 245, 0.12), rgba(139, 92, 246, 0.06));
+		box-shadow: inset 0 0 0 1px rgba(49, 217, 245, 0.1);
+	}
+
+	.admin-now-card {
+		padding: 0.9rem;
+		border-radius: 16px;
+		border-color: rgba(255, 255, 255, 0.09);
+		background: rgba(255, 255, 255, 0.028);
+	}
+
+	.admin-credentials,
+	.admin-invite-card {
+		border-radius: 16px;
+		border-color: rgba(255, 255, 255, 0.09);
+		background: rgba(255, 255, 255, 0.028);
+	}
+
+	.admin-room-nav {
+		width: min(560px, calc(100% - 1.25rem));
+		border-radius: 1.5rem;
+	}
+
+	.admin-toast {
+		bottom: calc(1.3rem + env(safe-area-inset-bottom, 0px));
+		border-radius: 16px;
+	}
+
+	.pin-copy {
+		min-height: 2.2rem;
+		border-color: rgba(49, 217, 245, 0.24);
+		background: rgba(49, 217, 245, 0.075);
+		transition:
+			background 0.16s ease,
+			border-color 0.16s ease;
+	}
+
+	.pin-copy:hover {
+		border-color: rgba(49, 217, 245, 0.4);
+		background: rgba(49, 217, 245, 0.13);
+	}
+
+	@media (max-width: 900px) {
+		.admin-shell {
+			padding-top: 0.9rem;
+		}
+
+		.admin-header {
+			padding: 0.65rem 0.7rem;
+			border-radius: 18px;
+		}
+
+		.admin-rooms-card,
+		.admin-detail {
+			padding: 1rem;
+		}
+
+		.admin-login-card {
+			margin-top: 1rem;
+		}
+	}
+
+	@media (max-width: 600px) {
+		.admin-header {
+			padding: 0.6rem 0.65rem;
+		}
+
+		.admin-login-card {
+			padding: 1.1rem;
+		}
+
+		.admin-room-row {
+			padding: 0.68rem 0.65rem;
+		}
+
+		.admin-room-nav {
+			width: calc(100% - 1rem);
+		}
+	}
 </style>

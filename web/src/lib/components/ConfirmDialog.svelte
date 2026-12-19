@@ -116,15 +116,17 @@
 
 <style>
 	.confirm-dialog {
-		width: min(26rem, calc(100vw - 2rem));
+		width: min(27rem, calc(100vw - 2rem));
 		padding: 0;
-		border: 1px solid rgba(255, 255, 255, 0.16);
-		border-radius: 1.3rem;
+		border: 1px solid rgba(255, 255, 255, 0.15);
+		border-radius: 22px;
 		background:
-			linear-gradient(145deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.045)),
+			linear-gradient(155deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.035)),
 			#140b25;
 		color: var(--text);
-		box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+		box-shadow:
+			0 30px 80px rgba(0, 0, 0, 0.55),
+			inset 0 1px 0 rgba(255, 255, 255, 0.08);
 	}
 
 	.confirm-dialog:modal {
@@ -134,26 +136,27 @@
 	.confirm-dialog::backdrop {
 		overflow: hidden;
 		overscroll-behavior: contain;
-		background: rgba(4, 2, 9, 0.68);
-		backdrop-filter: blur(6px);
+		background: rgba(4, 2, 9, 0.72);
+		backdrop-filter: blur(8px);
 	}
 
 	.confirm-form {
 		display: grid;
-		gap: 0.75rem;
-		padding: 1.25rem;
+		gap: 0.85rem;
+		padding: 1.4rem;
 	}
 
 	.confirm-form h2 {
 		margin: 0;
-		font-size: 1.1rem;
+		font-size: 1.15rem;
+		letter-spacing: -0.015em;
 	}
 
 	.confirm-form p {
 		margin: 0;
 		color: var(--muted);
-		font-size: 0.88rem;
-		line-height: 1.5;
+		font-size: 0.89rem;
+		line-height: 1.55;
 	}
 
 	.confirm-actions {
@@ -161,6 +164,21 @@
 		justify-content: flex-end;
 		gap: 0.5rem;
 		flex-wrap: wrap;
-		padding-top: 0.25rem;
+		padding-top: 0.35rem;
+	}
+
+	.confirm-actions .btn {
+		min-height: 2.65rem;
+		padding-inline: 1.1rem;
+	}
+
+	@media (max-width: 420px) {
+		.confirm-form {
+			padding: 1.15rem;
+		}
+
+		.confirm-actions .btn {
+			flex: 1;
+		}
 	}
 </style>

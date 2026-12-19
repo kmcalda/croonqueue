@@ -338,7 +338,10 @@
 			{#if activeTv}
 				<div class="card landing-resume-card stack">
 					<div class="row spread">
-						<span class="eyebrow">Big screen / TV</span>
+						<span class="resume-card-type">
+							<span class="resume-icon"><Icon name="tv" size={17} /></span>
+							<span class="eyebrow">Big screen / TV</span>
+						</span>
 						<span class="pill green"><span class="pulse-dot"></span> Active</span>
 					</div>
 					<div>
@@ -371,7 +374,10 @@
 			{#if activeHost}
 				<div class="card landing-resume-card host-card stack">
 					<div class="row spread">
-						<span class="eyebrow">Host panel</span>
+						<span class="resume-card-type">
+							<span class="resume-icon"><Icon name="settings" size={16} /></span>
+							<span class="eyebrow">Host panel</span>
+						</span>
 						<span class="pill green"><span class="pulse-dot"></span> Active</span>
 					</div>
 					<div>
@@ -404,7 +410,10 @@
 			{#if activeGuest}
 				<div class="card landing-resume-card guest-card stack">
 					<div class="row spread">
-						<span class="eyebrow">Guest remote</span>
+						<span class="resume-card-type">
+							<span class="resume-icon"><Icon name="mic" size={17} /></span>
+							<span class="eyebrow">Guest remote</span>
+						</span>
 						<span class="pill green"><span class="pulse-dot"></span> Active</span>
 					</div>
 					<div>
@@ -441,9 +450,12 @@
 					</div>
 				{:else}
 					<div class="card landing-start-card stack">
-						<div>
-							<div class="eyebrow">Big screen / TV</div>
-							<h2>Host the party</h2>
+						<div class="start-card-head">
+							<span class="feature-icon"><Icon name="tv" size={21} /></span>
+							<div>
+								<div class="eyebrow">Big screen / TV</div>
+								<h2>Host the party</h2>
+							</div>
 						</div>
 						<button class="btn btn-primary btn-block btn-large" onclick={startRoom} disabled={creating}>
 							{#if creating}<span class="spinner"></span> Starting room…{:else}
@@ -463,7 +475,10 @@
 
 				<div class="card stack">
 					<div class="row spread">
-						<span class="eyebrow">Join a room</span>
+						<span class="resume-card-type">
+							<span class="resume-icon guest-card-icon"><Icon name="mic" size={17} /></span>
+							<span class="eyebrow">Join a room</span>
+						</span>
 						<span class="tiny muted">6-character code</span>
 					</div>
 					<input
@@ -478,6 +493,7 @@
 						spellcheck="false"
 						aria-label="Room code"
 					/>
+					<div class="tiny muted">Enter the room code shown on the big screen.</div>
 					<div class="row">
 						<button class="btn btn-primary grow icon-label" onclick={joinAsGuest} disabled={code.length !== 6}>
 							<Icon name="mic" size={16} /> Join as guest

@@ -744,7 +744,7 @@
 								<div class="progress">
 									<div class="progress-bar" style={`width: ${progressPercent}%`}></div>
 								</div>
-								<div class="row spread tiny muted" style="margin-top: 0.3rem">
+								<div class="row spread tiny muted progress-times">
 									<span>{formatMs(room.playback_position_ms)}</span>
 									<span>{formatMs(room.playback_duration_ms)}</span>
 								</div>
@@ -1011,7 +1011,7 @@
 		{:else if tab === 'search'}
 			<div class="host-tab-view">
 				<section class="card host-search-card">
-					<div class="card-title" style="margin-bottom: 0.7rem">
+					<div class="card-title">
 						<span class="row"><Icon name="search" size={16} /> Add a song</span>
 					</div>
 					<SearchPanel
@@ -1190,7 +1190,7 @@
 						<div class="qr-frame" class:hidden-qr={room && !room.settings.qr_visible}>
 							<img src={`/api/rooms/${code}/qr.svg`} alt={`QR code to join room ${code}`} />
 						</div>
-						<div class="small muted" style="text-align: center">
+						<div class="small muted invite-copy">
 							{#if room?.settings.qr_visible}
 								Scan to join, or open the link below.
 							{:else}
@@ -1498,6 +1498,117 @@
 
 		.host-guest-item .btn {
 			margin-left: 0;
+		}
+	}
+
+	/* Visual refinement pass */
+
+	.host-shell {
+		width: min(1220px, 100%);
+		padding-top: 1.15rem;
+	}
+
+	.host-header {
+		gap: 0.6rem 0.85rem;
+		margin-bottom: 1.15rem;
+		padding: 0.7rem 0.85rem;
+		border-radius: 20px;
+		border: 1px solid rgba(255, 255, 255, 0.12);
+		background: linear-gradient(145deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025));
+		box-shadow: var(--shadow-card);
+		backdrop-filter: blur(16px) saturate(1.08);
+	}
+
+	.host-header .brand {
+		gap: 0.55rem;
+		min-width: 0;
+	}
+
+	.host-header .brand img {
+		width: 2.1rem;
+		height: 2.1rem;
+		border-radius: 0.68rem;
+	}
+
+	.host-header-status {
+		gap: 0.38rem;
+	}
+
+	.host-header-status .room-code-chip {
+		min-height: 2.15rem;
+		background: rgba(255, 255, 255, 0.055);
+	}
+
+	.host-header-status .pill {
+		min-height: 2rem;
+		font-size: 0.64rem;
+	}
+
+	.host-leave-btn {
+		color: var(--muted);
+	}
+
+	.host-tab-view {
+		width: min(820px, 100%);
+	}
+
+	.host-search-card .card-title {
+		margin-bottom: 0.75rem;
+	}
+
+	.invite-copy {
+		text-align: center;
+		line-height: 1.5;
+	}
+
+	.host-shell .now-main {
+		gap: 0.85rem;
+	}
+
+	.host-shell .now-thumb {
+		width: 6.5rem;
+		height: 3.65rem;
+		border-radius: 0.78rem;
+	}
+
+	.host-shell .now-title {
+		font-size: 1.06rem;
+		letter-spacing: -0.012em;
+	}
+
+	.host-shell .join-url {
+		font-size: 0.78rem;
+		line-height: 1.45;
+	}
+
+	.host-shell .pin-row {
+		padding-top: 0.35rem;
+	}
+
+	.host-shell .host-guest-item {
+		padding: 0.7rem 0.2rem;
+	}
+
+	.guest-avatar {
+		width: 2.45rem;
+		height: 2.45rem;
+		font-size: 0.85rem;
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+	}
+
+	@media (max-width: 700px) {
+		.host-header {
+			gap: 0.55rem 0.65rem;
+			padding: 0.65rem 0.7rem;
+			border-radius: 18px;
+		}
+
+		.host-header-status .pill {
+			min-height: 1.85rem;
+		}
+
+		.host-search-card .card-title {
+			margin-bottom: 0.65rem;
 		}
 	}
 </style>
