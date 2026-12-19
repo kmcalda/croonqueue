@@ -19,8 +19,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -66,6 +69,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -144,9 +148,7 @@ fun RoomScreen(
 ) {
     val room = ui.room
     if (room == null) {
-        Box(Modifier.fillMaxSize().background(TvBackground), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = TvPrimary)
-        }
+        RoomLoadingScreen(ui)
         return
     }
 
@@ -175,6 +177,9 @@ fun RoomScreen(
             restoreMenuFocus = true
         }
     }
+    BackHandler(enabled = roomDialog == RoomDialog.Hidden) {
+        roomDialog = RoomDialog.Options
+    }
     val toastText = ui.error ?: ui.playerNotice ?: room.notice ?: ui.notice
     // The ViewModel owns the countdown hold so the overlay appears in the exact
     // same snapshot as phase PLAYBACK (no one-frame flash between 1 and 0), waits
@@ -198,8 +203,15 @@ fun RoomScreen(
     val countdownOverlayActive = room.phase == "INTRO" ||
         room.phase == "NEXT" ||
         heldOverlayActive
+    val waitingScreenVisible = when (room.phase) {
+        "INTRO", "NEXT", "SCORE" -> false
+        "PLAYBACK" -> room.now_playing == null
+        else -> true
+    }
+    val showConnectionPill = ui.socketStatus != RoomSocket.Status.OPEN && !waitingScreenVisible
 
-    Box(Modifier.fillMaxSize().background(TvBackground)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(TvBackground)) {
+        val compact = maxHeight < 520.dp
         when (room.phase) {
             "INTRO", "NEXT" -> Box(Modifier.fillMaxSize().background(Color.Black))
             "SCORE" -> ScoreScreen(room = room, sounds = sounds)
@@ -234,6 +246,20 @@ fun RoomScreen(
                 held = room.phase == "PLAYBACK",
                 heldLabel = ui.countdownHoldLabel,
                 exiting = ui.countdownExiting,
+            )
+        }
+
+        if (showConnectionPill) {
+            PillLabel(
+                text = if (ui.socketStatus == RoomSocket.Status.CONNECTING) "Reconnecting…" else "Offline",
+                color = Color(0xFFFACC15),
+                compact = compact,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(
+                        top = if (compact) 48.dp else 66.dp,
+                        end = if (compact) 10.dp else 18.dp,
+                    ),
             )
         }
 
@@ -283,6 +309,60 @@ fun RoomScreen(
         )
 
         RoomDialog.Hidden -> Unit
+    }
+}
+
+@Composable
+private fun RoomLoadingScreen(ui: TvUiState) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxHeight < 520.dp
+        AmbientWaitingBackdrop {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Image(
+                        painter = painterResource(R.drawable.app_logo_light),
+                        contentDescription = "CroonQueue",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .height(if (compact) 120.dp else 160.dp)
+                            .aspectRatio(599f / 495f),
+                    )
+                    Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
+                    BrandedLoadingSpinner(spinnerSize = if (compact) 34.dp else 42.dp)
+                    Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
+                    Text(
+                        text = "Joining room…",
+                        color = Color.White,
+                        fontSize = if (compact) 16.sp else 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(if (compact) 5.dp else 8.dp))
+                    val code = ui.savedRoomCode?.takeIf { it.isNotBlank() }
+                    PillLabel(
+                        text = if (code != null) "Room $code" else "Connecting to TV room",
+                        color = WaitingCyan,
+                        compact = compact,
+                    )
+                    val serverHost = ui.serverUrl
+                        .removePrefix("https://")
+                        .removePrefix("http://")
+                        .trimEnd('/')
+                    if (serverHost.isNotBlank()) {
+                        Spacer(Modifier.height(if (compact) 5.dp else 8.dp))
+                        Text(
+                            text = serverHost,
+                            color = MutedText.copy(alpha = 0.75f),
+                            fontSize = if (compact) 10.sp else 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -576,12 +656,9 @@ private fun WaitingScreen(
                         Spacer(Modifier.height(if (compact) 7.dp else 14.dp))
                         WaitingPills(room, ui, compact)
                         Spacer(Modifier.height(if (compact) 5.dp else 10.dp))
-                        Text(
-                            text = "Host panel: ${ui.serverUrl}/host/${room.code}",
-                            color = MutedText.copy(alpha = 0.88f),
-                            fontSize = if (compact) 10.sp else 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        HostPanelPill(
+                            hostUrl = "${ui.serverUrl}/host/${room.code}",
+                            compact = compact,
                         )
                     }
                     Spacer(Modifier.width(if (compact) 18.dp else 44.dp))
@@ -668,18 +745,82 @@ private fun WaitingPills(
 }
 
 @Composable
+private fun HostPanelPill(
+    hostUrl: String,
+    compact: Boolean,
+) {
+    val shape = RoundedCornerShape(999.dp)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.055f))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+            .padding(
+                horizontal = if (compact) 9.dp else 12.dp,
+                vertical = if (compact) 5.dp else 7.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "HOST PANEL",
+            color = MutedText.copy(alpha = 0.8f),
+            fontSize = if (compact) 8.sp else 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.2.sp,
+        )
+        Box(
+            Modifier
+                .width(1.dp)
+                .height(if (compact) 10.dp else 12.dp)
+                .background(Color.White.copy(alpha = 0.16f)),
+        )
+        Text(
+            text = hostUrl.removePrefix("https://").removePrefix("http://"),
+            color = Color.White.copy(alpha = 0.82f),
+            fontSize = if (compact) 10.sp else 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+    }
+}
+
+@Composable
 private fun QueueReadyCard(
     room: RoomSnapshot,
     compact: Boolean,
     onPlay: (() -> Unit)?,
 ) {
-    Surface(
-        shape = RoundedCornerShape(if (compact) 16.dp else 22.dp),
-        color = TvSurface.copy(alpha = 0.78f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-        modifier = Modifier.fillMaxWidth(),
+    val shape = RoundedCornerShape(if (compact) 18.dp else 24.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = if (compact) 12.dp else 18.dp,
+                shape = shape,
+                ambientColor = WaitingPink.copy(alpha = 0.22f),
+                spotColor = Color.Black,
+            )
+            .clip(shape)
+            .background(
+                Brush.linearGradient(listOf(Color(0xEB1B102E), Color(0xEB110920))),
+                shape,
+            )
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        WaitingPink.copy(alpha = 0.20f),
+                        WaitingPurple.copy(alpha = 0.10f),
+                        Color.Transparent,
+                    ),
+                ),
+                shape,
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+            .padding(if (compact) 12.dp else 20.dp),
     ) {
-        Column(Modifier.padding(if (compact) 12.dp else 20.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -711,6 +852,7 @@ private fun QueueReadyCard(
                             shape = RoundedCornerShape(999.dp),
                             color = WaitingPurple.copy(alpha = 0.24f),
                             border = BorderStroke(1.dp, WaitingPurple.copy(alpha = 0.45f)),
+                            modifier = Modifier.widthIn(max = if (compact) 86.dp else 150.dp),
                         ) {
                             Text(
                                 text = "${turn.singer} ×${turn.count}",
@@ -719,6 +861,7 @@ private fun QueueReadyCard(
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -775,7 +918,6 @@ private fun QueueReadyCard(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-        }
     }
 }
 
@@ -786,79 +928,111 @@ private fun QrJoinCard(
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = RoundedCornerShape(if (compact) 20.dp else 28.dp),
-        color = Color.White.copy(alpha = 0.07f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-        modifier = modifier,
+    val shape = RoundedCornerShape(if (compact) 22.dp else 30.dp)
+    Column(
+        modifier = modifier
+            .shadow(
+                elevation = if (compact) 14.dp else 22.dp,
+                shape = shape,
+                ambientColor = WaitingCyan.copy(alpha = 0.20f),
+                spotColor = Color.Black,
+            )
+            .clip(shape)
+            .background(
+                Brush.linearGradient(listOf(Color(0xEB160D2B), Color(0xEB0D081C))),
+                shape,
+            )
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        WaitingCyan.copy(alpha = 0.16f),
+                        WaitingPurple.copy(alpha = 0.08f),
+                        Color.Transparent,
+                    ),
+                ),
+                shape,
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+            .padding(if (compact) 12.dp else 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(
-            modifier = Modifier.padding(if (compact) 12.dp else 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            if (room.settings.qr_visible) {
-                val qrBitmap = rememberQrBitmap(joinUrl)
-                val qrSize = if (compact) 148.dp else 236.dp
-                Surface(
-                    shape = RoundedCornerShape(if (compact) 14.dp else 20.dp),
-                    color = Color.White,
-                    modifier = Modifier.size(qrSize),
+        if (room.settings.qr_visible) {
+            val qrBitmap = rememberQrBitmap(joinUrl)
+            val qrSize = if (compact) 148.dp else 236.dp
+            val qrShape = RoundedCornerShape(if (compact) 14.dp else 20.dp)
+            Surface(
+                shape = qrShape,
+                color = Color.White,
+                modifier = Modifier
+                    .shadow(
+                        elevation = if (compact) 10.dp else 16.dp,
+                        shape = qrShape,
+                        ambientColor = Color.White.copy(alpha = 0.10f),
+                        spotColor = Color.Black,
+                    )
+                    .size(qrSize),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(if (compact) 8.dp else 12.dp),
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(if (compact) 8.dp else 12.dp),
-                    ) {
-                        if (qrBitmap != null) {
-                            Image(
-                                bitmap = qrBitmap,
-                                contentDescription = "QR code to join room ${room.code}",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            CircularProgressIndicator(color = TvPrimary)
-                        }
+                    if (qrBitmap != null) {
+                        Image(
+                            bitmap = qrBitmap,
+                            contentDescription = "QR code to join room ${room.code}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        CircularProgressIndicator(color = TvPrimary)
                     }
                 }
-                Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
+            }
+            Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
+            Text(
+                text = "Scan to join",
+                color = Color.White,
+                fontSize = if (compact) 14.sp else 19.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "Point your phone camera at the QR code",
+                color = MutedText,
+                fontSize = if (compact) 10.sp else 13.sp,
+                textAlign = TextAlign.Center,
+            )
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Image(
+                    painter = painterResource(R.drawable.ic_qr),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(MutedText.copy(alpha = 0.8f)),
+                    modifier = Modifier.size(if (compact) 28.dp else 38.dp),
+                )
+                Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
                 Text(
-                    text = "Scan to join",
+                    text = "QR hidden",
                     color = Color.White,
-                    fontSize = if (compact) 14.sp else 19.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = if (compact) 24.sp else 34.sp,
+                    fontWeight = FontWeight.ExtraBold,
                 )
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Point your phone camera at the QR code",
+                    text = "Guests can still join with the room code or link on the left.",
                     color = MutedText,
-                    fontSize = if (compact) 10.sp else 13.sp,
-                    textAlign = TextAlign.Center,
-                )
-            } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "QR hidden",
-                        color = Color.White,
-                        fontSize = if (compact) 24.sp else 34.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Guests can still join with the room code or link on the left.",
-                        color = MutedText,
-                        fontSize = if (compact) 11.sp else 14.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
-            if (!compact) {
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "Open the host link on your phone or laptop for host controls.",
-                    color = MutedText,
-                    fontSize = 12.sp,
+                    fontSize = if (compact) 11.sp else 14.sp,
                     textAlign = TextAlign.Center,
                 )
             }
+        }
+        if (!compact) {
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "Open the host link on your phone or laptop for host controls.",
+                color = MutedText,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -976,34 +1150,34 @@ private fun CountdownStageContent(
             Column(Modifier.padding(if (compact) 16.dp else 30.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Image(
-                            painter = painterResource(R.drawable.app_mark),
-                            contentDescription = null,
-                            modifier = Modifier.size(if (compact) 24.dp else 34.dp),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = headerLabel,
-                            color = MutedText,
-                            fontSize = if (compact) 11.sp else 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.5.sp,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = room.now_playing?.added_by?.takeIf { it.isNotBlank() } ?: "Singer",
-                            color = Color.White,
-                            fontSize = if (compact) 17.sp else 24.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Image(
+                        painter = painterResource(R.drawable.app_mark),
+                        contentDescription = null,
+                        modifier = Modifier.size(if (compact) 24.dp else 34.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = headerLabel,
+                        color = MutedText,
+                        fontSize = if (compact) 11.sp else 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.5.sp,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = room.now_playing?.added_by?.takeIf { it.isNotBlank() } ?: "Singer",
+                        color = Color.White,
+                        fontSize = if (compact) 17.sp else 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                     if (paused) {
+                        Spacer(Modifier.width(8.dp))
                         PillLabel(
                             text = "Countdown paused",
                             color = Color(0xFFFACC15),
@@ -1087,27 +1261,68 @@ private fun CountdownRing(
     val ringSize = if (compact) 104.dp else 154.dp
     Box(modifier = Modifier.size(ringSize), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f)
             val stroke = size.minDimension * 0.052f
-            val radius = size.minDimension * 0.45f
+            val radius = size.minDimension * 0.40f
+            val arcTopLeft = Offset(center.x - radius, center.y - radius)
+            val arcSize = Size(radius * 2f, radius * 2f)
+            val glowColor = if (paused) Color(0xFFFACC15) else WaitingPink
+            val glowColor2 = if (paused) Gold else WaitingPurple
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        glowColor.copy(alpha = 0.22f),
+                        glowColor2.copy(alpha = 0.12f),
+                        Color.Transparent,
+                    ),
+                    center = center,
+                    radius = size.minDimension * 0.58f,
+                ),
+                radius = size.minDimension * 0.58f,
+                center = center,
+            )
             drawCircle(
                 color = Color.White.copy(alpha = 0.12f),
                 radius = radius,
+                center = center,
                 style = Stroke(width = stroke),
             )
             if (!paused && animatedProgress > 0f) {
+                drawArc(
+                    color = WaitingPink.copy(alpha = 0.20f),
+                    startAngle = -90f,
+                    sweepAngle = 360f * animatedProgress,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke * 1.9f, cap = StrokeCap.Round),
+                )
                 drawArc(
                     brush = Brush.linearGradient(listOf(WaitingPink, WaitingPurple, WaitingCyan)),
                     startAngle = -90f,
                     sweepAngle = 360f * animatedProgress,
                     useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
                     style = Stroke(width = stroke, cap = StrokeCap.Round),
                 )
             } else if (paused) {
+                drawArc(
+                    color = Color(0xFFFACC15).copy(alpha = 0.20f),
+                    startAngle = -90f,
+                    sweepAngle = 360f * animatedProgress,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke * 1.9f, cap = StrokeCap.Round),
+                )
                 drawArc(
                     brush = Brush.linearGradient(listOf(Color(0xFFFACC15), Gold)),
                     startAngle = -90f,
                     sweepAngle = 360f * animatedProgress,
                     useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
                     style = Stroke(width = stroke, cap = StrokeCap.Round),
                 )
             }
@@ -1147,7 +1362,11 @@ private fun CountdownRing(
             ) { value ->
                 Text(
                     text = value,
-                    color = if (value == "STARTING") WaitingCyan else MutedText,
+                    color = when (value) {
+                        "STARTING" -> WaitingCyan
+                        "PAUSED" -> Color(0xFFFACC15)
+                        else -> MutedText
+                    },
                     fontSize = if (compact) 8.sp else 10.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.4.sp,
@@ -1242,9 +1461,11 @@ private fun ScoreScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Image(
                             painter = painterResource(R.drawable.app_mark),
                             contentDescription = null,
@@ -1256,37 +1477,48 @@ private fun ScoreScreen(
                             color = Color.White,
                             fontSize = if (compact) 14.sp else 18.sp,
                             fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier
-                                .width(if (compact) 38.dp else 120.dp)
+                                .width(if (compact) 18.dp else 120.dp)
                                 .height(1.dp)
                                 .background(Color.White.copy(alpha = 0.14f)),
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(if (compact) 6.dp else 10.dp))
                         Text(
                             text = "SONG COMPLETED",
                             color = Color(0xFFCFC5DD),
                             fontSize = if (compact) 9.sp else 11.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp,
+                            letterSpacing = if (compact) 1.2.sp else 2.sp,
+                            maxLines = 1,
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(if (compact) 6.dp else 10.dp))
                         Box(
                             Modifier
-                                .width(if (compact) 38.dp else 120.dp)
+                                .width(if (compact) 18.dp else 120.dp)
                                 .height(1.dp)
                                 .background(Color.White.copy(alpha = 0.14f)),
                         )
                     }
                     Text(
-                        text = "ROOM ${room.code} · ${room.guest_count}/${room.max_guests}",
+                        text = if (compact) {
+                            "ROOM ${room.code}"
+                        } else {
+                            "ROOM ${room.code} · ${room.guest_count}/${room.max_guests}"
+                        },
                         color = Color(0xFFA79BB8),
                         fontSize = if (compact) 9.sp else 11.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 1.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(1f),
                     )
                 }
 
@@ -1295,7 +1527,11 @@ private fun ScoreScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Image(
                             painter = painterResource(R.drawable.app_mark),
                             contentDescription = null,
@@ -1307,6 +1543,9 @@ private fun ScoreScreen(
                             color = Color.White,
                             fontSize = if (compact) 16.sp else 21.sp,
                             fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                     }
                     Spacer(Modifier.height(if (compact) 2.dp else 5.dp))
@@ -1701,23 +1940,42 @@ private fun PlaybackScreen(
             }
 
             val loading = ui.playerStatus == "LOADING" || player == null
-            if (loading) {
-                Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+            if (loading && !holdActive) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xB3090412),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp),
                 ) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(if (compact) 26.dp else 34.dp),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "Buffering…",
-                        color = Color.White.copy(alpha = 0.86f),
-                        fontSize = if (compact) 11.sp else 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
+                    Row(
+                        modifier = Modifier.padding(
+                            horizontal = if (compact) 14.dp else 18.dp,
+                            vertical = if (compact) 9.dp else 12.dp,
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 12.dp),
+                    ) {
+                        BrandedLoadingSpinner(spinnerSize = if (compact) 22.dp else 28.dp)
+                        Column {
+                            Text(
+                                text = ui.playerLoadingLabel,
+                                color = Color.White,
+                                fontSize = if (compact) 12.sp else 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                            if (ui.playerLoadingLabel == "Finding another stream…") {
+                                Text(
+                                    text = "Hang tight — trying another source",
+                                    color = MutedText,
+                                    fontSize = if (compact) 9.sp else 11.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1852,18 +2110,24 @@ private fun PlaybackScreen(
             }
 
             // Up-next / keep-party-going panel in the final 15 seconds.
-            if (showUpNext) {
+            AnimatedVisibility(
+                visible = showUpNext,
+                enter = fadeIn(tween(300)) +
+                    slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { it / 3 },
+                exit = fadeOut(tween(220)) +
+                    slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 3 },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(
+                        end = upNextEndInset,
+                        top = if (compact) 58.dp else 88.dp,
+                        bottom = if (compact) 62.dp else 104.dp,
+                    ),
+            ) {
                 UpNextPanel(
                     room = room,
                     joinUrl = ui.joinUrl,
                     compact = compact,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(
-                            end = upNextEndInset,
-                            top = if (compact) 58.dp else 88.dp,
-                            bottom = if (compact) 62.dp else 104.dp,
-                        ),
                 )
             }
 
@@ -1925,6 +2189,11 @@ private fun PlaybackControlButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(999.dp)
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.05f else 1f,
+        animationSpec = tween(durationMillis = 140),
+        label = "playback-control-scale",
+    )
     val background = when {
         primary -> Brush.linearGradient(listOf(WaitingPink, WaitingPurple))
         danger -> Brush.linearGradient(
@@ -1953,6 +2222,10 @@ private fun PlaybackControlButton(
             contentColor = contentColor,
         ),
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .onFocusChanged { focused = it.isFocused }
             .background(background, shape)
             .then(

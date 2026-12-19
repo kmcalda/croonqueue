@@ -72,6 +72,7 @@ data class TvUiState(
     val savedRoomCode: String? = null,
     val playerStatus: String = "IDLE",
     val playerNotice: String? = null,
+    val playerLoadingLabel: String = "Buffering…",
     val countdownHold: Boolean = false,
     val countdownExiting: Boolean = false,
     val countdownHoldLabel: String = "First singer",
@@ -690,7 +691,13 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             player.stop()
             player.clearMediaItems()
         }
-        _ui.update { it.copy(playerStatus = "LOADING", playerNotice = null) }
+        _ui.update {
+            it.copy(
+                playerStatus = "LOADING",
+                playerNotice = null,
+                playerLoadingLabel = if (freshRetry) "Finding another stream…" else "Loading stream…",
+            )
+        }
         resolveJob = viewModelScope.launch {
             try {
                 val media = withContext(Dispatchers.IO) {
@@ -959,6 +966,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             "Attaching media: mime=${media.videoMimeType}, hasAudio=${audioUrl != null}, " +
                 "hls=${isHls(media.videoUrl, media.videoMimeType)}, paused=$paused",
         )
+        _ui.update { it.copy(playerLoadingLabel = "Buffering…") }
         activePlayer.setMediaSource(source)
         activePlayer.seekTo(positionMs.coerceAtLeast(0L))
         activePlayer.prepare()

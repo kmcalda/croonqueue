@@ -41,6 +41,13 @@ guest controls remain on the web/mobile app.
 - Glass room dialogs for **TV room options** and **End room** confirmation with
   D-pad auto-focused safe actions, focus trapping, and focus restoration back
   to the room corner button.
+- Room-screen polish: glass queue-ready/QR/host-info cards, branded joining
+  state, overflow-safe countdown/score headers, glowing countdown ring,
+  branded glass buffering pill with “Loading stream…” / “Finding another
+  stream…” states, Reconnecting/Offline indicator across countdown, score, and
+  playback, animated up-next panel synced with the player resize, focus-scaled
+  transport/corner controls, and remote Back opening TV room options while in a
+  room.
 - Supports HTTP servers on a local LAN (cleartext enabled for self-hosted use).
 
 ## Requirements

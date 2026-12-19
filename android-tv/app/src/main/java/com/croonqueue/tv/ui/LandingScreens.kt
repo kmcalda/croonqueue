@@ -124,7 +124,7 @@ internal fun LandingLoadingScreen(ui: TvUiState) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     BrandLockup(height = if (compact) 150.dp else 210.dp)
                     Spacer(Modifier.height(if (compact) 10.dp else 18.dp))
-                    BrandedLoadingSpinner(compact)
+                    BrandedLoadingSpinner(spinnerSize = if (compact) 36.dp else 44.dp)
                     Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
                     Text(
                         text = "Connecting to CroonQueue…",
@@ -826,7 +826,10 @@ private fun BrandLockup(
 }
 
 @Composable
-private fun BrandedLoadingSpinner(compact: Boolean) {
+internal fun BrandedLoadingSpinner(
+    spinnerSize: Dp,
+    modifier: Modifier = Modifier,
+) {
     val transition = rememberInfiniteTransition(label = "loading-spinner")
     val rotation by transition.animateFloat(
         initialValue = 0f,
@@ -838,8 +841,8 @@ private fun BrandedLoadingSpinner(compact: Boolean) {
         label = "loading-spinner-rotation",
     )
     Canvas(
-        modifier = Modifier
-            .size(if (compact) 36.dp else 44.dp)
+        modifier = modifier
+            .size(spinnerSize)
             .graphicsLayer { rotationZ = rotation },
     ) {
         val stroke = size.minDimension * 0.105f
