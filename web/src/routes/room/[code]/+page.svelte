@@ -401,21 +401,6 @@
 						<SingerPill name={room.now_playing.added_by} />
 					</div>
 					<div class="row now-card-status">
-						<button
-							class="star-btn"
-							class:active={isFavorite(room.now_playing.video_id)}
-							onclick={() => room && room.now_playing && toggleFavorite(room.now_playing as unknown as SearchResult)}
-							aria-label={isFavorite(room.now_playing.video_id)
-								? 'Remove now playing from favorites'
-								: 'Save now playing to favorites'}
-							title={isFavorite(room.now_playing.video_id) ? 'Saved' : 'Save to favorites'}
-						>
-							<Icon
-								name="star"
-								size={16}
-								filled={isFavorite(room.now_playing.video_id)}
-							/>
-						</button>
 						{#if room.phase === 'INTRO' || room.phase === 'NEXT'}
 							<span class="pill pink">Starts in {room.countdown_seconds}s</span>
 						{:else if room.phase === 'SCORE'}
