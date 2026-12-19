@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>CroonQueue TV Browser Check</title>
+		<style>
+			body {
+				margin: 0;
+				padding: 20px 18px 40px;
+				background: #0a0514;
+				color: #f8f4ff;
+				font-family: Arial, Helvetica, sans-serif;
+				font-size: 17px;
+				line-height: 1.45;
+			}
+			h1 {
+				margin: 0 0 8px;
+				font-size: 26px;
+			}
+			p {
+				margin: 0 0 12px;
+				color: #d8cff0;
+			}
+			a {
+				color: #6fe6f8;
+			}
+			table {
+				width: 100%;
+				max-width: 900px;
+				border-collapse: collapse;
+				margin: 14px 0 20px;
+			}
+			th,
+			td {
+				padding: 8px 10px;
+				border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+				text-align: left;
+				vertical-align: top;
+			}
+			td:last-child {
+				font-weight: bold;
+			}
+			.ok {
+				color: #8ef0b0;
+			}
+			.bad {
+				color: #ffb3c1;
+			}
+			pre {
+				white-space: pre-wrap;
+				word-break: break-word;
+				background: rgba(255, 255, 255, 0.06);
+				border: 1px solid rgba(255, 255, 255, 0.12);
+				border-radius: 10px;
+				padding: 12px;
+				font-size: 14px;
+				max-width: 900px;
+			}
+		</style>
+	</head>
+	<body>
+		<h1>CroonQueue TV Browser Check</h1>
+		<p>
+			This plain page checks what the TV browser supports. If this page renders but CroonQueue does
+			not, send a photo or the text in the Details box below.
+		</p>
+		<p><a href="/?v=2">Open CroonQueue (cache-busted)</a></p>
+		<table id="results">
+			<thead>
+				<tr>
+					<th>Check</th>
+					<th>Result</th>
+				</tr>
+			</thead>
+			<tbody id="rows"></tbody>
+		</table>
+		<pre id="details">Loading diagnostics...</pre>
+		<script>
+			(function () {
+				var w = window;
+				var d = document;
+				var errors = [];
+				w.onerror = function (message, source, line) {
+					errors.push(String(message) + ' @ ' + String(source || '').split('/').pop() + ':' + line);
+				};
+
+				function addRow(name, ok, detail) {
+					var body = d.getElementById('rows');
+					if (!body) return;
+					var tr = d.createElement('tr');
+					var td1 = d.createElement('td');
+					td1.innerHTML = '';
+					td1.appendChild(d.createTextNode(name));
+					var td2 = d.createElement('td');
+					var text = detail ? String(detail) : ok ? 'yes' : 'no';
+					td2.className = ok ? 'ok' : 'bad';
+					td2.appendChild(d.createTextNode(text));
+					tr.appendChild(td1);
+					tr.appendChild(td2);
+					body.appendChild(tr);
+				}
+
+				function has(name) {
+					try {
+						var parts = name.split('.');
+						var value = w;
+						for (var i = 0; i < parts.length; i += 1) {
+							if (value == null) return false;
+							value = value[parts[i]];
+						}
+						return typeof value !== 'undefined';
+					} catch (e) {
+						return false;
+					}
+				}
+
+				function supports(prop, value) {
+					try {
+						return !!(w.CSS && w.CSS.supports && w.CSS.supports(prop, value));
+					} catch (e) {
+						return false;
+					}
+				}
+
+				function flexGapSupported() {
+					try {
+						var box = d.createElement('div');
+						box.style.position = 'absolute';
+						box.style.left = '-9999px';
+						box.style.top = '0';
+						box.style.display = 'flex';
+						box.style.gap = '10px';
+						var a = d.createElement('span');
+						var b = d.createElement('span');
+						a.style.width = '10px';
+						a.style.height = '10px';
+						b.style.width = '10px';
+						b.style.height = '10px';
+						box.appendChild(a);
+						box.appendChild(b);
+						d.body.appendChild(box);
+						var supported = b.offsetLeft - a.offsetLeft >= 19;
+						d.body.removeChild(box);
+						return supported;
+					} catch (e) {
+						return false;
+					}
+				}
+
+				var dynamicImport = false;
+				try {
+					dynamicImport =
+						typeof new Function('return import("data:text/javascript,export default 1")') ===
+						'function';
+				} catch (e) {
+					dynamicImport = false;
+				}
+
+				var script = d.createElement('script');
+				var esModules = 'noModule' in script;
+
+				addRow('ES modules / import()', esModules && dynamicImport, 'modules=' + esModules + ', dynamicImport=' + dynamicImport);
+				addRow('Promise', typeof w.Promise === 'function');
+				addRow('fetch()', typeof w.fetch === 'function');
+				addRow('WebSocket', typeof w.WebSocket === 'function');
+				addRow('Symbol', typeof w.Symbol === 'function');
+				addRow('Proxy', typeof w.Proxy === 'function');
+				addRow('Object.hasOwn', typeof Object.hasOwn === 'function');
+				addRow('Object.fromEntries', typeof Object.fromEntries === 'function');
+				addRow('String.replaceAll', typeof String.prototype.replaceAll === 'function');
+				addRow('Promise.any', typeof w.Promise === 'function' && typeof w.Promise.any === 'function');
+				addRow('queueMicrotask', typeof w.queueMicrotask === 'function');
+				addRow('AbortSignal.timeout', typeof w.AbortSignal !== 'undefined' && typeof w.AbortSignal.timeout === 'function');
+				addRow('AbortController', typeof w.AbortController === 'function');
+				addRow('ResizeObserver', typeof w.ResizeObserver === 'function');
+				addRow('IntersectionObserver', typeof w.IntersectionObserver === 'function');
+				addRow('Element.replaceChildren', typeof Element.prototype.replaceChildren === 'function');
+				addRow('HTMLDialogElement.showModal', !!(w.HTMLDialogElement && w.HTMLDialogElement.prototype.showModal));
+				addRow('CSS inset', supports('inset', '0'));
+				addRow('CSS aspect-ratio', supports('aspect-ratio', '1 / 1'));
+				addRow('CSS flex gap', flexGapSupported());
+				addRow('CSS :has()', supports('selector(:has(*))'));
+				addRow('CSS variables', supports('--x', '1'));
+
+				var detailLines = [];
+				detailLines.push('User-Agent: ' + (navigator.userAgent || 'unknown'));
+				detailLines.push('Platform: ' + (navigator.platform || 'unknown'));
+				detailLines.push('Time: ' + new Date().toString());
+				detailLines.push('Protocol: ' + String(w.location && w.location.protocol));
+				detailLines.push('Screen: ' + w.screen.width + 'x' + w.screen.height + ' @' + w.devicePixelRatio);
+				if (errors.length) detailLines.push('Errors: ' + errors.join(' | '));
+				d.getElementById('details').textContent = detailLines.join('\n');
+
+				var polyfillScript = d.createElement('script');
+				polyfillScript.src = '/legacy-polyfills.js';
+				polyfillScript.onload = function () {
+					addRow(
+						'legacy-polyfills.js',
+						true,
+						'loaded; hasOwn=' +
+							(typeof Object.hasOwn === 'function') +
+							', timeout=' +
+							has('AbortSignal.timeout')
+					);
+					d.getElementById('details').textContent =
+						detailLines.join('\n') +
+						'\nPolyfills loaded: Object.hasOwn=' +
+						(typeof Object.hasOwn === 'function') +
+						', AbortSignal.timeout=' +
+						has('AbortSignal.timeout') +
+						', ResizeObserver=' +
+						(typeof w.ResizeObserver === 'function');
+				};
+				polyfillScript.onerror = function () {
+					addRow('legacy-polyfills.js', false, 'failed to load');
+				};
+				d.body.appendChild(polyfillScript);
+
+				try {
+					var xhr = new XMLHttpRequest();
+					xhr.open('GET', '/?v=2', true);
+					xhr.onload = function () {
+						var text = xhr.responseText || '';
+						addRow(
+							'GET /?v=2',
+							xhr.status === 200 && text.indexOf('legacy-polyfills.js') !== -1,
+							'status=' +
+								xhr.status +
+								', bytes=' +
+								text.length +
+								', hasPolyfill=' +
+								(text.indexOf('legacy-polyfills.js') !== -1) +
+								', hasFallback=' +
+								(text.indexOf('legacy-fallback') !== -1)
+						);
+					};
+					xhr.onerror = function () {
+						addRow('GET /?v=2', false, 'network error');
+					};
+					xhr.send();
+				} catch (e) {
+					addRow('GET /?v=2', false, 'XHR unavailable');
+				}
+			})();
+		</script>
+	</body>
+</html>
