@@ -18,6 +18,7 @@ export interface DirectPlayerCallbacks {
 	onState: (state: DirectPlaybackState) => void;
 	onEnded: (videoId: string) => void;
 	onError: (videoId: string, message: string) => void;
+	onPreloadError?: (videoId: string, message: string) => void;
 }
 
 /**
@@ -34,6 +35,7 @@ export class DirectPlayer {
 	private videoId: string | null = null;
 	private loadToken = 0;
 	private paused = true;
+	private preloading = false;
 	private ended = false;
 	private started = false;
 	private starting = false;
@@ -182,17 +184,45 @@ export class DirectPlayer {
 		return this.videoId === videoId;
 	}
 
+	isPreloading(): boolean {
+		return this.preloading;
+	}
+
+	hasPreloadedVideo(videoId: string): boolean {
+		return this.videoId === videoId && this.preloading && !this.errorFired;
+	}
+
+	/**
+	 * Silently load media while a countdown overlay is visible. The elements stay
+	 * paused and muted, callbacks are suppressed, and the browser can pre-buffer
+	 * initial video data until activatePreloaded() hands off to playback.
+	 */
+	preload(videoId: string, streams: DirectStreamsResponse): void {
+		this.loadMedia(videoId, streams, 0, true, true);
+	}
+
 	load(
 		videoId: string,
 		streams: DirectStreamsResponse,
 		startSeconds: number,
 		paused: boolean
 	): void {
+		this.loadMedia(videoId, streams, startSeconds, paused, false);
+	}
+
+	private loadMedia(
+		videoId: string,
+		streams: DirectStreamsResponse,
+		startSeconds: number,
+		paused: boolean,
+		preload: boolean
+	): void {
 		this.loadToken += 1;
 		this.stopSync();
 		this.resetSyncState();
+		this.preloading = preload;
 		this.videoId = videoId;
-		this.paused = paused;
+		this.paused = preload ? true : paused;
 		this.ended = false;
 		this.started = false;
 		this.starting = false;
@@ -228,11 +258,33 @@ export class DirectPlayer {
 			this.audio.load();
 		}
 		this.applyMuteState();
-		this.callbacks.onState('LOADING');
+		if (!preload) this.callbacks.onState('LOADING');
+	}
+
+	/**
+	 * Exit silent preload mode and start (or expose as paused) the already-loaded
+	 * media. Returns false when no valid matching preload is present.
+	 */
+	activatePreloaded(videoId: string, positionSeconds = 0, paused = false): boolean {
+		if (!this.hasPreloadedVideo(videoId)) return false;
+		this.preloading = false;
+		this.paused = paused;
+		this.ended = false;
+		this.errorFired = false;
+		this.audioBlocked = false;
+		this.startPosition = Math.max(0, Number.isFinite(positionSeconds) ? positionSeconds : 0);
+		this.applyMuteState();
+		this.maybeStart();
+		return true;
 	}
 
 	async resume(positionSeconds = 0): Promise<void> {
 		if (!this.videoId) return;
+		if (this.preloading) {
+			const preloadedId = this.videoId;
+			this.activatePreloaded(preloadedId, positionSeconds, false);
+			return;
+		}
 		this.paused = false;
 		this.ended = false;
 		const current = this.muxed ? this.video.currentTime : this.audio.currentTime;
@@ -249,6 +301,7 @@ export class DirectPlayer {
 
 	pause(): void {
 		this.paused = true;
+		if (this.preloading) return;
 		this.stopSync();
 		this.resetSyncState();
 		try {
@@ -275,6 +328,15 @@ export class DirectPlayer {
 	}
 
 	private applyMuteState(): void {
+		if (this.preloading) {
+			this.video.muted = true;
+			this.video.defaultMuted = true;
+			this.video.setAttribute('muted', '');
+			this.audio.muted = true;
+			this.audio.defaultMuted = true;
+			this.audio.setAttribute('muted', '');
+			return;
+		}
 		if (this.muxed) {
 			this.video.muted = this.muted;
 			this.video.defaultMuted = this.muted;
@@ -335,6 +397,7 @@ export class DirectPlayer {
 		this.loadToken += 1;
 		this.videoId = null;
 		this.paused = true;
+		this.preloading = false;
 		this.ended = false;
 		this.started = false;
 		this.starting = false;
@@ -363,7 +426,7 @@ export class DirectPlayer {
 	}
 
 	getState(): DirectPlaybackState {
-		if (this.ended || this.paused) return 'PAUSED';
+		if (this.preloading || this.ended || this.paused) return 'PAUSED';
 		if (!this.started || this.bufferingPaused) return 'LOADING';
 		return 'PLAYING';
 	}
@@ -410,6 +473,7 @@ export class DirectPlayer {
 	}
 
 	private maybeStart(): void {
+		if (!this.videoId || this.preloading) return;
 		const ready = this.muxed
 			? this.videoMetadata
 			: this.videoMetadata && this.audioMetadata;
@@ -805,7 +869,7 @@ export class DirectPlayer {
 	}
 
 	private handleEnded(): void {
-		if (!this.videoId) return;
+		if (!this.videoId || this.preloading) return;
 		const endedVideoId = this.videoId;
 		this.ended = true;
 		this.paused = true;
@@ -821,15 +885,19 @@ export class DirectPlayer {
 		this.stopSync();
 		this.resetSyncState();
 		const failedVideoId = this.videoId;
+		const fullMessage =
+			kind === 'video' ? `Video stream: ${message}` : `Audio stream: ${message}`;
 		try {
 			this.video.pause();
 			this.audio.pause();
 		} catch {
 			// ignore
 		}
-		this.callbacks.onError(
-			failedVideoId,
-			kind === 'video' ? `Video stream: ${message}` : `Audio stream: ${message}`
-		);
+		if (this.preloading) {
+			this.preloading = false;
+			this.callbacks.onPreloadError?.(failedVideoId, fullMessage);
+			return;
+		}
+		this.callbacks.onError(failedVideoId, fullMessage);
 	}
 }

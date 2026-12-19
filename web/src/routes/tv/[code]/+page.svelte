@@ -22,6 +22,7 @@
 	import { clearRoomSessions, getTvToken } from '#lib/session';
 	import type {
 		ActivityEvent,
+		DirectStreamsResponse,
 		ResolvedStreamsResult,
 		ResolveStreamsOptions,
 		RoomSnapshot,
@@ -119,10 +120,25 @@
 	const prefetchedAt = new Map<string, number>();
 	const browserPrefetchedAt = new Map<string, number>();
 	let trackedNowPlayingId: string | null = null;
-	let currentPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
-	let currentPrefetchVideoId: string | null = null;
 	let nextPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
 	let nextPrefetchVideoId: string | null = null;
+	type ResolvedDirectSource = {
+		streams: DirectStreamsResponse;
+		source: 'server' | 'invidious' | 'piped';
+		relayed: boolean;
+	};
+	type PendingDirectPlay = {
+		token: number;
+		videoId: string;
+		positionMs: number;
+		paused: boolean;
+	};
+	let preloadToken = 0;
+	let preloadTargetVideoId: string | null = null;
+	let preloadPhase: 'idle' | 'resolving' | 'ready' | 'failed' = 'idle';
+	let preloadResult: ResolvedDirectSource | null = null;
+	let preloadFailedVideoId: string | null = null;
+	let pendingDirectPlay: PendingDirectPlay | null = null;
 	let roomMenuDialog: HTMLDialogElement | null = $state(null);
 	let roomMenuError = $state('');
 	let endingRoom = $state(false);
@@ -272,6 +288,7 @@
 				currentPhase = state.room.phase;
 				syncDisplayClock(state.room);
 				maybeSchedulePrefetch(state.room);
+				maybePreloadCountdown(state.room);
 			})
 			.catch((err) => {
 				if (cancelled) return;
@@ -319,14 +336,7 @@
 				clearInterval(displayClockTimer);
 				displayClockTimer = null;
 			}
-			if (currentPrefetchTimer !== null) {
-				clearTimeout(currentPrefetchTimer);
-				currentPrefetchTimer = null;
-			}
-			if (nextPrefetchTimer !== null) {
-				clearTimeout(nextPrefetchTimer);
-				nextPrefetchTimer = null;
-			}
+			clearNextPrefetchTimer();
 			clearScoreEffects();
 			stopScoreSounds();
 			clearHudTimer();
@@ -339,6 +349,9 @@
 			if (localNoticeTimer) clearTimeout(localNoticeTimer);
 			clearCountdownExit();
 			clearActivityToasts();
+			cancelPreload();
+			pendingDirectPlay = null;
+			preloadFailedVideoId = null;
 			if (directPlayer) {
 				directPlayer.destroy();
 				directPlayer = null;
@@ -649,7 +662,8 @@
 		directPlayer = new DirectPlayer(container, {
 			onState: handleDirectState,
 			onEnded: handleDirectEnded,
-			onError: handleDirectError
+			onError: handleDirectError,
+			onPreloadError: handlePreloadError
 		});
 		directPlayer.setMuted(tvMuted);
 	}
@@ -731,8 +745,21 @@
 				countdownHold = false;
 				clearCountdownExit();
 			}
+			if (next.phase === 'INTRO' || next.phase === 'NEXT') {
+				// Stop any playback left over from the previous phase, then start a
+				// silent direct preload for the new countdown song.
+				if (engine !== null) {
+					stopPlayback();
+				} else {
+					stopProgress();
+				}
+				maybePreloadCountdown(next);
+				return;
+			}
 			if (next.phase !== 'PLAYBACK') {
 				stopProgress();
+				cancelPreload();
+				pendingDirectPlay = null;
 				if (engine !== null) stopPlayback();
 			}
 			return;
@@ -762,6 +789,7 @@
 		} else if (command === 'pause') {
 			countdownHold = false;
 			clearCountdownExit();
+			if (pendingDirectPlay) pendingDirectPlay.paused = true;
 			if (engine === 'direct' && directPlayer) {
 				directPlayer.pause();
 				return;
@@ -780,8 +808,181 @@
 		}
 	}
 
+	function shouldUseDirectFor(videoId: string): boolean {
+		const directAllowed = directPlaybackEnabled || browserResolverEnabled;
+		const knownNonEmbeddable = embeddableByVideo.get(videoId) === false;
+		const adFreePreferred = room?.settings.ad_free === true;
+		return (
+			forceIframeFor !== videoId &&
+			directAllowed &&
+			(!iframeFirst || knownNonEmbeddable || adFreePreferred)
+		);
+	}
+
+	function resetPreloadState() {
+		preloadToken += 1;
+		preloadTargetVideoId = null;
+		preloadPhase = 'idle';
+		preloadResult = null;
+	}
+
+	function stopPreloadedMedia() {
+		if (directPlayer?.isPreloading()) {
+			try {
+				directPlayer.stop();
+			} catch {
+				// ignore
+			}
+		}
+	}
+
+	function cancelPreload() {
+		resetPreloadState();
+		pendingDirectPlay = null;
+		stopPreloadedMedia();
+	}
+
+	function maybePreloadCountdown(next: RoomSnapshot | null) {
+		if (!next || !tvToken) return;
+		if (next.phase !== 'INTRO' && next.phase !== 'NEXT') return;
+		const videoId = next.now_playing?.video_id ?? '';
+		if (!videoId) return;
+		if (!shouldUseDirectFor(videoId)) {
+			if (preloadTargetVideoId) cancelPreload();
+			return;
+		}
+		if (preloadTargetVideoId === videoId) return;
+		if (preloadFailedVideoId === videoId) return;
+		startCountdownPreload(videoId);
+	}
+
+	function startCountdownPreload(videoId: string) {
+		cancelPreload();
+		preloadFailedVideoId = null;
+		preloadTargetVideoId = videoId;
+		preloadPhase = 'resolving';
+		preloadResult = null;
+		const token = ++preloadToken;
+		initDirectPlayer();
+		if (!directPlayer) {
+			preloadTargetVideoId = null;
+			preloadPhase = 'failed';
+			preloadFailedVideoId = videoId;
+			return;
+		}
+		void (async () => {
+			try {
+				const resolved = await resolveDirectSource(
+					videoId,
+					{ maxHeight: preferredMaxHeight },
+					() => token !== preloadToken
+				);
+				if (token !== preloadToken) return;
+				if (!resolved) throw new Error('Direct stream unavailable');
+				const current = room;
+				const relevant =
+					current?.now_playing?.video_id === videoId &&
+					(current.phase === 'INTRO' ||
+						current.phase === 'NEXT' ||
+						current.phase === 'PLAYBACK');
+				if (!relevant) {
+					if (token === preloadToken) {
+						preloadTargetVideoId = null;
+						preloadPhase = 'idle';
+						preloadResult = null;
+					}
+					return;
+				}
+				if (!directPlayer) throw new Error('Direct player unavailable');
+				directPlayer.preload(videoId, resolved.streams);
+				if (!directPlayer.hasPreloadedVideo(videoId)) {
+					throw new Error('Direct player rejected preload');
+				}
+				preloadResult = resolved;
+				preloadPhase = 'ready';
+				const pending =
+					pendingDirectPlay &&
+					pendingDirectPlay.videoId === videoId &&
+					pendingDirectPlay.token === playRequestToken
+						? pendingDirectPlay
+						: null;
+				if (!pending) return;
+				pendingDirectPlay = null;
+				engine = 'direct';
+				currentVideoId = videoId;
+				errorSentFor = null;
+				endedSentFor = null;
+				if (activatePreloadedPlayback(videoId, pending.positionMs, pending.paused, resolved, false)) {
+					return;
+				}
+				directPlayer.stop();
+				reportState('LOADING');
+				void resolveAndPlayDirect(pending.token, videoId, pending.positionMs, pending.paused);
+			} catch {
+				if (token !== preloadToken) return;
+				preloadTargetVideoId = null;
+				preloadPhase = 'failed';
+				preloadResult = null;
+				preloadFailedVideoId = videoId;
+				const pending =
+					pendingDirectPlay &&
+					pendingDirectPlay.videoId === videoId &&
+					pendingDirectPlay.token === playRequestToken
+						? pendingDirectPlay
+						: null;
+				if (!pending) return;
+				pendingDirectPlay = null;
+				stopPreloadedMedia();
+				if (engine === 'direct' && currentVideoId === videoId) reportState('LOADING');
+				void resolveAndPlayDirect(pending.token, videoId, pending.positionMs, pending.paused);
+			}
+		})();
+	}
+
+	function activatePreloadedPlayback(
+		videoId: string,
+		positionMs: number,
+		paused: boolean,
+		resolved: ResolvedDirectSource,
+		reportLoading: boolean
+	): boolean {
+		if (!directPlayer) return false;
+		activeResolverSource = resolved.source;
+		activeResolverRelayed = resolved.relayed;
+		resetPreloadState();
+		if (reportLoading) reportState('LOADING');
+		if (!directPlayer.activatePreloaded(videoId, positionMs / 1000, paused)) return false;
+		startProgress();
+		return true;
+	}
+
+	function handlePreloadError(videoId: string, _message: string) {
+		if (preloadTargetVideoId !== videoId) return;
+		preloadToken += 1;
+		preloadTargetVideoId = null;
+		preloadPhase = 'failed';
+		preloadResult = null;
+		preloadFailedVideoId = videoId;
+		try {
+			directPlayer?.stop();
+		} catch {
+			// ignore
+		}
+		const pending =
+			pendingDirectPlay &&
+			pendingDirectPlay.videoId === videoId &&
+			pendingDirectPlay.token === playRequestToken
+				? pendingDirectPlay
+				: null;
+		if (!pending) return;
+		pendingDirectPlay = null;
+		if (engine === 'direct' && currentVideoId === videoId) reportState('LOADING');
+		void resolveAndPlayDirect(pending.token, videoId, pending.positionMs, pending.paused);
+	}
+
 	function playVideo(videoId: string, positionMs: number, resume: boolean, paused: boolean) {
 		const token = ++playRequestToken;
+		pendingDirectPlay = null;
 		currentVideoId = videoId;
 		if (playbackAttemptVideoId !== videoId) {
 			playbackAttemptVideoId = videoId;
@@ -792,33 +993,127 @@
 			browser720RetryUsedFor = null;
 			requestMaxHeight = preferredMaxHeight;
 		}
-		const directAllowed = directPlaybackEnabled || browserResolverEnabled;
-		const knownNonEmbeddable = embeddableByVideo.get(videoId) === false;
-		const adFreePreferred = room?.settings.ad_free === true;
-		const wantDirect =
-			forceIframeFor !== videoId &&
-			directAllowed &&
-			(!iframeFirst || knownNonEmbeddable || adFreePreferred);
+		const wantDirect = shouldUseDirectFor(videoId);
 		if (!wantDirect) {
+			cancelPreload();
 			playWithIframe(videoId, positionMs, resume, paused);
 			return;
 		}
 		initDirectPlayer();
 		if (!directPlayer) {
+			cancelPreload();
 			playWithIframe(videoId, positionMs, resume, paused);
 			return;
 		}
 		engine = 'direct';
 		errorSentFor = null;
 		endedSentFor = null;
-		if (directPlayer.hasVideo(videoId) && resume && !paused) {
+		if (preloadTargetVideoId === videoId) {
+			if (preloadPhase === 'resolving') {
+				reportState('LOADING');
+				pendingDirectPlay = { token, videoId, positionMs, paused };
+				return;
+			}
+			if (
+				preloadPhase === 'ready' &&
+				preloadResult &&
+				directPlayer.hasPreloadedVideo(videoId)
+			) {
+				const resolved = preloadResult;
+				if (activatePreloadedPlayback(videoId, positionMs, paused, resolved, true)) {
+					return;
+				}
+				directPlayer.stop();
+				reportState('LOADING');
+				void resolveAndPlayDirect(token, videoId, positionMs, paused);
+				return;
+			}
+		}
+		if (
+			directPlayer.hasVideo(videoId) &&
+			!directPlayer.isPreloading() &&
+			resume &&
+			!paused
+		) {
 			void directPlayer.resume(positionMs / 1000);
 			startProgress();
 			return;
 		}
+		cancelPreload();
 		directPlayer.stop();
 		reportState('LOADING');
 		void resolveAndPlayDirect(token, videoId, positionMs, paused);
+	}
+
+	async function resolveDirectSource(
+		videoId: string,
+		options: {
+			force?: boolean;
+			skipServer?: boolean;
+			maxHeight?: number;
+			preferRelay?: boolean;
+		},
+		isCancelled: () => boolean
+	): Promise<ResolvedDirectSource | null> {
+		const maxHeight = options.maxHeight ?? preferredMaxHeight;
+		requestMaxHeight = maxHeight;
+		const allowServer =
+			!options.skipServer &&
+			directPlaybackEnabled &&
+			!directSessionDisabled &&
+			Boolean(tvToken);
+		if (allowServer) {
+			try {
+				const streams = await api.resolveDirectStreams(code, tvToken, videoId);
+				if (isCancelled()) return null;
+				return { streams, source: 'server', relayed: false };
+			} catch {
+				if (isCancelled()) return null;
+				noteDirectFailure();
+			}
+		}
+		if (browserResolverEnabled) {
+			try {
+				let resolved: ResolvedStreamsResult;
+				if (options.preferRelay && publicRelayEnabled && tvToken) {
+					try {
+						resolved = await api.resolvePublicStreamsViaServer(code, tvToken, videoId, {
+							force: options.force,
+							maxHeight
+						});
+					} catch {
+						if (isCancelled()) return null;
+						resolved = await resolvePublicStreams(videoId, {
+							force: options.force,
+							maxHeight
+						});
+					}
+				} else {
+					try {
+						resolved = await resolvePublicStreams(videoId, {
+							force: options.force,
+							maxHeight
+						});
+					} catch {
+						if (isCancelled()) return null;
+						if (!publicRelayEnabled || !tvToken) throw new Error('Public resolvers unavailable');
+						resolved = await api.resolvePublicStreamsViaServer(code, tvToken, videoId, {
+							force: options.force,
+							maxHeight
+						});
+					}
+				}
+				if (isCancelled()) return null;
+				return {
+					streams: resolved.streams,
+					source: resolved.provider,
+					relayed: Boolean(resolved.relayed)
+				};
+			} catch {
+				if (isCancelled()) return null;
+			}
+		}
+		return null;
 	}
 
 	async function resolveAndPlayDirect(
@@ -835,69 +1130,23 @@
 		} = {}
 	) {
 		const maxHeight = options.maxHeight ?? preferredMaxHeight;
-		requestMaxHeight = maxHeight;
-		const allowServer =
-			!options.skipServer &&
-			directPlaybackEnabled &&
-			!directSessionDisabled &&
-			Boolean(tvToken);
-		if (allowServer) {
-			try {
-				const streams = await api.resolveDirectStreams(code, tvToken, videoId);
-				if (token !== playRequestToken) return;
-				startDirectPlayback(videoId, streams, positionMs, paused, 'server', false);
-				return;
-			} catch {
-				if (token !== playRequestToken) return;
-				noteDirectFailure();
-			}
-		}
-		if (browserResolverEnabled) {
-			try {
-				let resolved: ResolvedStreamsResult;
-				if (options.preferRelay && publicRelayEnabled && tvToken) {
-					try {
-						resolved = await api.resolvePublicStreamsViaServer(code, tvToken, videoId, {
-							force: options.force,
-							maxHeight
-						});
-					} catch {
-						if (token !== playRequestToken) return;
-						resolved = await resolvePublicStreams(videoId, {
-							force: options.force,
-							maxHeight
-						});
-					}
-				} else {
-					try {
-						resolved = await resolvePublicStreams(videoId, {
-							force: options.force,
-							maxHeight
-						});
-					} catch {
-						if (token !== playRequestToken) return;
-						if (!publicRelayEnabled || !tvToken) throw new Error('Public resolvers unavailable');
-						resolved = await api.resolvePublicStreamsViaServer(code, tvToken, videoId, {
-							force: options.force,
-							maxHeight
-						});
-					}
-				}
-				if (token !== playRequestToken) return;
-				startDirectPlayback(
-					videoId,
-					resolved.streams,
-					positionMs,
-					paused,
-					resolved.provider,
-					Boolean(resolved.relayed)
-				);
-				return;
-			} catch {
-				if (token !== playRequestToken) return;
-			}
-		}
+		const resolved = await resolveDirectSource(
+			videoId,
+			{ ...options, maxHeight },
+			() => token !== playRequestToken
+		);
 		if (token !== playRequestToken) return;
+		if (resolved) {
+			startDirectPlayback(
+				videoId,
+				resolved.streams,
+				positionMs,
+				paused,
+				resolved.source,
+				resolved.relayed
+			);
+			return;
+		}
 		if (currentPhase !== 'PLAYBACK') return;
 		if (options.allowIframeFallback === false) {
 			sendPlayerError('Could not play this video');
@@ -1005,6 +1254,9 @@
 		errorSentFor = null;
 		endedSentFor = null;
 		stopProgress();
+		cancelPreload();
+		pendingDirectPlay = null;
+		preloadFailedVideoId = null;
 		if (directPlayer) directPlayer.stop();
 		activeResolverSource = null;
 		activeResolverRelayed = false;
@@ -1299,51 +1551,33 @@
 		void resolvePublicStreams(videoId, { maxHeight: preferredMaxHeight }).catch(() => {});
 	}
 
-	function clearPrefetchTimer(role: 'current' | 'next') {
-		if (role === 'current') {
-			if (currentPrefetchTimer !== null) clearTimeout(currentPrefetchTimer);
-			currentPrefetchTimer = null;
-			currentPrefetchVideoId = null;
-		} else {
-			if (nextPrefetchTimer !== null) clearTimeout(nextPrefetchTimer);
-			nextPrefetchTimer = null;
-			nextPrefetchVideoId = null;
-		}
+	function clearNextPrefetchTimer() {
+		if (nextPrefetchTimer !== null) clearTimeout(nextPrefetchTimer);
+		nextPrefetchTimer = null;
+		nextPrefetchVideoId = null;
 	}
 
-	function firePrefetch(role: 'current' | 'next', videoId: string) {
+	function fireNextPrefetch(videoId: string) {
 		if (!room || !tvToken) return;
-		const item = role === 'current' ? room.now_playing : room.queue[0];
+		const item = room.queue[0];
 		if (!item || item.video_id !== videoId) return;
 		const known = item.embeddable ?? embeddableByVideo.get(videoId);
 		const adFreePreferred = room.settings.ad_free === true;
 		if (!adFreePreferred && known === true) return;
-		if (!adFreePreferred && role === 'current' && known !== false) return;
 		schedulePrefetch(videoId);
 		if (known === false || adFreePreferred) scheduleBrowserPrefetch(videoId);
 	}
 
-	function scheduleDebouncedPrefetch(role: 'current' | 'next', videoId: string) {
+	function scheduleDebouncedNextPrefetch(videoId: string) {
 		if (!videoId || !tvToken) return;
-		if (role === 'current') {
-			if (currentPrefetchTimer !== null) clearTimeout(currentPrefetchTimer);
-			currentPrefetchVideoId = videoId;
-			currentPrefetchTimer = setTimeout(() => {
-				currentPrefetchTimer = null;
-				const target = currentPrefetchVideoId;
-				currentPrefetchVideoId = null;
-				if (target === videoId) firePrefetch('current', videoId);
-			}, PREFETCH_DEBOUNCE_MS);
-		} else {
-			if (nextPrefetchTimer !== null) clearTimeout(nextPrefetchTimer);
-			nextPrefetchVideoId = videoId;
-			nextPrefetchTimer = setTimeout(() => {
-				nextPrefetchTimer = null;
-				const target = nextPrefetchVideoId;
-				nextPrefetchVideoId = null;
-				if (target === videoId) firePrefetch('next', videoId);
-			}, PREFETCH_DEBOUNCE_MS);
-		}
+		if (nextPrefetchTimer !== null) clearTimeout(nextPrefetchTimer);
+		nextPrefetchVideoId = videoId;
+		nextPrefetchTimer = setTimeout(() => {
+			nextPrefetchTimer = null;
+			const target = nextPrefetchVideoId;
+			nextPrefetchVideoId = null;
+			if (target === videoId) fireNextPrefetch(videoId);
+		}, PREFETCH_DEBOUNCE_MS);
 	}
 
 	async function checkEmbeddableFor(videoId: string) {
@@ -1353,12 +1587,13 @@
 		try {
 			const value = await api.checkEmbeddable(code, tvToken, videoId);
 			if (value !== null) embeddableByVideo.set(videoId, value);
-			if (value === false) {
-				if (room?.now_playing?.video_id === videoId) {
-					scheduleDebouncedPrefetch('current', videoId);
-				} else if (room?.queue[0]?.video_id === videoId) {
-					scheduleDebouncedPrefetch('next', videoId);
-				}
+			if (
+				value === false &&
+				room &&
+				(room.phase === 'INTRO' || room.phase === 'NEXT') &&
+				room.now_playing?.video_id === videoId
+			) {
+				maybePreloadCountdown(room);
 			}
 		} catch {
 			// Probe failures keep the normal iframe-first flow.
@@ -1375,25 +1610,17 @@
 			trackedNowPlayingId = currentId;
 			if (!embeddableByVideo.has(currentId)) void checkEmbeddableFor(currentId);
 		}
-		const adFreePreferred = next.settings.ad_free === true;
-		if (
-			currentId &&
-			(adFreePreferred || embeddableByVideo.get(currentId) === false)
-		) {
-			scheduleDebouncedPrefetch('current', currentId);
-		} else {
-			clearPrefetchTimer('current');
-		}
 		const nextItem = next.queue[0];
 		if (nextItem) {
+			const adFreePreferred = next.settings.ad_free === true;
 			const nextKnown = nextItem.embeddable ?? embeddableByVideo.get(nextItem.video_id);
 			if (!adFreePreferred && nextKnown === true) {
-				clearPrefetchTimer('next');
+				clearNextPrefetchTimer();
 			} else {
-				scheduleDebouncedPrefetch('next', nextItem.video_id);
+				scheduleDebouncedNextPrefetch(nextItem.video_id);
 			}
 		} else {
-			clearPrefetchTimer('next');
+			clearNextPrefetchTimer();
 		}
 	}
 
