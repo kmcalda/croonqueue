@@ -7,6 +7,7 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import Marquee from '#lib/components/Marquee.svelte';
 	import SearchPanel from '#lib/components/SearchPanel.svelte';
+	import SingerPill from '#lib/components/SingerPill.svelte';
 	import {
 		addFavorite,
 		clearFavorites,
@@ -397,9 +398,7 @@
 				<div class="now-card-head">
 					<div class="row-wrap now-card-title">
 						<span class="eyebrow">Now playing</span>
-						{#if room.now_playing.added_by}
-							<span class="pill pink"><Icon name="mic" size={13} /> {room.now_playing.added_by}</span>
-						{/if}
+						<SingerPill name={room.now_playing.added_by} />
 					</div>
 					<div class="row now-card-status">
 						<button

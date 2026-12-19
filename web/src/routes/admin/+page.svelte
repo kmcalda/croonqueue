@@ -4,6 +4,7 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Marquee from '#lib/components/Marquee.svelte';
+	import SingerPill from '#lib/components/SingerPill.svelte';
 	import { copyText, formatMs } from '#lib/format';
 	import type {
 		AdminMe,
@@ -707,9 +708,7 @@
 							<span class="row"><Icon name="mic" size={16} /> Now playing</span>
 							<div class="row-wrap">
 								{#if activeDetail.room.now_playing}
-									<span class="pill pink">
-										<Icon name="mic" size={13} /> {activeDetail.room.now_playing.added_by}
-									</span>
+									<SingerPill name={activeDetail.room.now_playing.added_by} />
 								{/if}
 							</div>
 						</div>

@@ -3879,10 +3879,6 @@ select.input option {
 	flex-wrap: wrap;
 }
 
-.now-card-head .pill .icon {
-	color: var(--cyan);
-}
-
 .now-card-head .now-card-status {
 	justify-content: flex-end;
 	gap: 0.4rem;

@@ -10,6 +10,7 @@
 	import Marquee from '#lib/components/Marquee.svelte';
 	import RoomCodeChanger from '#lib/components/RoomCodeChanger.svelte';
 	import SearchPanel from '#lib/components/SearchPanel.svelte';
+	import SingerPill from '#lib/components/SingerPill.svelte';
 	import { copyText, formatMs } from '#lib/format';
 	import {
 		clearHostPin,
@@ -715,7 +716,7 @@
 						<span class="row"><Icon name="mic" size={16} /> Now playing</span>
 						<div class="row-wrap">
 							{#if room?.now_playing}
-								<span class="pill pink"><Icon name="mic" size={13} /> {room.now_playing.added_by}</span>
+								<SingerPill name={room.now_playing.added_by} />
 							{/if}
 							<span class="pill" class:pink={room?.phase === 'PLAYBACK'}>
 								{phaseLabel}

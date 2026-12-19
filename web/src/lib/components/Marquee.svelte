@@ -2,6 +2,7 @@
 	interface Props {
 		text: string;
 		speed?: number;
+		gap?: number;
 		pauseOnHover?: boolean;
 		class?: string;
 		always?: boolean;
@@ -10,12 +11,12 @@
 	let {
 		text,
 		speed = 42,
+		gap = 48,
 		pauseOnHover = true,
 		class: className = '',
 		always = false
 	}: Props = $props();
 
-	const GAP_PX = 48;
 	let container: HTMLSpanElement | null = $state(null);
 	let firstText: HTMLSpanElement | null = $state(null);
 	let overflowing = $state(false);
@@ -30,7 +31,7 @@
 		const shouldScroll =
 			contentWidth > 0 && (always || (available > 0 && contentWidth > available + 1));
 		if (shouldScroll) {
-			const total = contentWidth + GAP_PX;
+			const total = contentWidth + gap;
 			const copies = always
 				? Math.max(2, Math.ceil((available + total) / total))
 				: 2;
@@ -52,6 +53,7 @@
 		void currentText;
 		void currentSpeed;
 		void currentAlways;
+		void gap;
 		if (!container || !firstText) return;
 		measure();
 		const observer = new ResizeObserver(() => measure());
@@ -68,6 +70,7 @@
 	class="marquee {className}"
 	class:overflowing
 	class:pause-on-hover={pauseOnHover}
+	style={`--marquee-gap: ${gap}px`}
 	bind:this={container}
 >
 	<span class="sr-only">{text}</span>
@@ -133,7 +136,7 @@
 	}
 
 	.marquee.overflowing .marquee-segment {
-		padding-right: 48px;
+		padding-right: var(--marquee-gap, 48px);
 	}
 
 	.marquee-text {
