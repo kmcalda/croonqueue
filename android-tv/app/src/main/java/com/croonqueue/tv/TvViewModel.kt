@@ -32,8 +32,11 @@ import com.croonqueue.tv.player.NewPipePlaybackResolver
 import com.croonqueue.tv.player.PublicInvidiousResolver
 import com.croonqueue.tv.player.ResolvedMedia
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,6 +58,13 @@ enum class TvScreen { Loading, Setup, Home, Room }
 private data class CachedResolution(
     val media: ResolvedMedia,
     val createdAt: Long,
+)
+
+private data class PendingPlay(
+    val videoId: String,
+    val positionMs: Long,
+    val paused: Boolean,
+    val maxHeight: Int,
 )
 
 data class TvUiState(
@@ -99,6 +109,10 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private var exoPlayer: ExoPlayer? = null
     private var currentVideoId: String? = null
     private var resolveJob: Job? = null
+    private var preloadJob: Job? = null
+    private var preloadTargetVideoId: String? = null
+    private var preloadFailedVideoId: String? = null
+    private var pendingPlay: PendingPlay? = null
     private var progressJob: Job? = null
     private var endedSentFor: String? = null
     private var errorSentFor: String? = null
@@ -108,10 +122,12 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private var countdownHoldPlayingStarted = false
     private val resolvedCache = ConcurrentHashMap<String, CachedResolution>()
     private val prefetchInFlight = ConcurrentHashMap.newKeySet<String>()
+    private val resolverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private companion object {
         const val RESOLUTION_CACHE_TTL_MS = 5 * 60 * 1000L
         const val MAX_RESOLUTION_CACHE_ENTRIES = 6
+        const val PRELOAD_RELAY_DELAY_MS = 1200L
     }
 
     init {
@@ -592,8 +608,13 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 applyMute(room.muted)
                 prefetchUpcoming(room)
-                if (room.phase != "PLAYBACK") {
-                    stopPlaybackIfActive()
+                when (room.phase) {
+                    "PLAYBACK" -> Unit
+                    "INTRO", "NEXT" -> preloadCountdown(room)
+                    else -> {
+                        preloadFailedVideoId = null
+                        stopPlaybackIfActive()
+                    }
                 }
             }
 
@@ -662,6 +683,23 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private fun playVideo(videoId: String, positionMs: Long, paused: Boolean, maxHeight: Int) {
         if (videoId.isBlank()) return
         val activePlayer = exoPlayer
+        val preloaded = preloadTargetVideoId == videoId
+        if (preloaded && activePlayer != null && currentVideoId == videoId) {
+            startPreloadedPlayback(activePlayer, videoId, positionMs, paused)
+            return
+        }
+        if (preloaded) {
+            // Resolution is still running in the background: let preloadCountdown
+            // finish and hand the prepared player straight to playback.
+            pendingPlay = PendingPlay(
+                videoId = videoId,
+                positionMs = positionMs.coerceAtLeast(0L),
+                paused = paused,
+                maxHeight = maxHeight,
+            )
+            Log.i(TAG, "Playback requested while preload is resolving for $videoId")
+            return
+        }
         if (currentVideoId == videoId && activePlayer != null && maxHeight == 1080) {
             activePlayer.seekTo(positionMs.coerceAtLeast(0L))
             activePlayer.playWhenReady = !paused
@@ -676,6 +714,150 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         beginLoad(videoId, positionMs.coerceAtLeast(0L), paused, maxHeight)
     }
 
+    private fun startPreloadedPlayback(
+        activePlayer: ExoPlayer,
+        videoId: String,
+        positionMs: Long,
+        paused: Boolean,
+    ) {
+        preloadJob?.cancel()
+        preloadJob = null
+        preloadTargetVideoId = null
+        preloadFailedVideoId = null
+        pendingPlay = null
+        activePlayer.volume = if (_ui.value.room?.muted == true) 0f else 1f
+        val target = positionMs.coerceAtLeast(0L)
+        if (target > 0L || activePlayer.currentPosition != 0L) {
+            activePlayer.seekTo(target)
+        }
+        Log.i(TAG, "Starting preloaded stream for $videoId at ${target}ms, paused=$paused")
+        activePlayer.playWhenReady = !paused
+        startProgressLoop(videoId)
+        if (paused) {
+            reportPlayerState("PAUSED", activePlayer, videoId)
+        } else if (activePlayer.isPlaying) {
+            reportPlayerState("PLAYING", activePlayer, videoId)
+        }
+    }
+
+    /**
+     * Attach and prepare the upcoming countdown song behind the countdown
+     * overlay so ExoPlayer can pre-buffer before PLAYBACK begins. Media is
+     * attached silently (volume 0, playWhenReady false) and player state
+     * callbacks stay suppressed until [playVideo] hands off to playback.
+     */
+    private fun preloadCountdown(room: RoomSnapshot) {
+        val videoId = room.now_playing?.video_id?.takeIf { it.isNotBlank() }
+        if (videoId == null) {
+            stopPlaybackIfActive()
+            return
+        }
+        if (preloadTargetVideoId == videoId) return
+        if (preloadFailedVideoId == videoId) return
+        resolveJob?.cancel()
+        resolveJob = null
+        preloadJob?.cancel()
+        preloadJob = null
+        pendingPlay = null
+        progressJob?.cancel()
+        progressJob = null
+        currentVideoId = null
+        endedSentFor = null
+        errorSentFor = null
+        errorRetriedFor = null
+        exoPlayer?.let { player ->
+            player.stop()
+            player.clearMediaItems()
+        }
+        preloadTargetVideoId = videoId
+        preloadFailedVideoId = null
+        _ui.update {
+            it.copy(
+                playerStatus = "IDLE",
+                playerNotice = null,
+                playerLoadingLabel = "Buffering…",
+            )
+        }
+        preloadJob = viewModelScope.launch {
+            try {
+                val media = withContext(Dispatchers.IO) {
+                    resolveWithRelayRace(videoId, maxHeight = 1080)
+                }
+                if (preloadTargetVideoId != videoId) return@launch
+                val phase = _ui.value.room?.phase
+                if (phase != "INTRO" && phase != "NEXT" && phase != "PLAYBACK") return@launch
+                val pending = pendingPlay?.takeIf { it.videoId == videoId }
+                val activePlayer = ensurePlayer()
+                attachMedia(activePlayer, media, positionMs = 0L, paused = true, preload = true)
+                currentVideoId = videoId
+                preloadJob = null
+                Log.i(TAG, "Preloaded countdown stream for $videoId")
+                if (pending != null) {
+                    startPreloadedPlayback(activePlayer, videoId, pending.positionMs, pending.paused)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Countdown preload failed for $videoId: ${e::class.java.simpleName}")
+                if (preloadTargetVideoId == videoId) {
+                    preloadTargetVideoId = null
+                    preloadFailedVideoId = videoId
+                    val pending = pendingPlay?.takeIf { it.videoId == videoId }
+                    pendingPlay = null
+                    if (pending != null) {
+                        preloadJob = null
+                        beginLoad(pending.videoId, pending.positionMs, pending.paused, pending.maxHeight)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Resolve while racing local extraction against the relay. Local gets a
+     * short head start; if YouTube blocks local extraction (which can take many
+     * seconds), the relay can finish before countdown ends so the stream is
+     * still attached and pre-buffered in time.
+     */
+    private suspend fun resolveWithRelayRace(videoId: String, maxHeight: Int): ResolvedMedia {
+        cachedMedia(videoId)?.let { return it }
+        val results = Channel<Result<ResolvedMedia>>(2)
+        val localJob = resolverScope.launch {
+            val result = runCatching { resolver.resolve(videoId) }
+            result.exceptionOrNull()?.let {
+                Log.w(TAG, "Raced local resolution failed for $videoId: ${it::class.java.simpleName}")
+            }
+            if (isActive) results.trySend(result)
+        }
+        val relayJob = resolverScope.launch {
+            delay(PRELOAD_RELAY_DELAY_MS)
+            val result = runCatching { resolveRelayMedia(videoId, maxHeight, force = false) }
+            result.exceptionOrNull()?.let {
+                Log.w(TAG, "Raced relay resolution failed for $videoId: ${it::class.java.simpleName}")
+            }
+            if (isActive) results.trySend(result)
+        }
+        var lastError: Throwable? = null
+        try {
+            repeat(2) {
+                val result = results.receive()
+                val media = result.getOrNull()
+                if (media != null) {
+                    cacheResolved(videoId, media)
+                    return media
+                }
+                lastError = result.exceptionOrNull() ?: lastError
+            }
+            throw IllegalStateException(
+                "Could not resolve the video stream: ${lastError?.message ?: "unknown error"}",
+            )
+        } finally {
+            localJob.cancel()
+            relayJob.cancel()
+            results.close()
+        }
+    }
+
     private fun beginLoad(
         videoId: String,
         positionMs: Long,
@@ -683,6 +865,11 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         maxHeight: Int,
         freshRetry: Boolean = false,
     ) {
+        preloadJob?.cancel()
+        preloadJob = null
+        preloadTargetVideoId = null
+        preloadFailedVideoId = null
+        pendingPlay = null
         currentVideoId = videoId
         resolveJob?.cancel()
         progressJob?.cancel()
@@ -849,27 +1036,28 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Warm stream resolution during the countdown / while the current song plays:
-     * the song about to play (during INTRO/NEXT) and the next queued song.
+     * Warm stream resolution for the song after the current one while a song
+     * counts down or plays. The countdown song itself is resolved and attached
+     * to ExoPlayer by [preloadCountdown].
      */
     private fun prefetchUpcoming(room: RoomSnapshot) {
         if (activeCode.isBlank()) return
         val candidates = mutableListOf<String>()
-        if (room.phase == "INTRO" || room.phase == "NEXT") {
-            room.now_playing?.video_id?.takeIf { it.isNotBlank() }?.let { candidates.add(it) }
-        }
-        val nextQueued = room.queue.firstOrNull()?.video_id
-        if (!nextQueued.isNullOrBlank() && nextQueued !in candidates) {
+        val nowPlayingId = room.now_playing?.video_id
+        val nextQueued = room.queue.firstOrNull {
+            it.video_id.isNotBlank() && it.video_id != nowPlayingId
+        }?.video_id
+        if (!nextQueued.isNullOrBlank()) {
             candidates.add(nextQueued)
         }
         candidates.take(2).forEach { videoId ->
-            if (videoId == currentVideoId) return@forEach
+            if (videoId == currentVideoId || preloadTargetVideoId == videoId) return@forEach
             if (cachedMedia(videoId) != null) return@forEach
             if (!prefetchInFlight.add(videoId)) return@forEach
             Log.i(TAG, "Prefetching stream resolution for $videoId")
             viewModelScope.launch {
                 try {
-                    withContext(Dispatchers.IO) { resolveWithFallback(videoId, maxHeight = 1080) }
+                    withContext(Dispatchers.IO) { resolveWithRelayRace(videoId, maxHeight = 1080) }
                     Log.i(TAG, "Prefetched stream resolution for $videoId")
                 } catch (e: CancellationException) {
                     throw e
@@ -901,6 +1089,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     val activePlayer = exoPlayer ?: return
                     val videoId = currentVideoId ?: return
+                    if (preloadTargetVideoId != null) return
                     when (playbackState) {
                         Player.STATE_IDLE -> Unit
                         Player.STATE_BUFFERING -> reportPlayerState("LOADING", activePlayer, videoId)
@@ -920,12 +1109,38 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     val activePlayer = exoPlayer ?: return
                     val videoId = currentVideoId ?: return
+                    if (preloadTargetVideoId != null) return
                     if (activePlayer.playbackState != Player.STATE_READY) return
                     reportPlayerState(if (isPlaying) "PLAYING" else "PAUSED", activePlayer, videoId)
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
                     val videoId = currentVideoId ?: return
+                    if (preloadTargetVideoId == videoId) {
+                        Log.w(
+                            TAG,
+                            "Countdown preload error for $videoId: code=${error.errorCodeName}, " +
+                                "cause=${error.cause?.javaClass?.simpleName}",
+                        )
+                        val pending = pendingPlay?.takeIf { it.videoId == videoId }
+                        pendingPlay = null
+                        preloadTargetVideoId = null
+                        preloadJob?.cancel()
+                        preloadJob = null
+                        preloadFailedVideoId = videoId
+                        resolvedCache.remove(videoId)
+                        currentVideoId = null
+                        exoPlayer?.let { player ->
+                            player.stop()
+                            player.clearMediaItems()
+                        }
+                        if (pending != null) {
+                            viewModelScope.launch {
+                                beginLoad(pending.videoId, pending.positionMs, pending.paused, pending.maxHeight)
+                            }
+                        }
+                        return
+                    }
                     handlePlaybackError(videoId, error)
                 }
             },
@@ -941,6 +1156,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         media: ResolvedMedia,
         positionMs: Long,
         paused: Boolean,
+        preload: Boolean = false,
     ) {
         val dataSourceFactory = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(media.headers)
@@ -964,14 +1180,14 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         Log.i(
             TAG,
             "Attaching media: mime=${media.videoMimeType}, hasAudio=${audioUrl != null}, " +
-                "hls=${isHls(media.videoUrl, media.videoMimeType)}, paused=$paused",
+                "hls=${isHls(media.videoUrl, media.videoMimeType)}, paused=$paused, preload=$preload",
         )
         _ui.update { it.copy(playerLoadingLabel = "Buffering…") }
         activePlayer.setMediaSource(source)
         activePlayer.seekTo(positionMs.coerceAtLeast(0L))
         activePlayer.prepare()
         activePlayer.playWhenReady = !paused
-        activePlayer.volume = if (_ui.value.room?.muted == true) 0f else 1f
+        activePlayer.volume = if (preload || _ui.value.room?.muted == true) 0f else 1f
     }
 
     private fun createMediaSource(
@@ -1089,13 +1305,19 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun pausePlayback() {
         val activePlayer = exoPlayer ?: return
+        if (preloadTargetVideoId != null) return
         activePlayer.playWhenReady = false
         val videoId = currentVideoId ?: return
         reportPlayerState("PAUSED", activePlayer, videoId)
     }
 
     private fun stopPlaybackIfActive() {
-        if (currentVideoId != null || exoPlayer != null || _ui.value.playerStatus != "IDLE") {
+        if (currentVideoId != null ||
+            exoPlayer != null ||
+            preloadTargetVideoId != null ||
+            preloadJob != null ||
+            _ui.value.playerStatus != "IDLE"
+        ) {
             stopPlayback()
         }
     }
@@ -1103,6 +1325,11 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private fun stopPlayback() {
         resolveJob?.cancel()
         resolveJob = null
+        preloadJob?.cancel()
+        preloadJob = null
+        preloadTargetVideoId = null
+        preloadFailedVideoId = null
+        pendingPlay = null
         progressJob?.cancel()
         progressJob = null
         currentVideoId = null
@@ -1117,7 +1344,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyMute(muted: Boolean) {
-        exoPlayer?.volume = if (muted) 0f else 1f
+        exoPlayer?.volume = if (preloadTargetVideoId != null || muted) 0f else 1f
     }
 
     private fun closeSocket() {
