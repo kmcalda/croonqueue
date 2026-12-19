@@ -3870,20 +3870,30 @@ select.input option {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 0.5rem 0.6rem;
-	flex-wrap: wrap;
+	gap: 0.5rem;
+	flex-wrap: nowrap;
 }
 
-.now-card-head .now-card-title {
-	gap: 0.4rem;
-	flex-wrap: wrap;
+.now-card-head > .eyebrow {
+	flex: 0 0 auto;
 }
 
 .now-card-head .now-card-status {
+	flex: 1 1 auto;
+	min-width: 0;
 	justify-content: flex-end;
 	gap: 0.4rem;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	margin-left: auto;
+}
+
+.now-card-head .now-card-status .singer-pill {
+	flex: 0 1 auto;
+	min-width: 0;
+}
+
+.now-card-head .now-card-status > .pill:not(.singer-pill) {
+	flex: 0 0 auto;
 }
 
 .now-card > .row.spread > .row {

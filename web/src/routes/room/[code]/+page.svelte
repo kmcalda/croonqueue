@@ -396,11 +396,9 @@
 		<div class="card now-card">
 			{#if room.now_playing}
 				<div class="now-card-head">
-					<div class="row-wrap now-card-title">
-						<span class="eyebrow">Now playing</span>
-						<SingerPill name={room.now_playing.added_by} />
-					</div>
+					<span class="eyebrow">Now playing</span>
 					<div class="row now-card-status">
+						<SingerPill name={room.now_playing.added_by} />
 						{#if room.phase === 'INTRO' || room.phase === 'NEXT'}
 							<span class="pill pink">Starts in {room.countdown_seconds}s</span>
 						{:else if room.phase === 'SCORE'}
