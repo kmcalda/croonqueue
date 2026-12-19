@@ -1,10 +1,19 @@
 package com.croonqueue.tv.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -17,9 +26,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -106,41 +120,70 @@ fun TvButton(
     enabled: Boolean = true,
     primary: Boolean = true,
     danger: Boolean = false,
+    iconRes: Int? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(14.dp)
-    val container = when {
-        danger -> TvDanger
-        primary -> TvPrimary
-        else -> TvSurfaceRaised
+    val scale by animateFloatAsState(
+        targetValue = if (focused && enabled) 1.03f else 1f,
+        animationSpec = tween(durationMillis = 140),
+        label = "tv-button-scale",
+    )
+    val background = when {
+        !enabled -> Brush.horizontalGradient(listOf(Color(0xFF4B3D63), Color(0xFF3D3152)))
+        danger -> Brush.horizontalGradient(listOf(Color(0xFFE5484D), Color(0xFFB91C1C)))
+        primary -> Brush.horizontalGradient(listOf(Color(0xFFFF4FA3), TvPrimary))
+        else -> Brush.horizontalGradient(listOf(Color(0xFF34234F), Color(0xFF26193D)))
     }
     Button(
         onClick = onClick,
         enabled = enabled,
         shape = shape,
-        modifier = modifier
-            .onFocusChanged { focused = it.isFocused }
-            .then(
-                if (focused) {
-                    Modifier.border(BorderStroke(2.dp, Color.White), shape)
-                } else {
-                    Modifier
-                },
-            ),
+        contentPadding = PaddingValues(0.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = container,
+            containerColor = Color.Transparent,
             contentColor = Color.White,
-            disabledContainerColor = container.copy(alpha = 0.45f),
+            disabledContainerColor = Color.Transparent,
             disabledContentColor = Color.White.copy(alpha = 0.55f),
         ),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+        modifier = modifier
+            .height(44.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (enabled) 1f else 0.7f
+            }
+            .background(background, shape)
+            .onFocusChanged { focused = it.isFocused }
+            .border(
+                BorderStroke(
+                    width = if (focused && enabled) 2.dp else 1.dp,
+                    color = if (focused && enabled) Color.White else Color.White.copy(alpha = 0.22f),
+                ),
+                shape,
+            ),
     ) {
-        Text(
-            text = text,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (iconRes != null) {
+                Image(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(Color.White),
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(7.dp))
+            }
+            Text(
+                text = text,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
     }
 }
 

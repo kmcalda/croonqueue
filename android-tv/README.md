@@ -32,8 +32,9 @@ guest controls remain on the web/mobile app.
   with the full CroonQueue logo lockup and breathing glow, feature chips,
   saved-session resume card, server info card, top-right settings icon (shows a
   “Change server” label on D-pad focus), blurred glass cards, D-pad auto-focused
-  primary actions, Render URL quick-fill, branded gradient loading spinner, and
-  Back navigation when changing servers.
+  primary actions, a conditional “Reset to hosted server” action when the URL
+  differs from the default, branded gradient loading spinner, and Back
+  navigation when changing servers.
 - Branded Plus Jakarta Sans typography (`res/font/plus_jakarta_sans_*.ttf`,
   SIL OFL license in `licenses/OFL-PlusJakartaSans.txt`) applied through the
   Compose theme, matching the web app, with a branded launch window.

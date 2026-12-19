@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -70,7 +71,13 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -160,6 +167,9 @@ internal fun LandingSetupScreen(
 ) {
     var url by remember(ui.serverUrl) { mutableStateOf(ui.serverUrl) }
     val primaryFocus = remember { FocusRequester() }
+    val resetFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val isDefaultServer = url.trim().trimEnd('/').equals(DEFAULT_SERVER_URL, ignoreCase = true)
     LaunchedEffect(ui.busy, ui.canGoBackFromSetup) {
         if (!ui.busy) {
             requestFocusWhenReady(primaryFocus)
@@ -265,30 +275,57 @@ internal fun LandingSetupScreen(
                             focusedPlaceholderColor = LandingMuted.copy(alpha = 0.55f),
                             unfocusedPlaceholderColor = LandingMuted.copy(alpha = 0.55f),
                         ),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown &&
+                                    event.key == Key.DirectionDown
+                                ) {
+                                    if (!isDefaultServer) {
+                                        try {
+                                            resetFocus.requestFocus()
+                                        } catch (_: Exception) {
+                                            focusManager.moveFocus(FocusDirection.Down)
+                                        }
+                                    } else {
+                                        focusManager.moveFocus(FocusDirection.Down)
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
                     )
                     Spacer(Modifier.height(if (compact) 5.dp else 8.dp))
-                    Row(
+                    Text(
+                        text = "HTTP works for LAN servers · Render Free may take up to a minute to wake.",
+                        color = LandingMuted.copy(alpha = 0.85f),
+                        fontSize = if (compact) 10.sp else 11.sp,
+                        lineHeight = if (compact) 13.sp else 15.sp,
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "HTTP works for LAN servers · Render Free may take up to a minute to wake.",
-                            color = LandingMuted.copy(alpha = 0.85f),
-                            fontSize = if (compact) 10.sp else 11.sp,
-                            lineHeight = if (compact) 13.sp else 15.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        LandingButton(
-                            text = "Use Render URL",
-                            onClick = { url = DEFAULT_SERVER_URL },
-                            enabled = !ui.busy,
-                            primary = false,
-                            compact = true,
-                            dense = true,
-                        )
+                    )
+                    if (!isDefaultServer) {
+                        Spacer(Modifier.height(if (compact) 6.dp else 8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            LandingButton(
+                                text = "Reset to hosted server",
+                                onClick = {
+                                    url = DEFAULT_SERVER_URL
+                                    try {
+                                        primaryFocus.requestFocus()
+                                    } catch (_: Exception) {
+                                        // Save & Connect is always composed here; ignore transient focus errors.
+                                    }
+                                },
+                                enabled = !ui.busy,
+                                primary = false,
+                                compact = compact,
+                                modifier = Modifier.focusRequester(resetFocus),
+                            )
+                        }
                     }
                     if (ui.error != null) {
                         Spacer(Modifier.height(if (compact) 7.dp else 10.dp))

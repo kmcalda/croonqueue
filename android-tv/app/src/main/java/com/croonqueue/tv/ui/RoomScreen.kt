@@ -466,6 +466,11 @@ private fun CornerIconButton(
     active: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.08f else 1f,
+        animationSpec = tween(durationMillis = 140),
+        label = "room-corner-scale",
+    )
     val tint = if (active) Color(0xFFFDA4AF) else Color.White
     val background = if (active) {
         Brush.linearGradient(listOf(Color(0x33FB7185), Color(0x0DFB7185)))
@@ -476,6 +481,10 @@ private fun CornerIconButton(
         onClick = onClick,
         modifier = modifier
             .size(40.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .onFocusChanged { focused = it.isFocused }
             .background(background, CircleShape)
             .border(
@@ -762,6 +771,7 @@ private fun QueueReadyCard(
                 TvButton(
                     text = "Play queued songs",
                     onClick = onPlay,
+                    iconRes = R.drawable.ic_play,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
