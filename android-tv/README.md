@@ -23,6 +23,10 @@ guest controls remain on the web/mobile app.
   mute/room-options buttons, final-15s up-next panel).
 - Native vector icons and score sound assets copied from the web app
   (`res/drawable/ic_*.xml`, `res/raw/score_*.{mp3,wav}`).
+- Branded 640×360 xhdpi Android TV launcher banner
+  (`res/drawable-xhdpi/tv_banner.png`) with the full CroonQueue logo lockup
+  over an ambient pink/purple/cyan gradient; `app_icon.png` remains the app
+  icon.
 - Web-style scrolling marquee titles (speed/always/center-when-fits behavior)
   in the queue-ready list, countdown, score, playback topbar, and up-next panel.
 - Animated waiting-room ambient backdrop ported from the web: drifting aurora
