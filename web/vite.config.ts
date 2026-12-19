@@ -14,6 +14,12 @@ export default defineConfig({
 			})
 		})
 	],
+	build: {
+		// LG webOS TV browsers ship older Chromium engines (webOS 5/6/22+).
+		// Downlevel app syntax so the bundle parses on Chromium 61+ while
+		// legacy-polyfills.js backfills missing runtime APIs.
+		target: 'chrome61'
+	},
 	server: {
 		proxy: {
 			'/api': {

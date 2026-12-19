@@ -50,6 +50,10 @@
 <style>
 	.ambient-stage {
 		position: fixed;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		left: 0;
 		inset: 0;
 		z-index: 0;
 		overflow: hidden;
@@ -59,6 +63,10 @@
 	.ambient-stage::before {
 		content: '';
 		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		left: 0;
 		inset: 0;
 		background-image:
 			radial-gradient(circle at 14% 22%, rgba(255, 255, 255, 0.5) 1px, transparent 1.8px),
@@ -298,6 +306,10 @@
 
 	.ambient-vignette {
 		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		left: 0;
 		inset: 0;
 		background:
 			radial-gradient(120% 90% at 50% 45%, transparent 48%, rgba(4, 2, 9, 0.55) 100%),

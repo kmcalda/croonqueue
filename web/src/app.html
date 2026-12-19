@@ -5,6 +5,7 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 		<meta name="theme-color" content="#0c0718" />
 		<link rel="icon" href="%sveltekit.assets%/app-icon.png" />
+		<script src="%sveltekit.assets%/legacy-polyfills.js"></script>
 		<link
 			rel="preload"
 			href="%sveltekit.assets%/fonts/plus-jakarta-sans-latin-wght-normal-5.3.1.woff2"
@@ -15,6 +16,57 @@
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">
+		<div
+			id="legacy-fallback"
+			role="alert"
+			style="display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 9999; align-items: center; justify-content: center; padding: 24px; background: #0a0514; color: #f8f4ff; font-family: Arial, Helvetica, sans-serif; text-align: center;"
+		>
+			<div style="max-width: 560px; line-height: 1.5;">
+				<div style="font-size: 21px; font-weight: 700; margin-bottom: 12px;">
+					CroonQueue can't start on this TV browser
+				</div>
+				<p style="margin: 0 0 10px; color: #d8cff0; font-size: 15px;">
+					This browser is missing features the web app needs. Try updating your TV software, or open
+					CroonQueue in a newer browser on your phone, tablet, or laptop.
+				</p>
+				<p style="margin: 0; color: #d8cff0; font-size: 15px;">
+					You can also cast or mirror your phone or laptop to the TV, or connect one with an HDMI cable
+					for the big-screen view.
+				</p>
+			</div>
+		</div>
+		<noscript>
+			<div
+				style="position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 24px; background: #0a0514; color: #f8f4ff; font-family: Arial, Helvetica, sans-serif; text-align: center;"
+			>
+				<div style="max-width: 560px; line-height: 1.5;">
+					<strong>CroonQueue needs JavaScript enabled.</strong> Please enable JavaScript in this browser
+					or open CroonQueue on another device.
+				</div>
+			</div>
+		</noscript>
 		<div style="display: contents">%sveltekit.body%</div>
+		<script>
+			(function () {
+				var w = window;
+				var d = document;
+				function show() {
+					var el = d.getElementById('legacy-fallback');
+					if (!el || w.__croonqueueBooted) return;
+					el.style.display = 'flex';
+				}
+				w.__croonqueueShowLegacyFallback = show;
+				var supported =
+					'noModule' in d.createElement('script') &&
+					typeof w.Promise === 'function' &&
+					typeof w.fetch === 'function' &&
+					typeof w.WebSocket === 'function';
+				if (!supported) {
+					show();
+					return;
+				}
+				setTimeout(show, 5000);
+			})();
+		</script>
 	</body>
 </html>
