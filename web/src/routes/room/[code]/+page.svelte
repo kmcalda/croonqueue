@@ -394,9 +394,14 @@
 
 		<div class="card now-card">
 			{#if room.now_playing}
-				<div class="row spread">
-					<span class="eyebrow">Now playing</span>
-					<div class="row">
+				<div class="now-card-head">
+					<div class="row-wrap now-card-title">
+						<span class="eyebrow">Now playing</span>
+						{#if room.now_playing.added_by}
+							<span class="pill pink"><Icon name="mic" size={13} /> {room.now_playing.added_by}</span>
+						{/if}
+					</div>
+					<div class="row now-card-status">
 						<button
 							class="star-btn"
 							class:active={isFavorite(room.now_playing.video_id)}
@@ -435,7 +440,7 @@
 					<div class="grow">
 						<div class="now-title"><Marquee text={room.now_playing.title} speed={42} /></div>
 						<div class="meta muted small">
-							{room.now_playing.channel} · queued by {room.now_playing.added_by}
+							{room.now_playing.channel}
 						</div>
 					</div>
 				</div>

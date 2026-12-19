@@ -3866,6 +3866,26 @@ select.input option {
 	gap: 0.5rem;
 }
 
+.now-card-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem 0.6rem;
+	flex-wrap: wrap;
+}
+
+.now-card-head .now-card-title {
+	gap: 0.4rem;
+	flex-wrap: wrap;
+}
+
+.now-card-head .now-card-status {
+	justify-content: flex-end;
+	gap: 0.4rem;
+	flex-wrap: wrap;
+	margin-left: auto;
+}
+
 .now-card > .row.spread > .row {
 	justify-content: flex-end;
 	gap: 0.4rem;
@@ -4296,6 +4316,10 @@ select.input option {
 
 .legacy-layout .now-card > * + * {
 	margin-top: 0.9rem;
+}
+
+.legacy-layout .now-card-head > * + * {
+	margin-left: 0.6rem;
 }
 
 .legacy-layout .now-card .now-main > * + *,
