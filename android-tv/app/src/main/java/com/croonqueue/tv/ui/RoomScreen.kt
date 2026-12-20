@@ -797,6 +797,10 @@ private fun QueueReadyCard(
     onPlay: (() -> Unit)?,
 ) {
     val shape = RoundedCornerShape(if (compact) 18.dp else 24.dp)
+    val maxItems = if (compact) 2 else 4
+    val visibleTurns = remember(room.queue, room.rotation_turns, maxItems) {
+        buildVisibleQueueTurns(room.queue, room.rotation_turns, maxItems)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -841,73 +845,17 @@ private fun QueueReadyCard(
                     compact = compact,
                 )
             }
-            if (room.rotation_turns.isNotEmpty()) {
-                Spacer(Modifier.height(if (compact) 3.dp else 6.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    room.rotation_turns.take(if (compact) 3 else 5).forEachIndexed { index, turn ->
-                        if (index > 0) {
-                            Text("→", color = MutedText, fontSize = if (compact) 10.sp else 12.sp)
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = WaitingPurple.copy(alpha = 0.24f),
-                            border = BorderStroke(1.dp, WaitingPurple.copy(alpha = 0.45f)),
-                            modifier = Modifier.widthIn(max = if (compact) 86.dp else 150.dp),
-                        ) {
-                            Text(
-                                text = "${turn.singer} ×${turn.count}",
-                                color = Color.White,
-                                fontSize = if (compact) 9.sp else 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    if (room.rotation_turns.size > (if (compact) 3 else 5)) {
-                        Text(
-                            text = "+${room.rotation_turns.size - (if (compact) 3 else 5)}",
-                            color = MutedText,
-                            fontSize = if (compact) 9.sp else 11.sp,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(if (compact) 5.dp else 9.dp))
-            room.queue.take(if (compact) 2 else 4).forEach { item ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = if (compact) 2.dp else 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RemoteThumbnail(
-                        url = item.thumbnail_url,
-                        modifier = Modifier
-                            .width(if (compact) 42.dp else 64.dp)
-                            .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(6.dp)),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    MarqueeText(
-                        text = item.title,
-                        style = TextStyle(
-                            color = Color.White,
-                            fontSize = if (compact) 11.sp else 14.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        speed = 30,
-                        always = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-            if (room.queue.size > (if (compact) 2 else 4)) {
+            Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+            QueueTurnGroups(
+                turns = visibleTurns.turns,
+                compact = compact,
+                panel = false,
+                alwaysMarquee = true,
+            )
+            if (visibleTurns.hiddenCount > 0) {
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "+${room.queue.size - (if (compact) 2 else 4)} more in the queue",
+                    text = "+${visibleTurns.hiddenCount} more in the queue",
                     color = MutedText,
                     fontSize = if (compact) 10.sp else 12.sp,
                 )
@@ -921,6 +869,102 @@ private fun QueueReadyCard(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+    }
+}
+
+@Composable
+private fun QueueTurnGroups(
+    turns: List<QueueTurnGroup>,
+    compact: Boolean,
+    panel: Boolean,
+    alwaysMarquee: Boolean,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        turns.forEachIndexed { index, group ->
+            if (group.hasHeader) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (panel) 4.dp else 6.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = WaitingPurple.copy(alpha = if (panel) 0.22f else 0.24f),
+                        border = BorderStroke(1.dp, WaitingPurple.copy(alpha = 0.45f)),
+                        modifier = Modifier.widthIn(
+                            max = if (panel) (if (compact) 96.dp else 150.dp) else (if (compact) 112.dp else 190.dp),
+                        ),
+                    ) {
+                        Text(
+                            text = "${group.singer} ×${group.count}",
+                            color = Color.White,
+                            fontSize = if (panel) (if (compact) 8.sp else 10.sp) else (if (compact) 9.sp else 11.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(
+                                horizontal = if (panel) 6.dp else 8.dp,
+                                vertical = if (panel) 2.dp else 3.dp,
+                            ),
+                        )
+                    }
+                    Text(
+                        text = "Turn ${group.turnNumber}",
+                        color = MutedText.copy(alpha = 0.75f),
+                        fontSize = if (panel) (if (compact) 7.sp else 9.sp) else (if (compact) 8.sp else 10.sp),
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
+            }
+            group.items.forEach { item ->
+                QueueSongRow(
+                    item = item,
+                    compact = compact,
+                    panel = panel,
+                    alwaysMarquee = alwaysMarquee,
+                )
+            }
+            if (index < turns.lastIndex) {
+                Spacer(Modifier.height(if (compact) 3.dp else 6.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueSongRow(
+    item: QueueItem,
+    compact: Boolean,
+    panel: Boolean,
+    alwaysMarquee: Boolean,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = if (panel) (if (compact) 2.dp else 3.dp) else (if (compact) 2.dp else 4.dp)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RemoteThumbnail(
+            url = item.thumbnail_url,
+            modifier = Modifier
+                .width(if (panel) (if (compact) 38.dp else 54.dp) else (if (compact) 42.dp else 64.dp))
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(if (panel) 5.dp else 6.dp)),
+        )
+        Spacer(Modifier.width(if (panel) 6.dp else 8.dp))
+        MarqueeText(
+            text = item.title,
+            style = TextStyle(
+                color = Color.White,
+                fontSize = if (panel) (if (compact) 9.sp else 11.sp) else (if (compact) 11.sp else 14.sp),
+                fontWeight = FontWeight.Medium,
+            ),
+            speed = 30,
+            always = alwaysMarquee,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -2307,6 +2351,10 @@ private fun UpNextPanel(
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val maxItems = if (compact) 3 else 6
+    val visibleTurns = remember(room.queue, room.rotation_turns, maxItems) {
+        buildVisibleQueueTurns(room.queue, room.rotation_turns, maxItems)
+    }
     Surface(
         shape = RoundedCornerShape(if (compact) 16.dp else 22.dp),
         color = Color(0xFF0D0719).copy(alpha = 0.82f),
@@ -2335,57 +2383,16 @@ private fun UpNextPanel(
                     )
                 }
                 Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-                if (room.rotation_turns.isNotEmpty()) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        room.rotation_turns.take(if (compact) 2 else 4).forEachIndexed { index, turn ->
-                            if (index > 0) {
-                                Text("→", color = MutedText, fontSize = if (compact) 8.sp else 10.sp)
-                            }
-                            Text(
-                                text = "${turn.singer} ×${turn.count}",
-                                color = Color.White,
-                                fontSize = if (compact) 8.sp else 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-                }
-                room.queue.take(if (compact) 3 else 6).forEach { item ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = if (compact) 2.dp else 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RemoteThumbnail(
-                            url = item.thumbnail_url,
-                            modifier = Modifier
-                                .width(if (compact) 38.dp else 54.dp)
-                                .aspectRatio(16f / 9f)
-                                .clip(RoundedCornerShape(5.dp)),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        MarqueeText(
-                            text = item.title,
-                            style = TextStyle(
-                                color = Color.White,
-                                fontSize = if (compact) 9.sp else 11.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            speed = 30,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                val shown = if (compact) 3 else 6
-                if (room.queue.size > shown) {
+                QueueTurnGroups(
+                    turns = visibleTurns.turns,
+                    compact = compact,
+                    panel = true,
+                    alwaysMarquee = false,
+                )
+                if (visibleTurns.hiddenCount > 0) {
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "+${room.queue.size - shown} more in the queue",
+                        text = "+${visibleTurns.hiddenCount} more in the queue",
                         color = MutedText,
                         fontSize = if (compact) 8.sp else 10.sp,
                     )
