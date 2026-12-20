@@ -6,6 +6,7 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Marquee from '#lib/components/Marquee.svelte';
+	import RoomQrDialog from '#lib/components/RoomQrDialog.svelte';
 	import SearchPanel from '#lib/components/SearchPanel.svelte';
 	import SingerPill from '#lib/components/SingerPill.svelte';
 	import {
@@ -33,6 +34,7 @@
 	let favorites = $state<FavoriteSong[]>([]);
 	let addingFavoriteId = $state<string | null>(null);
 	let confirmOpen = $state(false);
+	let shareOpen = $state(false);
 	let pendingConfirm = $state<{
 		title: string;
 		message: string;
@@ -91,6 +93,29 @@
 			return `You're up after ${room.guest_songs_ahead} song${room.guest_songs_ahead === 1 ? '' : 's'}`;
 		}
 		return '';
+	});
+
+	const queueTurns = $derived.by(() => {
+		const queue = room?.queue ?? [];
+		if (!queue.length) return [];
+		const turns = room?.rotation_turns?.length
+			? room.rotation_turns
+			: [{ singer: '', count: queue.length, song_ids: queue.map((item) => item.id) }];
+		const indexById = new Map(queue.map((item, index) => [item.id, index]));
+		const result: {
+			singer: string;
+			count: number;
+			items: { item: (typeof queue)[number]; index: number }[];
+		}[] = [];
+		for (const turn of turns) {
+			const items: { item: (typeof queue)[number]; index: number }[] = [];
+			for (const songId of turn.song_ids) {
+				const index = indexById.get(songId);
+				if (index !== undefined) items.push({ item: queue[index], index });
+			}
+			if (items.length) result.push({ singer: turn.singer, count: turn.count, items });
+		}
+		return result;
 	});
 
 	onMount(() => {
@@ -352,8 +377,21 @@
 				<Icon name={copied ? 'check' : 'copy'} size={13} />
 				{#if copied}Copied!{:else}{code}{/if}
 			</button>
-			<button class="btn btn-ghost btn-small icon-label" onclick={leave}>
-				<Icon name="logout" size={15} /> Leave
+			<button
+				class="btn btn-ghost btn-small icon-btn guest-qr-btn"
+				onclick={() => (shareOpen = true)}
+				aria-label="Share room QR code"
+				title="Share room / QR code"
+			>
+				<Icon name="qr" size={16} />
+			</button>
+			<button
+				class="btn btn-ghost btn-small icon-label guest-leave-btn"
+				onclick={leave}
+				aria-label="Leave room"
+				title="Leave room"
+			>
+				<Icon name="logout" size={15} /> <span class="leave-label">Leave</span>
 			</button>
 		</div>
 	</header>
@@ -478,64 +516,63 @@
 							</button>
 						</div>
 					{:else}
-						{#if room.rotation_turns?.length}
-							<div class="turn-strip">
-								{#each room.rotation_turns.slice(0, 6) as turn, turnIndex (turnIndex)}
-									{#if turnIndex > 0}<span class="turn-arrow">→</span>{/if}
+						<div>
+							{#each queueTurns as turn, turnIndex (turnIndex)}
+								<div class="turn-head">
 									<span class="turn-chip">
 										{turn.singer}
 										<span class="turn-count">×{turn.count}</span>
 									</span>
-								{/each}
-								{#if room.rotation_turns.length > 6}
-									<span class="tiny muted">+{room.rotation_turns.length - 6} turns</span>
-								{/if}
-							</div>
-						{/if}
-						<div>
-							{#each room.queue as item, index (item.id)}
-								<div class="queue-item" class:own-song={item.can_remove}>
-									<span class="queue-index">{index + 1}</span>
-									<img
-										class="thumbnail"
-										src={item.thumbnail_url}
-										alt=""
-										loading="lazy"
-										onerror={(event) => {
-											(event.currentTarget as HTMLImageElement).style.visibility = 'hidden';
-										}}
-									/>
-									<div class="grow">
-										<div class="title"><Marquee text={item.title} speed={32} /></div>
-										<div class="meta">
-											{item.channel} · by {item.added_by}
-											{#if item.can_remove} · your song{/if}
+									<span class="tiny muted">Turn {turnIndex + 1}</span>
+								</div>
+								{#each turn.items as entry (entry.item.id)}
+									<div class="queue-item" class:own-song={entry.item.can_remove}>
+										<span class="queue-index">{entry.index + 1}</span>
+										<img
+											class="thumbnail"
+											src={entry.item.thumbnail_url}
+											alt=""
+											loading="lazy"
+											onerror={(event) => {
+												(event.currentTarget as HTMLImageElement).style.visibility = 'hidden';
+											}}
+										/>
+										<div class="grow">
+											<div class="title"><Marquee text={entry.item.title} speed={32} /></div>
+											<div class="meta">
+												{entry.item.channel} · by {entry.item.added_by}
+												{#if entry.item.can_remove} · your song{/if}
+											</div>
+										</div>
+										<div class="queue-actions">
+											<button
+												class="star-btn"
+												class:active={isFavorite(entry.item.video_id)}
+												onclick={() => toggleFavorite(entry.item)}
+												aria-label={isFavorite(entry.item.video_id)
+													? 'Remove from favorites'
+													: 'Save to favorites'}
+											>
+												<Icon
+													name="star"
+													size={15}
+													filled={isFavorite(entry.item.video_id)}
+												/>
+											</button>
+											{#if entry.item.can_remove}
+												<button
+													class="icon-btn btn btn-ghost btn-small"
+													onclick={() => removeSong(entry.item.id)}
+													disabled={busy}
+													title="Remove your song"
+													aria-label="Remove your song"
+												>
+													<Icon name="x" size={15} />
+												</button>
+											{/if}
 										</div>
 									</div>
-									<div class="queue-actions">
-										<button
-											class="star-btn"
-											class:active={isFavorite(item.video_id)}
-											onclick={() => toggleFavorite(item)}
-											aria-label={isFavorite(item.video_id)
-												? 'Remove from favorites'
-												: 'Save to favorites'}
-										>
-											<Icon name="star" size={15} filled={isFavorite(item.video_id)} />
-										</button>
-										{#if item.can_remove}
-											<button
-												class="icon-btn btn btn-ghost btn-small"
-												onclick={() => removeSong(item.id)}
-												disabled={busy}
-												title="Remove your song"
-												aria-label="Remove your song"
-											>
-												<Icon name="x" size={15} />
-											</button>
-										{/if}
-									</div>
-								</div>
+								{/each}
 							{/each}
 						</div>
 					{/if}
@@ -648,6 +685,8 @@
 		oncancel={() => (pendingConfirm = null)}
 	/>
 
+	<RoomQrDialog bind:open={shareOpen} {code} {room} />
+
 	<nav class="bottom-nav" aria-label="Guest navigation">
 		<button
 			class:active={tab === 'home'}
@@ -678,7 +717,12 @@
 		display: flex;
 		flex-direction: column;
 		min-width: 0;
+		overflow: hidden;
 		line-height: 1.1;
+	}
+
+	.guest-brand-text > span:first-child {
+		white-space: nowrap;
 	}
 
 	.guest-name {
@@ -729,6 +773,12 @@
 		font-size: 0.98rem;
 		font-weight: 800;
 		letter-spacing: -0.015em;
+	}
+
+	@media (max-width: 380px) {
+		.guest-brand-text > span:first-child {
+			font-size: 0.92rem;
+		}
 	}
 
 	.guest-name {

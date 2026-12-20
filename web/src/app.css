@@ -3815,6 +3815,62 @@ select.input option {
 	color: var(--muted);
 }
 
+.guest-header .guest-qr-btn,
+.guest-header .guest-leave-btn {
+	width: 2.35rem;
+	height: 2.35rem;
+	min-height: 2.35rem;
+	padding: 0;
+	justify-content: center;
+	border-radius: 999px;
+}
+
+@media (max-width: 440px) {
+	.guest-header .guest-leave-btn {
+		width: 2.35rem;
+		height: 2.35rem;
+		min-height: 2.35rem;
+		padding: 0;
+		justify-content: center;
+	}
+
+	.guest-header .guest-leave-btn .leave-label {
+		display: none;
+	}
+}
+
+@media (max-width: 380px) {
+	.guest-header {
+		gap: 0.35rem;
+	}
+
+	.guest-header .brand {
+		gap: 0.42rem;
+	}
+
+	.guest-header .brand img {
+		width: 2rem;
+		height: 2rem;
+	}
+
+	.guest-header .row {
+		gap: 0.28rem;
+	}
+
+	.guest-header .room-code-chip {
+		padding: 0.32rem 0.5rem;
+		font-size: 0.7rem;
+		letter-spacing: 0.08em;
+	}
+
+	.guest-header .btn.guest-qr-btn,
+	.guest-header .btn.guest-leave-btn {
+		width: 2.2rem;
+		height: 2.2rem;
+		min-height: 2.2rem;
+	}
+}
+
 .connection-banner {
 	display: flex;
 	align-items: center;
@@ -3962,18 +4018,6 @@ select.input option {
 
 .tab-content > .card > .card-title {
 	margin-bottom: 0.65rem;
-}
-
-.tab-content .turn-strip {
-	flex-wrap: nowrap;
-	overflow-x: auto;
-	margin-bottom: 0.55rem;
-	padding-bottom: 0.15rem;
-	scrollbar-width: none;
-}
-
-.tab-content .turn-strip::-webkit-scrollbar {
-	display: none;
 }
 
 .guest-shell .queue-item {
@@ -4131,15 +4175,18 @@ select.input option {
 	border-radius: 999px;
 }
 
-.host-shell .turn-head {
+.host-shell .turn-head,
+.guest-shell .turn-head {
 	padding: 0.6rem 0 0.2rem;
 }
 
-.host-shell .turn-head:first-child {
+.host-shell .turn-head:first-child,
+.guest-shell .turn-head:first-child {
 	padding-top: 0.25rem;
 }
 
-.host-shell .turn-chip {
+.host-shell .turn-chip,
+.guest-shell .turn-chip {
 	padding: 0.22rem 0.62rem;
 	background: rgba(49, 217, 245, 0.08);
 	border-color: rgba(49, 217, 245, 0.2);
@@ -4330,6 +4377,14 @@ select.input option {
 
 .legacy-layout .now-card-head > * + * {
 	margin-left: 0.6rem;
+}
+
+.legacy-layout .turn-head > * + * {
+	margin-left: 0.5rem;
+}
+
+.legacy-layout .turn-chip > * + * {
+	margin-left: 0.28rem;
 }
 
 .legacy-layout .now-card .now-main > * + *,
