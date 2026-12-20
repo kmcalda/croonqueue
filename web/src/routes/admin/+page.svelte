@@ -28,6 +28,7 @@
 	let copiedCode = $state(false);
 	let copiedPin = $state(false);
 	let copiedLink = $state(false);
+	let copiedHostLink = $state(false);
 	let confirmOpen = $state(false);
 	let pendingConfirm = $state<{
 		title: string;
@@ -438,6 +439,14 @@
 		}
 	}
 
+	async function copyHostLink() {
+		if (!activeDetail) return;
+		if (await copyText(activeDetail.host_url)) {
+			copiedHostLink = true;
+			setTimeout(() => (copiedHostLink = false), 1500);
+		}
+	}
+
 	function showToast(message: string) {
 		toast = message;
 		if (toastTimer) clearTimeout(toastTimer);
@@ -656,6 +665,16 @@
 							<div class="small muted">Scan to open the host panel.</div>
 							<div class="tiny muted">Includes the current host PIN.</div>
 						</div>
+					</div>
+					<div class="admin-host-link">
+						<div class="row spread">
+							<span class="small muted row"><Icon name="lock" size={14} /> Host link</span>
+							<button type="button" class="btn btn-ghost btn-small icon-label" onclick={copyHostLink}>
+								<Icon name={copiedHostLink ? 'check' : 'copy'} size={13} />
+								{copiedHostLink ? 'Copied!' : 'Copy link'}
+							</button>
+						</div>
+						<div class="tiny muted break-all">{activeDetail.host_url}</div>
 					</div>
 				</section>
 			{/if}
@@ -1022,6 +1041,16 @@
 								<div class="small muted">Scan to open the host panel.</div>
 								<div class="tiny muted">Includes the current host PIN.</div>
 							</div>
+						</div>
+						<div class="admin-host-link">
+							<div class="row spread">
+								<span class="small muted row"><Icon name="lock" size={14} /> Host link</span>
+								<button type="button" class="btn btn-ghost btn-small icon-label" onclick={copyHostLink}>
+									<Icon name={copiedHostLink ? 'check' : 'copy'} size={13} />
+									{copiedHostLink ? 'Copied!' : 'Copy link'}
+								</button>
+							</div>
+							<div class="tiny muted break-all">{activeDetail.host_url}</div>
 						</div>
 					</section>
 					{:else if roomTab === 'queue'}
@@ -1552,6 +1581,14 @@
 		gap: 0.5rem;
 		min-width: 0;
 		text-align: center;
+	}
+
+	.admin-host-link {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		padding-top: 0.65rem;
+		border-top: 1px solid rgba(255, 255, 255, 0.08);
 	}
 
 	.admin-list {

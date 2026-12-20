@@ -872,6 +872,7 @@ def create_app(
             created_at=room.created_at,
             host_pin=room.host_pin,
             join_url=_join_url(request, room.code),
+            host_url=_host_invite_url(request, room.code, room.host_pin),
             connected=bool(clients),
             tv_connected=counts.tv > 0,
             host_connected=counts.host > 0,

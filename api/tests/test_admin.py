@@ -121,6 +121,7 @@ def test_admin_overview_room_detail_and_actions(admin_client: TestClient, monkey
     detail_body = detail.json()
     assert detail_body["host_pin"] == pin
     assert detail_body["join_url"].endswith(f"/join/{code}")
+    assert detail_body["host_url"].endswith(f"/host/{code}#pin={pin}")
     assert joined["room"]["guest_name"] == "Alice"
     assert len(detail_body["guests"]) == 1
     guest = detail_body["guests"][0]
@@ -189,6 +190,8 @@ def test_admin_host_invite_qr(admin_client: TestClient, monkeypatch):
     kicked = client.delete(f"/api/admin/rooms/{code}/host")
     assert kicked.status_code == 200
     assert kicked.json()["host_pin"] != created["host_pin"]
+    rotated_detail = client.get(f"/api/admin/rooms/{code}").json()
+    assert rotated_detail["host_url"].endswith(f"/host/{code}#pin={rotated_detail['host_pin']}")
     rotated = client.get(f"/api/admin/rooms/{code}/host-qr.svg")
     assert rotated.status_code == 200
     assert rotated.content != qr.content

@@ -274,6 +274,7 @@ export interface AdminRoomDetail {
 	created_at: number;
 	host_pin: string;
 	join_url: string;
+	host_url: string;
 	connected: boolean;
 	tv_connected: boolean;
 	host_connected: boolean;

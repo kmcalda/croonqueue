@@ -243,6 +243,7 @@ class AdminRoomDetail(BaseModel):
     created_at: float
     host_pin: str
     join_url: str
+    host_url: str
     connected: bool = False
     tv_connected: bool = False
     host_connected: bool = False
