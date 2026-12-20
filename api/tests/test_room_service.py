@@ -158,17 +158,17 @@ def test_shuffle_override_is_one_time():
 def test_guest_quota_counts_playing_song_and_unknown_video():
     service, _ = make_service()
     room = service.create_room()
+    assert room.settings.guest_song_limit == 10
     a = join(service, room, "A")
-    # The first song moves straight to now_playing, so 1 playing + 3 queued
-    # reaches the 4-song active limit.
+    # The first song moves straight to now_playing, so 1 playing + 9 queued
+    # reaches the 10-song active limit.
     for i in range(DEFAULT_SONGS_PER_GUEST):
         search_and_add(service, room, a, f"q{i}")
     assert room.now_playing is not None
     assert room.now_playing.owner_guest_id == a.id
     assert len(room.queue) == DEFAULT_SONGS_PER_GUEST - 1
     with pytest.raises(RoomError) as exc:
-        page = asyncio.run(service.guest_search(room, a, "q9", None))
-        service.add_song(room, a, page.results[0].video_id)
+        service.add_song(room, a, room.now_playing.video_id)
     assert exc.value.code == 409
     assert exc.value.message == "You've reached your song limit."
 

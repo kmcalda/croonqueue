@@ -146,6 +146,10 @@
 		<circle cx="6" cy="12" r="3" />
 		<circle cx="18" cy="19" r="3" />
 		<path d="m8.6 10.7 6.8-4.4M8.6 13.3l6.8 4.4" />
+	{:else if name === 'download'}
+		<path d="M12 3v12" />
+		<path d="m7 10 5 5 5-5" />
+		<path d="M4 20h16" />
 	{:else}
 		<circle cx="12" cy="12" r="9" />
 	{/if}

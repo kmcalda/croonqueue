@@ -50,6 +50,10 @@
 		cancelLabel: string;
 		action: () => void | Promise<void>;
 	}
+	interface BeforeInstallPromptEvent extends Event {
+		prompt: () => Promise<void>;
+		userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform?: string }>;
+	}
 
 	let code = $state('');
 	let creating = $state(false);
@@ -62,6 +66,54 @@
 	let sessionBusy = $state(false);
 	let confirmOpen = $state(false);
 	let pendingConfirm = $state<PendingConfirm | null>(null);
+	let installPrompt = $state<BeforeInstallPromptEvent | null>(null);
+	let standalone = $state(false);
+
+	onMount(() => {
+		const syncPrompt = () => {
+			const win = window as unknown as {
+				__croonqueueInstallPrompt?: BeforeInstallPromptEvent | null;
+			};
+			installPrompt = win.__croonqueueInstallPrompt ?? null;
+		};
+		const standaloneQuery = window.matchMedia('(display-mode: standalone)');
+		const syncStandalone = () => {
+			const nav = navigator as Navigator & { standalone?: boolean };
+			standalone = standaloneQuery.matches || nav.standalone === true;
+		};
+		const onDisplayChange = () => {
+			syncStandalone();
+			syncPrompt();
+		};
+		syncStandalone();
+		syncPrompt();
+		window.addEventListener('croonqueue-install-available', syncPrompt);
+		if (typeof standaloneQuery.addEventListener === 'function') {
+			standaloneQuery.addEventListener('change', onDisplayChange);
+		} else if (typeof standaloneQuery.addListener === 'function') {
+			standaloneQuery.addListener(onDisplayChange);
+		}
+		return () => {
+			window.removeEventListener('croonqueue-install-available', syncPrompt);
+			if (typeof standaloneQuery.removeEventListener === 'function') {
+				standaloneQuery.removeEventListener('change', onDisplayChange);
+			} else if (typeof standaloneQuery.removeListener === 'function') {
+				standaloneQuery.removeListener(onDisplayChange);
+			}
+		};
+	});
+
+	async function installApp() {
+		if (!installPrompt) return;
+		const prompt = installPrompt;
+		installPrompt = null;
+		try {
+			await prompt.prompt();
+			await prompt.userChoice;
+		} catch {
+			// The browser can reject if the install prompt is no longer valid.
+		}
+	}
 
 	onMount(() => {
 		const onKeydown = (event: KeyboardEvent) => {
@@ -512,7 +564,12 @@
 	</div>
 
 	<div class="landing-footer tiny muted">
-		No app install · Works on phones, tablets, laptops &amp; TV browsers
+		{#if installPrompt && !standalone}
+			<button class="btn btn-small btn-ghost icon-label" onclick={installApp}>
+				<Icon name="download" size={14} /> Install app
+			</button>
+		{/if}
+		<span>Install optional · Works on phones, tablets, laptops &amp; TV browsers</span>
 	</div>
 
 	<ConfirmDialog

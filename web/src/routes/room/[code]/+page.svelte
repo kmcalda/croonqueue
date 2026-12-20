@@ -507,6 +507,14 @@
 						<span class="row"><Icon name="music" size={16} /> Up next</span>
 						<span class="pill">{room.queue.length} queued</span>
 					</div>
+					<div class="row-wrap queue-rules-summary">
+						{#if room.settings.first_come_first_served}
+							<span class="pill cyan">First come, first served</span>
+						{:else}
+							<span class="pill">{room.settings.guest_song_limit ?? 10} per guest</span>
+							<span class="pill">{room.settings.songs_per_turn ?? 2} per turn</span>
+						{/if}
+					</div>
 					{#if room.queue.length === 0}
 						<div class="empty">
 							<div class="empty-icon"><Icon name="sparkles" size={24} /></div>

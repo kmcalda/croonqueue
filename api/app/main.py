@@ -1195,7 +1195,13 @@ def create_app(
                     headers = {"Cache-Control": "public, max-age=31536000, immutable"}
                 else:
                     headers = {"Cache-Control": "no-cache"}
-                media_type = "font/woff2" if candidate.suffix.lower() == ".woff2" else None
+                suffix = candidate.suffix.lower()
+                if suffix == ".woff2":
+                    media_type = "font/woff2"
+                elif suffix == ".webmanifest":
+                    media_type = "application/manifest+json"
+                else:
+                    media_type = None
                 return FileResponse(candidate, headers=headers, media_type=media_type)
             if full_path.startswith("_app/") or (
                 full_path and "." in Path(full_path).name

@@ -2,7 +2,7 @@
 
 A browser-based karaoke party: open it on a TV/laptop to create a room and play YouTube karaoke videos, while guests scan a QR code and use their phones to search, queue, and favorite songs. A PIN-gated host panel runs the party from another phone or laptop.
 
-No app install, no accounts — just a browser on the same network (or the deployed URL).
+No app install required, no accounts — just a browser on the same network (or the deployed URL). CroonQueue is also installable as a PWA for home-screen launch and an offline app shell.
 
 <p align="center">
   <img src="docs/screenshots/landing.jpg" alt="CroonQueue landing page" width="820" />
@@ -52,7 +52,7 @@ No app install, no accounts — just a browser on the same network (or the deplo
 ## Features
 
 - **TV room** — create a room with room code, join QR/link, host PIN, ambient desktop background, waiting-screen fullscreen toggle.
-- **Guest remote** — join/leave, display name shown in the header, Home / Search / Favorites tabs, **Karaoke / Lyrics / Official MV** search modes, YouTube autocomplete suggestions, genre pills, recent searches, skeleton loading, infinite scroll, favorites saved locally (re-added in their saved search mode), per-owner duplicate prevention, configurable active-song quota per guest (default 4 including the song currently playing; unlimited in First come, first served mode), and Playing/Queued status on search and favorite buttons.
+- **Guest remote** — join/leave, display name shown in the header, Home / Search / Favorites tabs, **Karaoke / Lyrics / Official MV** search modes, YouTube autocomplete suggestions, genre pills, recent searches, skeleton loading, infinite scroll, favorites saved locally (re-added in their saved search mode), per-owner duplicate prevention, configurable active-song quota per guest (default 10 including the song currently playing; unlimited in First come, first served mode), and Playing/Queued status on search and favorite buttons.
 - **Rotation queue** — each singer gets a turn (up to 2 songs per turn, configurable); host-added songs get their own turn; one-time host shuffle; upcoming rotation turns are summarized on the TV waiting/up-next screens and in the host and guest queues.
 - **Host panel** — Home / Search / Guests tabs (header **Leave** confirmation signs out the host panel, frees the host slot, and keeps the room/TV/guests active):
   - Home: now playing with requester, play/pause, start now, skip, stop, Mute TV/Unmute TV (synced with the TV mute state), pause/resume countdown, shuffle/clear queue, grouped upcoming turns, Recently played history with Re-queue, TV QR/lock joins/Prefer ad-free toggles, TV connection status, End room.
@@ -63,6 +63,7 @@ No app install, no accounts — just a browser on the same network (or the deplo
 - **Native Android TV app (`android-tv/`)** — TV-only Kotlin/Compose player with configurable CroonQueue server URL, room QR/host PIN, WebSocket sync, and on-device YouTube stream playback via InnerTubeX + Media3/ExoPlayer. See [`android-tv/README.md`](android-tv/README.md).
 - **Super-admin panel (`/admin`)** — GitHub OAuth login restricted to the configured account (`kmcalda`). Shows live active rooms, guests, connection/session counts, host PIN/join link, host invite QR (opens the host panel directly using the current PIN), now playing, queue, and history, plus admin overrides (play/pause/skip/stop/mute/clear queue), kick guest, Kick host (disconnects the host panel and rotates the host PIN), and end room. All `/api/admin/*` endpoints are cookie-gated; OAuth settings come from `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, `SUPER_ADMIN_SESSION_SECRET`, optional `SUPER_ADMIN_GITHUB_LOGIN` (default `kmcalda`) and `SUPER_ADMIN_GITHUB_ID`.
 - **Accessible modern UI** — self-hosted Plus Jakarta Sans, reduced-motion support, native confirm dialogs, responsive mobile/tablet/TV layouts, F-key fullscreen toggle on the home and TV pages, and no framework-heavy client bundle.
+- **Installable PWA** — web app manifest with regular and maskable icons plus a production service worker (skipped on `/tv/*`): network-first pages with a cached app-shell fallback, cache-first hashed `/_app/immutable/*` and font assets, network-only `/api/*`, `/ws/*`, and media streams, and an optional landing-page **Install app** button when the browser offers installation.
 
 ## Quick start
 

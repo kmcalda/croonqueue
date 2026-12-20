@@ -13,6 +13,10 @@ from app.search import FakeSearchProvider
 def client(tmp_path):
     (tmp_path / "index.html").write_text("<html>SPA</html>", encoding="utf-8")
     (tmp_path / "200.html").write_text("<html>SPA</html>", encoding="utf-8")
+    (tmp_path / "manifest.webmanifest").write_text("{}", encoding="utf-8")
+    (tmp_path / "service-worker.js").write_text(
+        "self.addEventListener('fetch', function () {});", encoding="utf-8"
+    )
     app_dir = tmp_path / "_app"
     app_dir.mkdir()
     (app_dir / "app.js").write_text("console.log('ok')", encoding="utf-8")
@@ -475,6 +479,14 @@ def test_unknown_room_and_static_fallback(client: TestClient):
     assert font.status_code == 200
     assert font.headers["content-type"] == "font/woff2"
     assert font.headers["cache-control"] == "public, max-age=31536000, immutable"
+    manifest = client.get("/manifest.webmanifest")
+    assert manifest.status_code == 200
+    assert manifest.headers["content-type"].startswith("application/manifest+json")
+    assert manifest.headers["cache-control"] == "no-cache"
+    worker = client.get("/service-worker.js")
+    assert worker.status_code == 200
+    assert "javascript" in worker.headers["content-type"]
+    assert worker.headers["cache-control"] == "no-cache"
     assert client.get("/_app/missing.js").status_code == 404
     assert client.get("/api/not-a-route").status_code == 404
 

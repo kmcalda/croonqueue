@@ -5,7 +5,7 @@
     "type":  "module",
     "scripts":  {
                     "dev":  "vite dev",
-                    "build":  "vite build",
+                    "build":  "vite build && node scripts/generate-service-worker.mjs",
                     "preview":  "vite preview",
                     "check":  "svelte-kit sync \u0026\u0026 svelte-check --tsconfig ./tsconfig.json"
                 },

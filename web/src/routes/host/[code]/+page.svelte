@@ -367,7 +367,7 @@
 	async function onSongLimitChange(event: Event) {
 		const select = event.currentTarget as HTMLSelectElement;
 		await runCommand({ command: 'set_song_limit', guest_song_limit: Number(select.value) });
-		select.value = String(room?.settings.guest_song_limit ?? 4);
+		select.value = String(room?.settings.guest_song_limit ?? 10);
 	}
 
 	async function onSongsPerTurnChange(event: Event) {
@@ -1157,7 +1157,7 @@
 								<select
 									id="host-guest-limit"
 									class="input queue-rule-select"
-									value={String(room?.settings.guest_song_limit ?? 4)}
+									value={String(room?.settings.guest_song_limit ?? 10)}
 									onchange={onSongLimitChange}
 									disabled={busy}
 								>

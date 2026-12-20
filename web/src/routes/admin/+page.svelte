@@ -829,9 +829,12 @@
 					</section>
 
 					<div class="row-wrap">
-						<span class="pill">{activeDetail.room.settings.guest_song_limit ?? 4} per guest</span>
-						<span class="pill">{activeDetail.room.settings.songs_per_turn ?? 2} per turn</span>
-						{#if activeDetail.room.settings.first_come_first_served}<span class="pill cyan">First come, first served</span>{/if}
+						{#if activeDetail.room.settings.first_come_first_served}
+							<span class="pill cyan">First come, first served</span>
+						{:else}
+							<span class="pill">{activeDetail.room.settings.guest_song_limit ?? 10} per guest</span>
+							<span class="pill">{activeDetail.room.settings.songs_per_turn ?? 2} per turn</span>
+						{/if}
 						{#if activeDetail.room.settings.ad_free}<span class="pill cyan">Prefer ad-free</span>{/if}
 						{#if activeDetail.room.settings.joins_locked}<span class="pill red">Joins locked</span>{/if}
 						<span class="pill">{activeDetail.room.settings.qr_visible ? 'TV QR shown' : 'TV QR hidden'}</span>
