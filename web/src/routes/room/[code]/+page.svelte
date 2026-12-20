@@ -227,8 +227,8 @@
 	function leave() {
 		askConfirm(
 			'Leave this room?',
-			'Leave this room and free your guest slot?',
-			'Leave',
+			`You'll leave the guest list and return home. Any queued songs stay in the room.`,
+			'Leave room',
 			doLeave,
 			true
 		);
@@ -236,13 +236,14 @@
 
 	function doLeave() {
 		const leaveToken = token;
-		const snapshot = room;
 		clearGuestToken(code);
 		socket?.close();
-		void goto(`/join/${code}`, {
-			replaceState: true,
-			state: { croonqueueJoinRoom: snapshot }
-		});
+		try {
+			sessionStorage.setItem('croonqueue.leaveNotice', code);
+		} catch {
+			// Storage may be unavailable; still return home.
+		}
+		void goto('/', { replaceState: true });
 		if (leaveToken) {
 			void api
 				.leaveRoom(code, leaveToken, { keepalive: true })

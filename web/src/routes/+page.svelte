@@ -116,6 +116,18 @@
 	}
 
 	onMount(() => {
+		try {
+			const leftCode = sessionStorage.getItem('croonqueue.leaveNotice');
+			if (leftCode) {
+				sessionStorage.removeItem('croonqueue.leaveNotice');
+				notice = `You left room ${leftCode}.`;
+			}
+		} catch {
+			// ignore storage failures
+		}
+	});
+
+	onMount(() => {
 		const onKeydown = (event: KeyboardEvent) => {
 			if (event.defaultPrevented || event.repeat) return;
 			if (event.metaKey || event.ctrlKey || event.altKey) return;
