@@ -563,6 +563,8 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 countdownHoldLabel = "First singer",
             )
         }
+        runCatching { ensurePlayer() }
+            .onFailure { Log.w(TAG, "Player warm-up failed: ${it::class.java.simpleName}") }
         newSocket.connect(buildWsUrl(base, code, token), listener)
     }
 

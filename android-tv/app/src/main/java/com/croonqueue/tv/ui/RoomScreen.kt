@@ -58,6 +58,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -115,6 +117,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import java.net.URL
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -1046,17 +1049,55 @@ private fun CountdownOverlay(
     exiting: Boolean,
 ) {
     val songKey = room.now_playing?.id ?: room.now_playing?.video_id ?: room.code
-    var lastSeconds by remember(songKey) { mutableIntStateOf(room.countdown_seconds) }
-    LaunchedEffect(room.countdown_seconds, room.countdown_paused, room.phase, songKey, held) {
-        val counting = !held && (room.phase == "INTRO" || room.phase == "NEXT")
-        if (counting &&
-            room.countdown_seconds < lastSeconds &&
-            !room.countdown_paused &&
-            room.countdown_seconds > 0
-        ) {
+    val starting = held
+    val paused = !held && room.countdown_paused
+    val counting = !held && (room.phase == "INTRO" || room.phase == "NEXT")
+    val totalSeconds = room.countdown_total.coerceAtLeast(room.countdown_seconds).coerceAtLeast(1)
+    val clock = remember(songKey) { CountdownClock(room.countdown_seconds.toFloat()) }
+    val remaining = remember(songKey) { mutableFloatStateOf(room.countdown_seconds.toFloat()) }
+    val displaySecondsState = remember(songKey) {
+        derivedStateOf { ceil(remaining.floatValue).toInt().coerceAtLeast(1) }
+    }
+    val seconds = if (starting) 0 else displaySecondsState.value
+    var lastTickSeconds by remember(songKey) { mutableIntStateOf(if (starting) 0 else seconds) }
+
+    // Anchor/resync the local clock from server snapshots without driving
+    // frame-by-frame animation from once-per-second snapshot arrivals.
+    LaunchedEffect(songKey, room.countdown_seconds, paused, starting, room.phase) {
+        val nowNanos = withFrameNanos { it }
+        when {
+            starting -> {
+                clock.pause()
+                clock.seek(0f, nowNanos)
+                remaining.floatValue = 0f
+            }
+            paused -> clock.pause()
+            else -> {
+                if (clock.snapshotDrifted(room.countdown_seconds)) {
+                    clock.resync(room.countdown_seconds, nowNanos)
+                    remaining.floatValue = clock.remainingSeconds
+                }
+                if (!clock.isRunning) {
+                    clock.start(nowNanos)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(songKey, counting, paused, starting) {
+        if (!counting || paused || starting) return@LaunchedEffect
+        while (true) {
+            withFrameNanos { frameNanos ->
+                remaining.floatValue = clock.update(frameNanos)
+            }
+        }
+    }
+
+    LaunchedEffect(seconds, paused, starting, songKey) {
+        if (!starting && !paused && seconds in 1 until lastTickSeconds) {
             sounds.playCountdownTick()
         }
-        lastSeconds = room.countdown_seconds
+        lastTickSeconds = seconds
     }
 
     val overlayAlpha by animateFloatAsState(
@@ -1078,9 +1119,6 @@ private fun CountdownOverlay(
         } else {
             "NEXT SINGER"
         }
-        val seconds = if (held) 0 else room.countdown_seconds
-        val progress = if (held) 0f else room.countdownSecondsFraction()
-        val paused = !held && room.countdown_paused
 
         Canvas(Modifier.fillMaxSize()) {
             drawRect(
@@ -1113,9 +1151,10 @@ private fun CountdownOverlay(
             compact = compact,
             headerLabel = headerLabel,
             seconds = seconds,
-            progress = progress,
+            remaining = remaining,
+            totalSeconds = totalSeconds,
             paused = paused,
-            starting = held,
+            starting = starting,
         )
     }
 }
@@ -1126,7 +1165,8 @@ private fun CountdownStageContent(
     compact: Boolean,
     headerLabel: String,
     seconds: Int,
-    progress: Float,
+    remaining: State<Float>,
+    totalSeconds: Int,
     paused: Boolean,
     starting: Boolean,
 ) {
@@ -1207,7 +1247,8 @@ private fun CountdownStageContent(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         CountdownRing(
-                            progress = progress,
+                            remaining = remaining,
+                            totalSeconds = totalSeconds,
                             seconds = seconds,
                             paused = paused,
                             starting = starting,
@@ -1240,27 +1281,23 @@ private fun CountdownStageContent(
     }
 }
 
-private fun RoomSnapshot.countdownSecondsFraction(): Float {
-    val total = countdown_total.coerceAtLeast(1).toFloat()
-    return (countdown_seconds.toFloat() / total).coerceIn(0f, 1f)
-}
-
 @Composable
 private fun CountdownRing(
-    progress: Float,
+    remaining: State<Float>,
+    totalSeconds: Int,
     seconds: Int,
     paused: Boolean,
     starting: Boolean,
     compact: Boolean,
 ) {
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress,
-        animationSpec = tween(durationMillis = if (paused) 0 else 900, easing = LinearEasing),
-        label = "countdown-ring",
-    )
     val ringSize = if (compact) 104.dp else 154.dp
     Box(modifier = Modifier.size(ringSize), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
+            val animatedProgress = if (starting) {
+                0f
+            } else {
+                (remaining.value / totalSeconds.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+            }
             val center = Offset(size.width / 2f, size.height / 2f)
             val stroke = size.minDimension * 0.052f
             val radius = size.minDimension * 0.40f
@@ -1327,15 +1364,21 @@ private fun CountdownRing(
                 )
             }
         }
-        val pulse by rememberInfiniteTransition(label = "countdown-starting-pulse").animateFloat(
-            initialValue = 1f,
-            targetValue = 0.45f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "countdown-starting-alpha",
-        )
+        val pulse = if (starting) {
+            val transition = rememberInfiniteTransition(label = "countdown-starting-pulse")
+            val value by transition.animateFloat(
+                initialValue = 1f,
+                targetValue = 0.45f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "countdown-starting-alpha",
+            )
+            value
+        } else {
+            1f
+        }
         val labelText = when {
             starting -> "STARTING"
             paused -> "PAUSED"
