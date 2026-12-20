@@ -9,7 +9,6 @@
 		joinRoom
 	} from '#lib/api';
 	import Icon from '#lib/components/Icon.svelte';
-	import RoomCodeChanger from '#lib/components/RoomCodeChanger.svelte';
 	import type { RoomSnapshot } from '#lib/types';
 	import { getGuestToken, setGuestToken } from '#lib/session';
 
@@ -107,9 +106,12 @@
 		};
 	});
 
-	async function changeCode(nextCode: string) {
-		pendingRequest = null;
-		await goto(`/join/${nextCode}`);
+	async function changeRoom() {
+		if (cancelling) return;
+		if (pendingRequest) {
+			await cancelPending();
+		}
+		await goto('/');
 	}
 
 	async function submit(event: SubmitEvent) {
@@ -163,7 +165,16 @@
 			<span class="pill pink"><Icon name="mic" size={13} /> Guest remote</span>
 			<h1>Join the party</h1>
 			<p>Room <strong class="code-text">{code}</strong></p>
-			<RoomCodeChanger {code} onchange={changeCode} />
+			<div class="change-room">
+				<button
+					type="button"
+					class="btn btn-ghost btn-small icon-label"
+					onclick={changeRoom}
+					disabled={cancelling}
+				>
+					<Icon name="settings" size={13} /> Change room
+				</button>
+			</div>
 		</div>
 
 		{#if loading}
@@ -247,6 +258,12 @@
 	.code-text {
 		letter-spacing: 0.12em;
 		color: var(--cyan);
+	}
+
+	.change-room {
+		display: flex;
+		justify-content: center;
+		margin-top: 0.45rem;
 	}
 
 	.missing-room {
