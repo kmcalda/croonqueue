@@ -638,7 +638,26 @@
 										{/if}
 									</span>
 									<span class="tiny muted admin-room-meta">
-										{item.queue_count} queued · {item.guest_count}/{item.max_guests} guests · started {formatClock(item.created_at)}
+										<span class="admin-room-meta-item" title="Queued songs">
+											<Icon name="music" size={12} />
+											{item.queue_count}
+											<span class="sr-only"> queued</span>
+										</span>
+										<span class="admin-room-meta-sep" aria-hidden="true">·</span>
+										<span class="admin-room-meta-item" title="Guests">
+											<Icon name="users" size={12} />
+											{item.guest_count}/{item.max_guests}
+											<span class="sr-only"> guests</span>
+										</span>
+										<span class="admin-room-meta-sep" aria-hidden="true">·</span>
+										<span
+											class="admin-room-meta-item"
+											title={`Started ${formatClock(item.created_at)}`}
+										>
+											<Icon name="timer" size={12} />
+											{formatClock(item.created_at)}
+											<span class="sr-only"> started</span>
+										</span>
 									</span>
 								</span>
 								<span class="admin-room-chevron"><Icon name="chevron-right" size={16} /></span>
@@ -1427,6 +1446,28 @@
 
 	.admin-room-tags {
 		gap: 0.3rem;
+	}
+
+	.admin-room-meta {
+		display: inline-flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+	}
+
+	.admin-room-meta-item {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.24rem;
+		white-space: nowrap;
+	}
+
+	.admin-room-meta-item :global(.icon) {
+		opacity: 0.78;
+	}
+
+	.admin-room-meta-sep {
+		opacity: 0.55;
 	}
 
 	.admin-room-now {
