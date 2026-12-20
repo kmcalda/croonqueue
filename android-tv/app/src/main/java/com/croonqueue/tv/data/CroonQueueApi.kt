@@ -17,7 +17,7 @@ private data class HostCommandBody(
 
 @Serializable
 private data class MutedCommandBody(
-    val command: String = "set_muted",
+    val command: String,
     val muted: Boolean,
 )
 
@@ -105,7 +105,7 @@ class CroonQueueApi(
             url = "$serverUrl/api/rooms/$roomCode/host/command",
             method = "POST",
             headers = mapOf("X-Host-Pin" to hostPin),
-            body = json.encodeToString(MutedCommandBody(muted = muted)),
+            body = json.encodeToString(MutedCommandBody(command = "set_muted", muted = muted)),
         )
     }
 
