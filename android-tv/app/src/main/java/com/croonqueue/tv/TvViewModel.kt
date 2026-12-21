@@ -3,6 +3,8 @@
 package com.croonqueue.tv
 
 import android.app.Application
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -46,6 +48,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -89,6 +92,7 @@ data class TvUiState(
     val countdownHoldLabel: String = "First singer",
     val canGoBackFromSetup: Boolean = false,
     val activityToasts: List<ActivityEvent> = emptyList(),
+    val djSpeaking: Boolean = false,
 )
 
 class TvViewModel(application: Application) : AndroidViewModel(application) {
@@ -126,6 +130,10 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private val prefetchInFlight = ConcurrentHashMap.newKeySet<String>()
     private val activityDismissJobs = ConcurrentHashMap<String, Job>()
     private val resolverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var djPlayer: MediaPlayer? = null
+    private var djLoadJob: Job? = null
+    private var djPlayedId: String? = null
+    private var djContextKey: String? = null
 
     private companion object {
         const val RESOLUTION_CACHE_TTL_MS = 5 * 60 * 1000L
@@ -191,6 +199,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
 
     fun editServer() {
         stopPlayback()
+        stopDjPlayback()
         closeSocket()
         clearActivityToasts()
         activeServer = ""
@@ -305,6 +314,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         val token = activeToken
         cancelCountdownHold()
         stopPlayback()
+        stopDjPlayback()
         closeSocket()
         clearActivityToasts()
         activeServer = ""
@@ -365,6 +375,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             settings.clearSession()
             cancelCountdownHold()
             stopPlayback()
+            stopDjPlayback()
             closeSocket()
             clearActivityToasts()
             activeServer = ""
@@ -451,6 +462,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         cancelCountdownHold()
         stopPlayback()
+        stopDjPlayback()
         closeSocket()
         cancelActivityToastJobs()
         exoPlayer?.release()
@@ -525,6 +537,9 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         hostConnected: Boolean,
     ) {
         stopPlayback()
+        stopDjPlayback()
+        djPlayedId = null
+        djContextKey = null
         closeSocket()
         cancelCountdownHold()
         clearActivityToasts()
@@ -623,6 +638,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                     noteCountdownHoldPlaybackStarted()
                 }
                 applyMute(room.muted)
+                syncDjAnnouncement(room)
                 prefetchUpcoming(room)
                 when (room.phase) {
                     "PLAYBACK" -> Unit
@@ -717,6 +733,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         }
         cancelCountdownHold()
         stopPlayback()
+        stopDjPlayback()
         closeSocket()
         clearActivityToasts()
         activeServer = ""
@@ -1435,6 +1452,170 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyMute(muted: Boolean) {
         exoPlayer?.volume = if (preloadTargetVideoId != null || muted) 0f else 1f
+        val volume = if (muted) 0f else 1f
+        djPlayer?.setVolume(volume, volume)
+    }
+
+    private fun syncDjAnnouncement(room: RoomSnapshot) {
+        val phase = room.phase
+        val inDjPhase = phase == "INTRO" || phase == "NEXT" || phase == "SCORE"
+        val contextKey = "$phase:${room.now_playing?.id ?: room.now_playing?.video_id ?: ""}:${room.score ?: ""}"
+        if (contextKey != djContextKey) {
+            stopDjPlayback()
+            djContextKey = contextKey
+            djPlayedId = null
+        }
+        if (!room.settings.ai_dj_enabled) {
+            stopDjPlayback()
+            djPlayedId = null
+            return
+        }
+        if (!inDjPhase) {
+            stopDjPlayback()
+            return
+        }
+        val announcement = room.dj_announcement
+        if (announcement == null || announcement.id.isBlank() || announcement.phase != phase) {
+            stopDjPlayback()
+            djPlayedId = null
+            return
+        }
+        if (room.muted) {
+            djPlayedId = announcement.id
+            stopDjPlayback()
+            return
+        }
+        if (announcement.id != djPlayedId) {
+            djPlayedId = announcement.id
+            playDjAnnouncement(announcement.id)
+        }
+    }
+
+    private fun playDjAnnouncement(clipId: String) {
+        stopDjPlayback()
+        val server = activeServer
+        val code = activeCode
+        val token = activeToken
+        if (server.isBlank() || code.isBlank() || token.isBlank() || clipId.isBlank()) return
+        val app = getApplication<Application>()
+        djLoadJob = viewModelScope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val safeId = clipId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+                    val out = File(app.cacheDir, "dj_$safeId.mp3")
+                    if (!out.exists() || out.length() < 4L) {
+                        val bytes = api.downloadDjClip(server, code, token, clipId)
+                        val tmp = File(app.cacheDir, "dj_$safeId.tmp")
+                        tmp.writeBytes(bytes)
+                        if (!tmp.renameTo(out)) {
+                            out.writeBytes(bytes)
+                            tmp.delete()
+                        }
+                    }
+                    out
+                }
+                val latest = _ui.value.room
+                val stillValid = latest != null &&
+                    latest.settings.ai_dj_enabled &&
+                    (latest.phase == "INTRO" || latest.phase == "NEXT" || latest.phase == "SCORE") &&
+                    latest.dj_announcement?.id == clipId &&
+                    !latest.muted &&
+                    _ui.value.screen == TvScreen.Room
+                if (!stillValid) return@launch
+                startDjPlayer(file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "AI DJ clip load failed: ${e.message}")
+                if (_ui.value.djSpeaking) {
+                    _ui.update { it.copy(djSpeaking = false) }
+                }
+            }
+        }
+    }
+
+    private fun startDjPlayer(file: File) {
+        releaseDjPlayer()
+        val player = MediaPlayer()
+        try {
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            player.setDataSource(file.absolutePath)
+            val volume = if (_ui.value.room?.muted == true) 0f else 1f
+            player.setVolume(volume, volume)
+            player.setOnCompletionListener { completed ->
+                if (djPlayer === completed) {
+                    djPlayer = null
+                    _ui.update { it.copy(djSpeaking = false) }
+                }
+                releaseMediaPlayerQuietly(completed)
+            }
+            player.setOnErrorListener { failed, _, _ ->
+                if (djPlayer === failed) {
+                    djPlayer = null
+                    _ui.update { it.copy(djSpeaking = false) }
+                }
+                releaseMediaPlayerQuietly(failed)
+                true
+            }
+            djPlayer = player
+            player.prepare()
+            player.start()
+            _ui.update { it.copy(djSpeaking = true) }
+        } catch (e: Exception) {
+            if (djPlayer === player) {
+                djPlayer = null
+            }
+            releaseMediaPlayerQuietly(player)
+            Log.w(TAG, "AI DJ playback failed: ${e.message}")
+            if (_ui.value.djSpeaking) {
+                _ui.update { it.copy(djSpeaking = false) }
+            }
+        }
+    }
+
+    private fun releaseDjPlayer() {
+        val player = djPlayer
+        djPlayer = null
+        if (player != null) {
+            releaseMediaPlayerQuietly(player)
+        }
+    }
+
+    private fun releaseMediaPlayerQuietly(player: MediaPlayer) {
+        try {
+            player.setOnCompletionListener(null)
+        } catch (_: Exception) {
+        }
+        try {
+            player.setOnErrorListener(null)
+        } catch (_: Exception) {
+        }
+        try {
+            player.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            player.reset()
+        } catch (_: Exception) {
+        }
+        try {
+            player.release()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopDjPlayback() {
+        djLoadJob?.cancel()
+        djLoadJob = null
+        releaseDjPlayer()
+        if (_ui.value.djSpeaking) {
+            _ui.update { it.copy(djSpeaking = false) }
+        }
     }
 
     private fun closeSocket() {

@@ -12,6 +12,7 @@ from typing import Any
 
 from .errors import RoomError
 from .models import (
+    DjAnnouncement,
     GuestInfo,
     HistoryEntry,
     HostCommand,
@@ -150,6 +151,8 @@ class Room:
     outbox: list[dict[str, Any]] = field(default_factory=list)
     dirty: bool = False
     created_at: float = field(default_factory=time.time)
+    dj_announcement: DjAnnouncement | None = None
+    dj_key: str | None = None
 
 
 class RoomService:
@@ -330,6 +333,11 @@ class RoomService:
             score_stars=room.score_stars,
             playback_error=room.playback_error,
             notice=room.notice,
+            dj_announcement=(
+                room.dj_announcement.model_copy(deep=True)
+                if tv and room.dj_announcement is not None
+                else None
+            ),
         )
 
     def _rotation_turns(self, room: Room) -> list[RotationTurn]:
@@ -815,6 +823,11 @@ class RoomService:
         room.dirty = True
 
     # -------------------------------------------------------------------- phases
+    @staticmethod
+    def _clear_dj(room: Room) -> None:
+        room.dj_announcement = None
+        room.dj_key = None
+
     def _begin_song(self, room: Room, phase: str, now: float) -> None:
         if not room.queue:
             self._stop_to_idle(room)
@@ -822,6 +835,7 @@ class RoomService:
         song = room.queue.pop(0)
         room.now_playing = song
         room.phase = phase
+        self._clear_dj(room)
         room.playback = "IDLE"
         room.playback_position_ms = 0
         room.playback_duration_ms = max(0, song.duration_seconds * 1000)
@@ -844,6 +858,7 @@ class RoomService:
             return
         room.phase = "PLAYBACK"
         room.playback = "PLAYING"
+        self._clear_dj(room)
         room.playback_error = None
         room.notice = None
         room.countdown_remaining = 0.0
@@ -869,6 +884,7 @@ class RoomService:
         score = self._generate_score()
         room.phase = "SCORE"
         room.playback = "ENDED"
+        self._clear_dj(room)
         room.playback_position_ms = room.playback_duration_ms
         room.score = score
         room.score_stars = 3 if score >= 85 else 2 if score >= 55 else 1
@@ -904,6 +920,7 @@ class RoomService:
             self._record_history(room, room.now_playing, "stopped")
         room.now_playing = None
         room.phase = "IDLE"
+        self._clear_dj(room)
         room.playback = "IDLE"
         room.playback_position_ms = 0
         room.playback_duration_ms = 0
@@ -1067,6 +1084,12 @@ class RoomService:
             if command.muted is None:
                 raise RoomError("Missing mute value", 400)
             room.muted = command.muted
+            room.dirty = True
+        elif name == "set_ai_dj":
+            if command.ai_dj_enabled is None:
+                raise RoomError("Missing AI DJ value", 400)
+            room.settings.ai_dj_enabled = command.ai_dj_enabled
+            self._clear_dj(room)
             room.dirty = True
         elif name == "clear_guests":
             self.host_clear_guests(room)

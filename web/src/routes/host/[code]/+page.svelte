@@ -54,6 +54,7 @@
 	let busy = $state(false);
 	let directPlaybackEnabled = $state(true);
 	let browserResolverEnabled = $state(true);
+	let aiDjAvailable = $state(false);
 	let tab = $state<'home' | 'search' | 'guests'>('home');
 	let showAllQueue = $state(false);
 	let confirmOpen = $state(false);
@@ -173,6 +174,7 @@
 		hostPinDisplay = '';
 		joinUrl = '';
 		tvConnected = false;
+		aiDjAvailable = false;
 		status = 'connecting';
 		error = '';
 		tab = 'home';
@@ -202,6 +204,7 @@
 			tvConnected = state.tv_connected;
 			directPlaybackEnabled = state.direct_playback !== false;
 			browserResolverEnabled = state.browser_resolver !== false;
+			aiDjAvailable = state.ai_dj_available === true;
 			room = state.room;
 			authed = true;
 			setHostPin(targetCode, candidate);
@@ -361,6 +364,11 @@
 	async function toggleAdFree() {
 		if (!room) return;
 		await runCommand({ command: 'set_ad_free', ad_free: !room.settings.ad_free });
+	}
+
+	async function toggleAiDj() {
+		if (!room) return;
+		await runCommand({ command: 'set_ai_dj', ai_dj_enabled: !room.settings.ai_dj_enabled });
 	}
 
 	async function toggleMute() {
@@ -996,6 +1004,26 @@
 								aria-pressed={!!room?.settings.ad_free}
 								onclick={toggleAdFree}
 								disabled={busy}
+							></button>
+						</div>
+						<div class="toggle-row">
+							<div>
+								<div class="strong small">Tagalog AI DJ</div>
+								<div class="tiny muted">
+									{#if aiDjAvailable}
+										Sarcastic hype voice for queued songs and scores on Android TV
+									{:else}
+										Voice service unavailable on this server
+									{/if}
+								</div>
+							</div>
+							<button
+								class="switch"
+								class:on={room?.settings.ai_dj_enabled}
+								aria-label="Toggle Tagalog AI DJ"
+								aria-pressed={!!room?.settings.ai_dj_enabled}
+								onclick={toggleAiDj}
+								disabled={busy || !aiDjAvailable}
 							></button>
 						</div>
 						<button class="btn btn-danger btn-small icon-label" onclick={endRoom} disabled={busy}>

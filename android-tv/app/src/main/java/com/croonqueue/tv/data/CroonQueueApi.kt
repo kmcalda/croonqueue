@@ -109,6 +109,29 @@ class CroonQueueApi(
         )
     }
 
+    suspend fun downloadDjClip(
+        serverUrl: String,
+        roomCode: String,
+        tvToken: String,
+        clipId: String,
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("$serverUrl/api/rooms/$roomCode/dj/$clipId.mp3")
+            .header("X-TV-Token", tvToken)
+            .build()
+        httpClient.newCall(request).execute().use { response ->
+            val bytes = response.body.bytes()
+            if (!response.isSuccessful) {
+                val message = runCatching {
+                    json.decodeFromString<ApiErrorPayload>(bytes.decodeToString()).error
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: "Request failed (${response.code})"
+                throw ApiException(response.code, message)
+            }
+            bytes
+        }
+    }
+
     private suspend fun request(
         url: String,
         method: String = "GET",

@@ -328,3 +328,27 @@ def test_admin_join_approval_controls(admin_client: TestClient, monkeypatch):
         f"/api/rooms/{code}/join-requests/{bob['request_id']}"
     ).json()
     assert bob_status["status"] == "denied"
+
+
+def test_admin_ai_dj_toggle(admin_client: TestClient, monkeypatch):
+    client = admin_client
+    _login_as_kmcalda(client, monkeypatch)
+    created = client.post("/api/rooms").json()
+    code = created["code"]
+    detail = client.get(f"/api/admin/rooms/{code}").json()
+    assert detail["room"]["settings"]["ai_dj_enabled"] is False
+    assert "ai_dj_available" in detail
+
+    enabled = client.post(
+        f"/api/admin/rooms/{code}/command",
+        json={"command": "set_ai_dj", "ai_dj_enabled": True},
+    )
+    assert enabled.status_code == 200
+    assert enabled.json()["room"]["settings"]["ai_dj_enabled"] is True
+
+    disabled = client.post(
+        f"/api/admin/rooms/{code}/command",
+        json={"command": "set_ai_dj", "ai_dj_enabled": False},
+    )
+    assert disabled.status_code == 200
+    assert disabled.json()["room"]["settings"]["ai_dj_enabled"] is False

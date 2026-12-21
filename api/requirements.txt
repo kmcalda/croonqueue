@@ -4,3 +4,4 @@ httpx==0.28.1
 qrcode==8.0
 pydantic==2.10.4
 yt-dlp==2026.12.12
+edge-tts>=7.3.1

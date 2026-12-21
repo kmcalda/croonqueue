@@ -9,6 +9,13 @@ class RoomSettings(BaseModel):
     guest_song_limit: int = 10
     songs_per_turn: int = 2
     first_come_first_served: bool = False
+    ai_dj_enabled: bool = False
+
+
+class DjAnnouncement(BaseModel):
+    id: str
+    phase: str
+    text: str
 
 
 class GuestInfo(BaseModel):
@@ -84,6 +91,7 @@ class RoomSnapshot(BaseModel):
     score_stars: int | None = None
     playback_error: str | None = None
     notice: str | None = None
+    dj_announcement: DjAnnouncement | None = None
 
 
 class CreateRoomResponse(BaseModel):
@@ -155,6 +163,7 @@ class HostCommand(BaseModel):
     first_come_first_served: bool | None = None
     strict_join: bool | None = None
     muted: bool | None = None
+    ai_dj_enabled: bool | None = None
 
 
 class HostState(BaseModel):
@@ -167,6 +176,7 @@ class HostState(BaseModel):
     browser_resolver: bool = True
     public_relay: bool = True
     iframe_first: bool = False
+    ai_dj_available: bool = False
 
 
 class DirectMedia(BaseModel):

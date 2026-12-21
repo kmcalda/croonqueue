@@ -6,6 +6,7 @@ export interface RoomSettings {
 	guest_song_limit?: number;
 	songs_per_turn?: number;
 	first_come_first_served?: boolean;
+	ai_dj_enabled?: boolean;
 }
 
 export interface JoinRequestInfo {
@@ -94,6 +95,11 @@ export interface RoomSnapshot {
 	score_stars: number | null;
 	playback_error: string | null;
 	notice: string | null;
+	dj_announcement?: {
+		id: string;
+		phase: string;
+		text: string;
+	} | null;
 }
 
 export interface CreateRoomResponse {
@@ -178,6 +184,7 @@ export interface HostState {
 	browser_resolver: boolean;
 	public_relay: boolean;
 	iframe_first?: boolean;
+	ai_dj_available?: boolean;
 }
 
 export type HostCommandName =
@@ -197,6 +204,7 @@ export type HostCommandName =
 	| 'set_first_come_first_served'
 	| 'set_strict_join'
 	| 'set_muted'
+	| 'set_ai_dj'
 	| 'clear_guests'
 	| 'pause_countdown';
 
@@ -213,6 +221,7 @@ export interface HostCommand {
 	first_come_first_served?: boolean | null;
 	strict_join?: boolean | null;
 	muted?: boolean | null;
+	ai_dj_enabled?: boolean | null;
 }
 
 export interface AdminMe {
@@ -281,6 +290,7 @@ export interface AdminRoomDetail {
 	connections: { tv: number; host: number; guest: number };
 	guests: AdminGuest[];
 	room: RoomSnapshot;
+	ai_dj_available?: boolean;
 }
 
 export interface ActivityEvent {

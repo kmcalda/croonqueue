@@ -11,6 +11,14 @@ data class RoomSettings(
     val guest_song_limit: Int = 10,
     val songs_per_turn: Int = 2,
     val first_come_first_served: Boolean = false,
+    val ai_dj_enabled: Boolean = false,
+)
+
+@Serializable
+data class DjAnnouncement(
+    val id: String = "",
+    val phase: String = "",
+    val text: String = "",
 )
 
 @Serializable
@@ -67,6 +75,7 @@ data class RoomSnapshot(
     val score_stars: Int? = null,
     val playback_error: String? = null,
     val notice: String? = null,
+    val dj_announcement: DjAnnouncement? = null,
 )
 
 @Serializable
@@ -84,6 +93,7 @@ data class HostState(
     val join_url: String = "",
     val tv_connected: Boolean = false,
     val host_connected: Boolean = false,
+    val ai_dj_available: Boolean = false,
 )
 
 @Serializable

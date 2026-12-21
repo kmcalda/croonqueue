@@ -41,6 +41,7 @@ from .admin import (
     AdminRoomSummary,
     AdminTotals,
 )
+from .ai_dj import AiDjService, TtsSynthesizer, default_synthesizer
 from .embeddable import EmbeddableChecker
 from .errors import RoomError
 from .models import (
@@ -77,6 +78,7 @@ from .search import InnerTubeSearchProvider, SearchProvider
 
 logger = logging.getLogger("croonqueue.main")
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+DJ_CLIP_ID_RE = re.compile(r"^[0-9a-f]{16,64}$")
 
 STATIC_DIR_DEFAULT = Path(__file__).resolve().parents[2] / "web" / "build"
 
@@ -341,6 +343,7 @@ def create_app(
     static_dir: Path | str | None = None,
     public_resolver: PublicResolver | None = None,
     embeddable_checker: EmbeddableChecker | None = None,
+    ai_dj_synthesizer: TtsSynthesizer | None = None,
 ) -> FastAPI:
     provider = search_provider or InnerTubeSearchProvider()
     service = RoomService(provider)
@@ -354,6 +357,9 @@ def create_app(
     resolver = PlaybackResolver()
     relay_resolver = public_resolver or PublicResolver()
     embeddable = embeddable_checker or EmbeddableChecker()
+    ai_dj_service = AiDjService(
+        ai_dj_synthesizer if ai_dj_synthesizer is not None else default_synthesizer()
+    )
     prefetch_inflight: set[tuple[str, str]] = set()
 
     def prefetch_relevant(room: Room, video_id: str) -> bool:
@@ -401,6 +407,7 @@ def create_app(
                 idle_sweeper.sweep()
                 service.tick()
                 for code, room in list(service.rooms.items()):
+                    ai_dj_service.ensure_room(room)
                     if room.dirty:
                         await hub.broadcast_room(code)
 
@@ -411,6 +418,7 @@ def create_app(
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+            await ai_dj_service.close()
             close = getattr(provider, "close", None)
             if close is not None:
                 await close()
@@ -430,6 +438,7 @@ def create_app(
     app.state.resolver = resolver
     app.state.public_resolver = relay_resolver
     app.state.embeddable_checker = embeddable
+    app.state.ai_dj = ai_dj_service
 
     @app.exception_handler(RoomError)
     async def room_error_handler(_request: Request, exc: RoomError) -> JSONResponse:
@@ -598,6 +607,7 @@ def create_app(
             browser_resolver=browser_resolver_enabled(),
             public_relay=public_relay_enabled(),
             iframe_first=iframe_first_enabled(),
+            ai_dj_available=ai_dj_service.available,
         )
 
     @app.get("/api/rooms/{code}/host/search", response_model=SearchPageResponse)
@@ -711,6 +721,7 @@ def create_app(
             browser_resolver=browser_resolver_enabled(),
             public_relay=public_relay_enabled(),
             iframe_first=iframe_first_enabled(),
+            ai_dj_available=ai_dj_service.available,
         )
 
     @app.post("/api/rooms/{code}/tv/pause", status_code=204)
@@ -720,6 +731,21 @@ def create_app(
         if service.pause_for_tv_leave(room):
             await hub.broadcast_room(room.code)
         return Response(status_code=204)
+
+    @app.get("/api/rooms/{code}/dj/{clip_id}.mp3")
+    async def dj_audio(code: str, clip_id: str, request: Request) -> Response:
+        room = service.require_room(code)
+        service.require_tv(room, _tv_token(request))
+        if not DJ_CLIP_ID_RE.fullmatch(clip_id):
+            raise RoomError("Announcement not found", 404)
+        data = ai_dj_service.get_clip(clip_id)
+        if data is None:
+            raise RoomError("Announcement not found", 404)
+        return Response(
+            content=data,
+            media_type="audio/mpeg",
+            headers={"Cache-Control": "private, max-age=300"},
+        )
 
     @app.get(
         "/api/rooms/{code}/embeddable/{video_id}",
@@ -879,6 +905,7 @@ def create_app(
             connections=counts,
             guests=guests,
             room=service.snapshot_for(room, host=True),
+            ai_dj_available=ai_dj_service.available,
         )
 
     @app.get("/api/admin/me", response_model=AdminMe)

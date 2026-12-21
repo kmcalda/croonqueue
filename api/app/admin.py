@@ -250,3 +250,4 @@ class AdminRoomDetail(BaseModel):
     connections: AdminConnections = Field(default_factory=AdminConnections)
     guests: list[AdminGuest] = Field(default_factory=list)
     room: RoomSnapshot
+    ai_dj_available: bool = False

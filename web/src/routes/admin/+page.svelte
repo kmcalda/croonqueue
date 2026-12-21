@@ -290,6 +290,14 @@
 		});
 	}
 
+	async function toggleAiDj() {
+		if (!selectedCode || busy || !activeDetail) return;
+		await runCommand({
+			command: 'set_ai_dj',
+			ai_dj_enabled: !activeDetail.room.settings.ai_dj_enabled
+		});
+	}
+
 	async function approveJoin(requestId: string, name: string) {
 		if (!selectedCode || busy) return;
 		busy = true;
@@ -411,6 +419,8 @@
 				return command.strict_join ? 'Join approval required' : 'Open joining restored';
 			case 'set_muted':
 				return command.muted ? 'TV muted' : 'TV unmuted';
+			case 'set_ai_dj':
+				return command.ai_dj_enabled ? 'AI DJ enabled' : 'AI DJ disabled';
 			case 'clear_queue':
 				return 'Queue cleared';
 			default:
@@ -877,9 +887,34 @@
 							<span class="pill">{activeDetail.room.settings.songs_per_turn ?? 2} per turn</span>
 						{/if}
 						{#if activeDetail.room.settings.ad_free}<span class="pill cyan">Prefer ad-free</span>{/if}
+						{#if activeDetail.room.settings.ai_dj_enabled}<span class="pill cyan">AI DJ on</span>{/if}
 						{#if activeDetail.room.settings.joins_locked}<span class="pill red">Joins locked</span>{/if}
 						<span class="pill">{activeDetail.room.settings.qr_visible ? 'TV QR shown' : 'TV QR hidden'}</span>
 					</div>
+
+					<section class="admin-invite-card stack">
+						<div class="toggle-row">
+							<div>
+								<div class="strong small">Tagalog AI DJ</div>
+								<div class="tiny muted">
+									{#if activeDetail.ai_dj_available !== false}
+										Sarcastic hype voice for queued songs and scores on Android TV
+									{:else}
+										Voice service unavailable on this server
+									{/if}
+								</div>
+							</div>
+							<button
+								type="button"
+								class="switch"
+								class:on={activeDetail.room.settings.ai_dj_enabled}
+								aria-label="Toggle Tagalog AI DJ"
+								aria-pressed={!!activeDetail.room.settings.ai_dj_enabled}
+								onclick={toggleAiDj}
+								disabled={busy || activeDetail.ai_dj_available === false}
+							></button>
+						</div>
+					</section>
 
 					<div class="admin-credentials">
 						<div class="row spread">

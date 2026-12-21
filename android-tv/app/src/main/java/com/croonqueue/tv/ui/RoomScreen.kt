@@ -220,7 +220,11 @@ fun RoomScreen(
         val compact = maxHeight < 520.dp
         when (room.phase) {
             "INTRO", "NEXT" -> Box(Modifier.fillMaxSize().background(Color.Black))
-            "SCORE" -> ScoreScreen(room = room, sounds = sounds)
+            "SCORE" -> ScoreScreen(
+                room = room,
+                sounds = sounds,
+                djEnabled = room.settings.ai_dj_enabled,
+            )
             "PLAYBACK" -> {
                 val nowPlaying = room.now_playing
                 if (nowPlaying != null) {
@@ -252,6 +256,7 @@ fun RoomScreen(
                 held = room.phase == "PLAYBACK",
                 heldLabel = ui.countdownHoldLabel,
                 exiting = ui.countdownExiting,
+                djSpeaking = ui.djSpeaking,
             )
         }
 
@@ -1213,6 +1218,7 @@ private fun CountdownOverlay(
     held: Boolean,
     heldLabel: String,
     exiting: Boolean,
+    djSpeaking: Boolean,
 ) {
     val songKey = room.now_playing?.id ?: room.now_playing?.video_id ?: room.code
     val starting = held
@@ -1259,8 +1265,8 @@ private fun CountdownOverlay(
         }
     }
 
-    LaunchedEffect(seconds, paused, starting, songKey) {
-        if (!starting && !paused && seconds in 1 until lastTickSeconds) {
+    LaunchedEffect(seconds, paused, starting, songKey, djSpeaking) {
+        if (!starting && !paused && !djSpeaking && seconds in 1 until lastTickSeconds) {
             sounds.playCountdownTick()
         }
         lastTickSeconds = seconds
@@ -1592,6 +1598,7 @@ private fun CountdownRing(
 private fun ScoreScreen(
     room: RoomSnapshot,
     sounds: ScoreSounds,
+    djEnabled: Boolean,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 520.dp
@@ -1602,8 +1609,10 @@ private fun ScoreScreen(
         var showBadge by remember(scoreKey) { mutableStateOf(false) }
         val animatedScore = remember(scoreKey) { Animatable(0f) }
 
-        DisposableEffect(scoreKey) {
-            sounds.playScore()
+        DisposableEffect(scoreKey, djEnabled) {
+            if (!djEnabled) {
+                sounds.playScore()
+            }
             onDispose { sounds.stopScore() }
         }
 
