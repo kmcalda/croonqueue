@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
+
 	interface Props {
 		text: string;
 		speed?: number;
@@ -32,17 +34,18 @@
 			contentWidth > 0 && (always || (available > 0 && contentWidth > available + 1));
 		if (shouldScroll) {
 			const total = contentWidth + gap;
-			const copies = always
-				? Math.max(2, Math.ceil((available + total) / total))
-				: 2;
-			overflowing = true;
-			distance = total;
-			duration = Math.max(4, total / Math.max(12, speed));
-			extraCopies = Array.from({ length: copies - 1 }, (_, index) => String(index));
+			const copies = always ? Math.max(2, Math.ceil((available + total) / total)) : 2;
+			const nextDuration = Math.max(4, total / Math.max(12, speed));
+			if (!overflowing) overflowing = true;
+			if (distance !== total) distance = total;
+			if (duration !== nextDuration) duration = nextDuration;
+			if (extraCopies.length !== copies - 1) {
+				extraCopies = Array.from({ length: copies - 1 }, (_, index) => String(index));
+			}
 		} else {
-			overflowing = false;
-			distance = 0;
-			extraCopies = [];
+			if (overflowing) overflowing = false;
+			if (distance !== 0) distance = 0;
+			if (extraCopies.length !== 0) extraCopies = [];
 		}
 	}
 
@@ -55,7 +58,7 @@
 		void currentAlways;
 		void gap;
 		if (!container || !firstText) return;
-		measure();
+		untrack(measure);
 		const observer = new ResizeObserver(() => measure());
 		observer.observe(container);
 		observer.observe(firstText);

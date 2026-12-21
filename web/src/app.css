@@ -2998,6 +2998,7 @@ body::before {
 }
 
 .tv-topbar .tv-now-meta {
+	flex: 1 1 0;
 	min-width: 0;
 	max-width: 58vw;
 	display: flex;
