@@ -864,7 +864,11 @@
 					<div class="card-title">
 						<span class="row"><Icon name="music" size={16} /> Up next</span>
 						<div class="row up-next-head-actions">
-							<span class="pill">{room?.queue.length ?? 0} queued</span>
+							<span class="pill">
+								<Icon name="music" size={12} />
+								<span>{room?.queue.length ?? 0}</span>
+								<span class="sr-only"> queued</span>
+							</span>
 							{#if (room?.queue.length ?? 0) > 0}
 								<button
 									type="button"
@@ -1132,15 +1136,25 @@
 												{/if}
 												{#if room?.settings.first_come_first_served}
 													{#if guest.singing}<span aria-hidden="true">·</span>{/if}
-													<span>{guest.queued} queued</span>
+													<span class="quota-inline" title={`${guest.queued} queued`}>
+														<Icon name="music" size={12} />
+														<span>{guest.queued}</span>
+														<span class="sr-only"> queued</span>
+													</span>
 												{:else}
 													{#if guest.singing}<span aria-hidden="true">·</span>{/if}
 													<span
-														class="guest-quota-usage"
+														class="quota-inline guest-quota-usage"
 														class:at-limit={guest.queued + (guest.singing ? 1 : 0) >=
 															(room?.settings.guest_song_limit ?? 10)}
+														title={`${guest.queued + (guest.singing ? 1 : 0)}/${room?.settings.guest_song_limit ?? 10} active`}
 													>
-														{guest.queued + (guest.singing ? 1 : 0)}/{room?.settings.guest_song_limit ?? 10} active
+														<Icon name="music" size={12} />
+														<span
+															>{guest.queued + (guest.singing ? 1 : 0)}/{room?.settings
+																.guest_song_limit ?? 10}</span
+														>
+														<span class="sr-only"> active</span>
 													</span>
 												{/if}
 											</div>

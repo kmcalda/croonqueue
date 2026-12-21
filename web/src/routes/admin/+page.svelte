@@ -1027,16 +1027,27 @@
 													</span>
 												{/if}
 												{#if activeDetail.room.settings.first_come_first_served}
-													{#if guest.singing}<span>·</span>{/if}
-													<span>{guest.queued} queued</span>
+													{#if guest.singing}<span aria-hidden="true">·</span>{/if}
+													<span class="quota-inline" title={`${guest.queued} queued`}>
+														<Icon name="music" size={12} />
+														<span>{guest.queued}</span>
+														<span class="sr-only"> queued</span>
+													</span>
 												{:else}
-													{#if guest.singing}<span>·</span>{/if}
+													{#if guest.singing}<span aria-hidden="true">·</span>{/if}
 													<span
-														class="guest-quota-usage"
+														class="quota-inline guest-quota-usage"
 														class:at-limit={guest.queued + (guest.singing ? 1 : 0) >=
 															(activeDetail.room.settings.guest_song_limit ?? 10)}
+														title={`${guest.queued + (guest.singing ? 1 : 0)}/${activeDetail.room
+															.settings.guest_song_limit ?? 10} active`}
 													>
-														{guest.queued + (guest.singing ? 1 : 0)}/{activeDetail.room.settings.guest_song_limit ?? 10} active
+														<Icon name="music" size={12} />
+														<span
+															>{guest.queued + (guest.singing ? 1 : 0)}/{activeDetail.room.settings
+																.guest_song_limit ?? 10}</span
+														>
+														<span class="sr-only"> active</span>
 													</span>
 												{/if}
 											</div>
@@ -1087,7 +1098,11 @@
 					<section class="admin-invite-card stack">
 						<div class="card-title">
 							<span class="row"><Icon name="music" size={16} /> Up next</span>
-							<span class="pill">{activeDetail.room.queue.length} queued</span>
+							<span class="pill">
+								<Icon name="music" size={12} />
+								<span>{activeDetail.room.queue.length}</span>
+								<span class="sr-only"> queued</span>
+							</span>
 						</div>
 						{#if activeDetail.room.queue.length === 0}
 							<div class="empty">

@@ -6,6 +6,7 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Marquee from '#lib/components/Marquee.svelte';
+	import QuotaMeter from '#lib/components/QuotaMeter.svelte';
 	import RoomQrDialog from '#lib/components/RoomQrDialog.svelte';
 	import SearchPanel from '#lib/components/SearchPanel.svelte';
 	import SingerPill from '#lib/components/SingerPill.svelte';
@@ -152,14 +153,6 @@
 
 	const ownQueueCount = $derived(activeOwnedSongIds.length);
 	const guestLimit = $derived(room?.settings.guest_song_limit ?? 10);
-	const quotaText = $derived.by(() => {
-		if (!room) return '';
-		if (room.settings.first_come_first_served) {
-			return `Your songs: ${ownQueueCount}`;
-		}
-		const left = Math.max(0, guestLimit - ownQueueCount);
-		return `You: ${ownQueueCount} of ${guestLimit} queued · ${left} ${left === 1 ? 'slot' : 'slots'} left`;
-	});
 
 	onMount(() => {
 		favorites = getFavorites();
@@ -554,7 +547,11 @@
 					<div class="card-title">
 						<span class="row"><Icon name="music" size={16} /> Up next</span>
 						<div class="row up-next-head-actions">
-							<span class="pill">{room.queue.length} queued</span>
+							<span class="pill">
+								<Icon name="music" size={12} />
+								<span>{room.queue.length}</span>
+								<span class="sr-only"> queued</span>
+							</span>
 							{#if room.queue.length > 0}
 								<button
 									type="button"
@@ -575,8 +572,11 @@
 						{/if}
 					</div>
 					<div class="guest-quota tiny muted">
-						<Icon name="mic" size={13} />
-						<span>{quotaText}</span>
+						<QuotaMeter
+							used={ownQueueCount}
+							limit={guestLimit}
+							firstComeFirstServed={room.settings.first_come_first_served}
+						/>
 					</div>
 					{#if room.queue.length === 0}
 						<div class="empty">
@@ -677,7 +677,11 @@
 					onToggleFavorite={toggleFavorite}
 					showGenres={true}
 					persistKey={`guest:${code}`}
-					quotaHint={quotaText}
+					quota={{
+						used: ownQueueCount,
+						limit: guestLimit,
+						firstComeFirstServed: room.settings.first_come_first_served ?? false
+					}}
 					inQueue={activeOwnedSongIds}
 					queuedByOthers={queuedByOthers}
 					playingByOthers={playingByOthers}

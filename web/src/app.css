@@ -4466,6 +4466,37 @@ select.input option {
 	margin-right: 0.42rem;
 }
 
+.quota-inline {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.22rem;
+	white-space: nowrap;
+}
+
+.legacy-layout .quota-meter > * + * {
+	margin-left: 0.42rem;
+}
+
+.legacy-layout .quota-meter.compact > * + * {
+	margin-left: 0.34rem;
+}
+
+.legacy-layout .quota-count > * + * {
+	margin-left: 0.25rem;
+}
+
+.legacy-layout .quota-meter.compact .quota-count > * + * {
+	margin-left: 0.2rem;
+}
+
+.legacy-layout .quota-slots > * + * {
+	margin-left: 0.18rem;
+}
+
+.legacy-layout .quota-inline > * + * {
+	margin-left: 0.22rem;
+}
+
 .legacy-layout .icon-btn > .icon {
 	margin-right: 0;
 }

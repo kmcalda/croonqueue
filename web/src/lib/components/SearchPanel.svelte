@@ -2,8 +2,15 @@
 	import { onDestroy, onMount } from 'svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Marquee from '#lib/components/Marquee.svelte';
+	import QuotaMeter from '#lib/components/QuotaMeter.svelte';
 	import { formatDuration } from '#lib/format';
 	import type { SearchMode, SearchPageResponse, SearchResult } from '#lib/types';
+
+	interface QuotaInfo {
+		used: number;
+		limit: number;
+		firstComeFirstServed: boolean;
+	}
 
 	interface Props {
 		search: (
@@ -17,7 +24,7 @@
 		onToggleFavorite?: (result: SearchResult, mode: SearchMode) => void;
 		showGenres?: boolean;
 		persistKey?: string;
-		quotaHint?: string;
+		quota?: QuotaInfo;
 		inQueue?: string[];
 		queuedByOthers?: Record<string, string>;
 		playingByOthers?: Record<string, string>;
@@ -34,7 +41,7 @@
 		onToggleFavorite,
 		showGenres = true,
 		persistKey,
-		quotaHint,
+		quota,
 		inQueue,
 		queuedByOthers = {},
 		playingByOthers = {},
@@ -481,10 +488,14 @@
 			</button>
 		</form>
 
-		{#if quotaHint}
+		{#if quota}
 			<div class="search-quota tiny muted">
-				<Icon name="mic" size={12} />
-				<span>{quotaHint}</span>
+				<QuotaMeter
+					used={quota.used}
+					limit={quota.limit}
+					firstComeFirstServed={quota.firstComeFirstServed}
+					compact
+				/>
 			</div>
 		{/if}
 

@@ -99,6 +99,10 @@
 		<path d="M9 18V5l12-2v13" />
 		<circle cx="6" cy="18" r="3" />
 		<circle cx="18" cy="16" r="3" />
+	{:else if name === 'queue'}
+		<path d="M4 6h9M4 12h7M4 18h6" />
+		<path d="M17 17V5l4-1v12" />
+		<circle cx="14.5" cy="17" r="2.5" />
 	{:else if name === 'sparkles'}
 		<path d="m12 3 1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" />
 		<path d="m19 15 .7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7z" />
