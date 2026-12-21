@@ -125,6 +125,24 @@
 		animation: marquee-scroll var(--marquee-duration, 10s) linear infinite;
 	}
 
+	.marquee.overflowing {
+		--marquee-fade: 1.25rem;
+		-webkit-mask-image: linear-gradient(
+			to right,
+			transparent 0,
+			#000 var(--marquee-fade),
+			#000 calc(100% - var(--marquee-fade)),
+			transparent 100%
+		);
+		mask-image: linear-gradient(
+			to right,
+			transparent 0,
+			#000 var(--marquee-fade),
+			#000 calc(100% - var(--marquee-fade)),
+			transparent 100%
+		);
+	}
+
 	.marquee.pause-on-hover:hover .marquee-track,
 	.marquee.pause-on-hover:focus-within .marquee-track {
 		animation-play-state: paused;
