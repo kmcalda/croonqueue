@@ -912,10 +912,6 @@ private fun QueueReadyCard(
     onPlay: (() -> Unit)?,
 ) {
     val shape = RoundedCornerShape(if (compact) 18.dp else 24.dp)
-    val maxItems = if (compact) 2 else 4
-    val visibleTurns = remember(room.queue, room.rotation_turns, maxItems) {
-        buildVisibleQueueTurns(room.queue, room.rotation_turns, maxItems)
-    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -962,23 +958,8 @@ private fun QueueReadyCard(
             }
             Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
             QueueRulePills(room.settings, compact)
-            Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-            QueueTurnGroups(
-                turns = visibleTurns.turns,
-                compact = compact,
-                panel = false,
-                alwaysMarquee = true,
-            )
-            if (visibleTurns.hiddenCount > 0) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "+${visibleTurns.hiddenCount} more in the queue",
-                    color = MutedText,
-                    fontSize = if (compact) 10.sp else 12.sp,
-                )
-            }
             if (onPlay != null) {
-                Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+                Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
                 TvButton(
                     text = "Play queued songs",
                     onClick = onPlay,
