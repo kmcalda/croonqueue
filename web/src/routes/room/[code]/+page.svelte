@@ -23,6 +23,12 @@
 
 	const code = $derived(String(page.params.code || '').toUpperCase());
 
+	type QueueEntry = { item: RoomSnapshot['queue'][number]; index: number };
+	type QueueTurn = { singer: string; count: number; items: QueueEntry[] };
+
+	const COLLAPSED_QUEUE_TURNS = 3;
+	const COLLAPSED_QUEUE_ITEMS = 8;
+
 	let token = $state('');
 	let room = $state<RoomSnapshot | null>(null);
 	let status = $state<SocketStatus>('connecting');
@@ -35,6 +41,7 @@
 	let addingFavoriteId = $state<string | null>(null);
 	let confirmOpen = $state(false);
 	let shareOpen = $state(false);
+	let showAllQueue = $state(false);
 	let pendingConfirm = $state<{
 		title: string;
 		message: string;
@@ -102,13 +109,9 @@
 			? room.rotation_turns
 			: [{ singer: '', count: queue.length, song_ids: queue.map((item) => item.id) }];
 		const indexById = new Map(queue.map((item, index) => [item.id, index]));
-		const result: {
-			singer: string;
-			count: number;
-			items: { item: (typeof queue)[number]; index: number }[];
-		}[] = [];
+		const result: QueueTurn[] = [];
 		for (const turn of turns) {
-			const items: { item: (typeof queue)[number]; index: number }[] = [];
+			const items: QueueEntry[] = [];
 			for (const songId of turn.song_ids) {
 				const index = indexById.get(songId);
 				if (index !== undefined) items.push({ item: queue[index], index });
@@ -116,6 +119,46 @@
 			if (items.length) result.push({ singer: turn.singer, count: turn.count, items });
 		}
 		return result;
+	});
+
+	const visibleQueueTurns = $derived.by(() => {
+		if (showAllQueue) return queueTurns;
+		let remaining = COLLAPSED_QUEUE_ITEMS;
+		const result: QueueTurn[] = [];
+		for (const turn of queueTurns.slice(0, COLLAPSED_QUEUE_TURNS)) {
+			if (remaining <= 0) break;
+			const items = turn.items.slice(0, remaining);
+			if (!items.length) continue;
+			result.push({ ...turn, items });
+			remaining -= items.length;
+		}
+		return result;
+	});
+
+	const queueCollapsible = $derived(
+		queueTurns.length > COLLAPSED_QUEUE_TURNS ||
+			(room?.queue.length ?? 0) > COLLAPSED_QUEUE_ITEMS
+	);
+
+	const ownSongsHiddenCount = $derived.by(() => {
+		if (showAllQueue) return 0;
+		const visibleIds = new Set(
+			visibleQueueTurns.flatMap((turn) => turn.items.map((entry) => entry.item.id))
+		);
+		return (room?.queue ?? []).filter(
+			(item) => item.owned_by_viewer && !visibleIds.has(item.id)
+		).length;
+	});
+
+	const ownQueueCount = $derived(activeOwnedSongIds.length);
+	const guestLimit = $derived(room?.settings.guest_song_limit ?? 10);
+	const quotaText = $derived.by(() => {
+		if (!room) return '';
+		if (room.settings.first_come_first_served) {
+			return `Your songs: ${ownQueueCount}`;
+		}
+		const left = Math.max(0, guestLimit - ownQueueCount);
+		return `You: ${ownQueueCount} of ${guestLimit} queued · ${left} ${left === 1 ? 'slot' : 'slots'} left`;
 	});
 
 	onMount(() => {
@@ -374,7 +417,7 @@
 			</span>
 		</a>
 		<div class="row">
-			<button class="room-code-chip" onclick={copyCode} title="Copy room code">
+			<button class="room-code-chip" onclick={copyCode} title="Copy room code" aria-label={`Copy room code ${code}`}>
 				<Icon name={copied ? 'check' : 'copy'} size={13} />
 				{#if copied}Copied!{:else}{code}{/if}
 			</button>
@@ -491,9 +534,13 @@
 					<span class="eyebrow">Now playing</span>
 					<span class="pill"><span class="pulse-dot"></span> Waiting</span>
 				</div>
-				<div class="empty">
-					<div class="empty-icon"><Icon name="music" size={24} /></div>
-					Nothing is playing yet. Add the first karaoke song!
+				<div class="now-empty-line small muted">
+					<Icon name="music" size={16} />
+					{#if room.queue.length === 0}
+						Waiting for the first song.
+					{:else}
+						Nothing playing right now — the queue is ready.
+					{/if}
 				</div>
 			{/if}
 			{#if room.notice}
@@ -506,7 +553,18 @@
 				<div class="card">
 					<div class="card-title">
 						<span class="row"><Icon name="music" size={16} /> Up next</span>
-						<span class="pill">{room.queue.length} queued</span>
+						<div class="row up-next-head-actions">
+							<span class="pill">{room.queue.length} queued</span>
+							{#if room.queue.length > 0}
+								<button
+									type="button"
+									class="btn btn-small btn-ghost icon-label add-song-btn"
+									onclick={() => switchTab('search')}
+								>
+									<Icon name="search" size={13} /> Add song
+								</button>
+							{/if}
+						</div>
 					</div>
 					<div class="row-wrap queue-rules-summary">
 						{#if room.settings.first_come_first_served}
@@ -516,17 +574,26 @@
 							<span class="pill">{room.settings.songs_per_turn ?? 2} per turn</span>
 						{/if}
 					</div>
+					<div class="guest-quota tiny muted">
+						<Icon name="mic" size={13} />
+						<span>{quotaText}</span>
+					</div>
 					{#if room.queue.length === 0}
 						<div class="empty">
 							<div class="empty-icon"><Icon name="sparkles" size={24} /></div>
-							<p>The queue is empty.</p>
-							<button class="btn btn-small btn-primary" onclick={() => switchTab('search')}>
-								<Icon name="search" size={14} /> Find a song
-							</button>
+							<p>The queue is empty. Pick the first song or invite friends.</p>
+							<div class="empty-actions">
+								<button class="btn btn-small btn-primary" onclick={() => switchTab('search')}>
+									<Icon name="search" size={14} /> Find a song
+								</button>
+								<button class="btn btn-small icon-label" onclick={() => (shareOpen = true)}>
+									<Icon name="qr" size={14} /> Share room
+								</button>
+							</div>
 						</div>
 					{:else}
 						<div>
-							{#each queueTurns as turn, turnIndex (turnIndex)}
+							{#each visibleQueueTurns as turn, turnIndex (turnIndex)}
 								<div class="turn-head">
 									<span class="turn-chip">
 										{turn.singer}
@@ -583,6 +650,22 @@
 									</div>
 								{/each}
 							{/each}
+							{#if ownSongsHiddenCount > 0}
+								<div class="queue-more-note tiny muted">
+									<Icon name="mic" size={13} />
+									You have {ownSongsHiddenCount} more {ownSongsHiddenCount === 1 ? 'song' : 'songs'} later in the queue.
+								</div>
+							{/if}
+							{#if queueCollapsible}
+								<button
+									type="button"
+									class="btn btn-ghost btn-small btn-block queue-toggle"
+									onclick={() => (showAllQueue = !showAllQueue)}
+									aria-expanded={showAllQueue}
+								>
+									{showAllQueue ? 'Show fewer songs' : `Show all ${room.queue.length} songs`}
+								</button>
+							{/if}
 						</div>
 					{/if}
 				</div>
@@ -594,6 +677,7 @@
 					onToggleFavorite={toggleFavorite}
 					showGenres={true}
 					persistKey={`guest:${code}`}
+					quotaHint={quotaText}
 					inQueue={activeOwnedSongIds}
 					queuedByOthers={queuedByOthers}
 					playingByOthers={playingByOthers}

@@ -3819,8 +3819,7 @@ select.input option {
 	color: var(--muted);
 }
 
-.guest-header .guest-qr-btn,
-.guest-header .guest-leave-btn {
+.guest-header .btn.guest-qr-btn {
 	width: 2.35rem;
 	height: 2.35rem;
 	min-height: 2.35rem;
@@ -3829,12 +3828,23 @@ select.input option {
 	border-radius: 999px;
 }
 
-@media (max-width: 440px) {
-	.guest-header .guest-leave-btn {
+.guest-header .btn.guest-leave-btn {
+	width: auto;
+	height: 2.35rem;
+	min-height: 2.35rem;
+	padding: 0 0.68rem;
+	gap: 0.35rem;
+	justify-content: center;
+	border-radius: 999px;
+}
+
+@media (max-width: 480px) {
+	.guest-header .btn.guest-leave-btn {
 		width: 2.35rem;
 		height: 2.35rem;
 		min-height: 2.35rem;
 		padding: 0;
+		gap: 0;
 		justify-content: center;
 	}
 
@@ -4077,6 +4087,55 @@ select.input option {
 
 .guest-shell .notice-box.small {
 	font-size: 0.8rem;
+}
+
+.guest-shell .now-empty-line {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0.15rem 0;
+}
+
+.guest-shell .empty-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 0.5rem;
+	margin-top: 0.35rem;
+}
+
+.guest-shell .up-next-head-actions {
+	gap: 0.35rem;
+	flex-wrap: nowrap;
+}
+
+.guest-shell .add-song-btn {
+	min-height: 2rem;
+	padding: 0.3rem 0.55rem;
+	font-size: 0.72rem;
+	border-color: rgba(255, 255, 255, 0.14);
+	background: rgba(255, 255, 255, 0.055);
+	color: var(--text-soft);
+}
+
+.guest-shell .guest-quota {
+	display: flex;
+	align-items: center;
+	gap: 0.35rem;
+	margin: -0.15rem 0 0.65rem;
+	line-height: 1.35;
+}
+
+.guest-shell .queue-more-note {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	padding: 0.5rem 0.15rem 0.25rem;
+	line-height: 1.4;
+}
+
+.guest-shell .queue-toggle {
+	margin-top: 0.45rem;
 }
 
 /* ------------------------------------------------------------

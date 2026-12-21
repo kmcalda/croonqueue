@@ -17,6 +17,7 @@
 		onToggleFavorite?: (result: SearchResult, mode: SearchMode) => void;
 		showGenres?: boolean;
 		persistKey?: string;
+		quotaHint?: string;
 		inQueue?: string[];
 		queuedByOthers?: Record<string, string>;
 		playingByOthers?: Record<string, string>;
@@ -33,6 +34,7 @@
 		onToggleFavorite,
 		showGenres = true,
 		persistKey,
+		quotaHint,
 		inQueue,
 		queuedByOthers = {},
 		playingByOthers = {},
@@ -479,6 +481,13 @@
 			</button>
 		</form>
 
+		{#if quotaHint}
+			<div class="search-quota tiny muted">
+				<Icon name="mic" size={12} />
+				<span>{quotaHint}</span>
+			</div>
+		{/if}
+
 		{#if showGenres && !query.trim()}
 			<div class="genre-row" role="group" aria-label="Karaoke genres">
 				{#each GENRES as genre (genre.label)}
@@ -667,6 +676,14 @@
 
 	.search-input-wrap .input::-webkit-search-cancel-button {
 		filter: invert(0.8);
+	}
+
+	.search-quota {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		padding: 0.05rem 0.15rem 0;
+		line-height: 1.35;
 	}
 
 	.recent-label {
