@@ -81,8 +81,7 @@
 	.ambient-aurora {
 		position: absolute;
 		border-radius: 42% 58% 63% 37% / 44% 39% 61% 56%;
-		filter: blur(54px);
-		opacity: 0.48;
+		opacity: 0.52;
 		will-change: transform;
 		mix-blend-mode: screen;
 	}
@@ -127,7 +126,8 @@
 		min-width: 5rem;
 		height: 160vh;
 		background: linear-gradient(to bottom, transparent, rgba(49, 217, 245, 0.13) 35%, rgba(255, 79, 163, 0.11) 60%, transparent);
-		filter: blur(22px);
+		-webkit-mask-image: linear-gradient(to right, transparent, #000 28%, #000 72%, transparent);
+		mask-image: linear-gradient(to right, transparent, #000 28%, #000 72%, transparent);
 		transform-origin: top center;
 		opacity: 0.75;
 		will-change: transform;
@@ -158,7 +158,6 @@
 	.ambient-orb {
 		position: absolute;
 		border-radius: 999px;
-		filter: blur(8px);
 		opacity: 0.55;
 		will-change: transform;
 	}
@@ -168,7 +167,7 @@
 		height: 7rem;
 		left: 8%;
 		top: 34%;
-		background: radial-gradient(circle at 35% 35%, rgba(255, 107, 183, 0.85), rgba(255, 79, 163, 0.08) 70%);
+		background: radial-gradient(circle at 35% 35%, rgba(255, 107, 183, 0.85), rgba(255, 79, 163, 0.08) 62%, transparent 100%);
 		animation: orb-float 11s ease-in-out infinite alternate;
 	}
 
@@ -177,7 +176,7 @@
 		height: 4.5rem;
 		right: 12%;
 		top: 26%;
-		background: radial-gradient(circle at 35% 35%, rgba(82, 232, 255, 0.8), rgba(49, 217, 245, 0.06) 70%);
+		background: radial-gradient(circle at 35% 35%, rgba(82, 232, 255, 0.8), rgba(49, 217, 245, 0.06) 62%, transparent 100%);
 		animation: orb-float 14s -4s ease-in-out infinite alternate;
 	}
 
@@ -186,7 +185,7 @@
 		height: 5.5rem;
 		left: 22%;
 		bottom: 14%;
-		background: radial-gradient(circle at 35% 35%, rgba(170, 126, 255, 0.8), rgba(139, 92, 246, 0.06) 70%);
+		background: radial-gradient(circle at 35% 35%, rgba(170, 126, 255, 0.8), rgba(139, 92, 246, 0.06) 62%, transparent 100%);
 		animation: orb-float 13s -7s ease-in-out infinite alternate;
 	}
 
@@ -195,7 +194,7 @@
 		height: 3rem;
 		right: 24%;
 		bottom: 22%;
-		background: radial-gradient(circle at 35% 35%, rgba(255, 217, 102, 0.75), rgba(251, 191, 36, 0.05) 70%);
+		background: radial-gradient(circle at 35% 35%, rgba(255, 217, 102, 0.75), rgba(251, 191, 36, 0.05) 62%, transparent 100%);
 		animation: orb-float 10s -3s ease-in-out infinite alternate;
 	}
 
@@ -204,7 +203,7 @@
 		height: 2.2rem;
 		right: 8%;
 		bottom: 42%;
-		background: radial-gradient(circle at 35% 35%, rgba(255, 157, 214, 0.78), rgba(255, 79, 163, 0.05) 70%);
+		background: radial-gradient(circle at 35% 35%, rgba(255, 157, 214, 0.78), rgba(255, 79, 163, 0.05) 62%, transparent 100%);
 		animation: orb-float 12s -6s ease-in-out infinite alternate;
 	}
 
@@ -220,7 +219,6 @@
 		background: linear-gradient(145deg, rgba(255, 79, 163, 0.2), rgba(139, 92, 246, 0.09));
 		border: 1px solid rgba(255, 255, 255, 0.14);
 		box-shadow: 0 18px 42px rgba(0, 0, 0, 0.24);
-		backdrop-filter: blur(6px);
 		transform: rotate(var(--rot));
 		animation: note-drift 9s ease-in-out infinite alternate;
 		will-change: transform;
