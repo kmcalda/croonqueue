@@ -19,6 +19,8 @@ logger = logging.getLogger("croonqueue.ai_dj")
 
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash-tts"
 DEFAULT_GEMINI_VOICE = "Kore"
+DEFAULT_ELEVENLABS_MODEL = "eleven_flash_v2_5"
+DEFAULT_ELEVENLABS_VOICE_ID = "EXAVITQu4vr4xnSDxMaL"
 DEFAULT_SAMPLE_RATE = 24000
 DEFAULT_CHANNELS = 1
 MAX_CLIPS = 128
@@ -75,11 +77,30 @@ class TtsSynthesizer(Protocol):
     async def synthesize(self, text: str, *, phase: str = "INTRO") -> bytes: ...
 
 
-def ai_dj_available() -> bool:
+def _provider_configured(provider: str) -> bool:
+    if provider == "elevenlabs":
+        return bool(os.environ.get("ELEVENLABS_API_KEY", "").strip())
+    if provider == "gemini":
+        return bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    return False
+
+
+def configured_provider() -> str | None:
     disabled = os.environ.get("AI_DJ_ENABLED", "").strip().lower()
     if disabled in {"0", "false", "no", "off"}:
-        return False
-    return bool(os.environ.get("GEMINI_API_KEY", "").strip())
+        return None
+    requested = os.environ.get("AI_DJ_TTS_PROVIDER", "").strip().lower()
+    if requested:
+        return requested if _provider_configured(requested) else None
+    if _provider_configured("elevenlabs"):
+        return "elevenlabs"
+    if _provider_configured("gemini"):
+        return "gemini"
+    return None
+
+
+def ai_dj_available() -> bool:
+    return configured_provider() is not None
 
 
 def _clean_spoken_name(raw: str) -> str:
@@ -248,10 +269,88 @@ class GeminiTtsSynthesizer:
         raise GeminiTtsError("Gemini TTS returned no audio data")
 
 
+class ElevenLabsTtsError(RuntimeError):
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class ElevenLabsTtsSynthesizer:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        voice_id: str | None = None,
+        model: str | None = None,
+        *,
+        client: httpx.AsyncClient | None = None,
+    ):
+        self.api_key = (api_key or os.environ.get("ELEVENLABS_API_KEY", "")).strip()
+        self.voice_id = (
+            voice_id
+            or os.environ.get("ELEVENLABS_VOICE_ID")
+            or DEFAULT_ELEVENLABS_VOICE_ID
+        ).strip()
+        self.model = (
+            model or os.environ.get("ELEVENLABS_MODEL") or DEFAULT_ELEVENLABS_MODEL
+        ).strip()
+        self.voice = f"elevenlabs:{self.model}:{self.voice_id}"
+        self._client = client
+
+    async def synthesize(self, text: str, *, phase: str = "INTRO") -> bytes:
+        if not self.api_key:
+            raise ElevenLabsTtsError("ELEVENLABS_API_KEY is not configured")
+        url = f"https://api.elevenlabs.io/v1/text-to-speech/{self.voice_id}"
+        payload: dict[str, Any] = {
+            "text": text,
+            "model_id": self.model,
+            "voice_settings": {
+                "stability": float(os.environ.get("ELEVENLABS_STABILITY", "0.35")),
+                "similarity_boost": float(
+                    os.environ.get("ELEVENLABS_SIMILARITY_BOOST", "0.75")
+                ),
+                "style": float(os.environ.get("ELEVENLABS_STYLE", "0.45")),
+                "use_speaker_boost": True,
+                "speed": float(os.environ.get("ELEVENLABS_SPEED", "1.05")),
+            },
+        }
+        language_code = os.environ.get("ELEVENLABS_LANGUAGE_CODE", "fil").strip()
+        if language_code and self.model != "eleven_multilingual_v2":
+            payload["language_code"] = language_code
+        headers = {
+            "xi-api-key": self.api_key,
+            "Content-Type": "application/json",
+            "Accept": "audio/pcm",
+        }
+        params = {"output_format": "pcm_24000"}
+        if self._client is not None:
+            response = await self._client.post(
+                url, params=params, json=payload, headers=headers
+            )
+        else:
+            async with httpx.AsyncClient(timeout=SYNTH_TIMEOUT_SECONDS) as client:
+                response = await client.post(
+                    url, params=params, json=payload, headers=headers
+                )
+        if response.status_code >= 400:
+            raise ElevenLabsTtsError(
+                f"ElevenLabs TTS request failed ({response.status_code})",
+                status_code=response.status_code,
+            )
+        raw = response.content
+        if not raw:
+            raise ElevenLabsTtsError("ElevenLabs TTS returned no audio")
+        if raw[:4] == b"RIFF":
+            return raw
+        return pcm_to_wav(raw, sample_rate=DEFAULT_SAMPLE_RATE, channels=DEFAULT_CHANNELS)
+
+
 def default_synthesizer() -> TtsSynthesizer | None:
-    if not ai_dj_available():
-        return None
-    return GeminiTtsSynthesizer()
+    provider = configured_provider()
+    if provider == "elevenlabs":
+        return ElevenLabsTtsSynthesizer()
+    if provider == "gemini":
+        return GeminiTtsSynthesizer()
+    return None
 
 
 class AiDjService:
