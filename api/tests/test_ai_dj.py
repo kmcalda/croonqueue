@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import io
+import json
 import random
 import threading
 import time
@@ -31,7 +32,7 @@ class FakeSynthesizer:
         self.gate: threading.Event | None = None
         self.fail = False
 
-    async def synthesize(self, text: str) -> bytes:
+    async def synthesize(self, text: str, *, phase: str = "INTRO") -> bytes:
         self.texts.append(text)
         self.started.set()
         if self.gate is not None:
@@ -330,7 +331,7 @@ def test_gemini_tts_provider_wraps_pcm_as_wav():
                 voice_name="Kore",
                 client=client,
             )
-            return await synth.synthesize("Si Alex at ang Tyla IS IT!")
+            return await synth.synthesize("Si Alex at ang Tyla IS IT!", phase="INTRO")
 
     audio = asyncio.run(run())
     assert audio[:4] == b"RIFF"
@@ -339,9 +340,16 @@ def test_gemini_tts_provider_wraps_pcm_as_wav():
         "gemini-3.8-flash-tts:generateContent"
     )
     assert captured["api_key"] == "test-key"
-    assert "Filipina hype-DJ" in str(captured["json"])
-    assert "Si Alex at ang Tyla IS IT!" in str(captured["json"])
-    assert '"voiceName":"Kore"' in str(captured["json"])
+    payload = json.loads(str(captured["json"]))
+    part = payload["contents"][0]["parts"][0]
+    assert part["text"] == "Si Alex at ang Tyla IS IT!"
+    assert "You are" not in part["text"]
+    assert "witty, sarcastic Pinoy videoke" in part["speechMetadata"]["style"]
+    assert "Tagalog or Taglish" in part["speechMetadata"]["style"]
+    assert "barkada roast" in part["speechMetadata"]["style"]
+    assert payload["generationConfig"]["speechConfig"]["voiceConfig"][
+        "prebuiltVoiceConfig"
+    ]["voiceName"] == "Kore"
     with wave.open(io.BytesIO(audio), "rb") as reader:
         assert reader.getnchannels() == 1
         assert reader.getsampwidth() == 2
@@ -364,6 +372,46 @@ def test_gemini_tts_provider_surfaces_http_error():
     with pytest.raises(GeminiTtsError) as exc:
         asyncio.run(run())
     assert exc.value.status_code == 429
+
+
+def test_gemini_score_prompt_is_judge_roast():
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["json"] = request.read().decode("utf-8")
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "inlineData": {
+                                        "mimeType": "audio/wav",
+                                        "data": base64.b64encode(b"RIFFfake").decode("ascii"),
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    async def run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            synth = GeminiTtsSynthesizer(api_key="test-key", client=client)
+            await synth.synthesize("Aba, 92 points! Not bad ha, Alex!", phase="SCORE")
+
+    asyncio.run(run())
+    payload = json.loads(str(captured["json"]))
+    part = payload["contents"][0]["parts"][0]
+    assert part["text"] == "Aba, 92 points! Not bad ha, Alex!"
+    assert "score reaction" in part["speechMetadata"]["style"]
+    assert "React to this karaoke score" not in part["text"]
 
 
 class _FakeClock:

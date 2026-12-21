@@ -25,9 +25,16 @@ MAX_CLIPS = 128
 MAX_PREWARM_ATTEMPTS = 128
 SYNTH_TIMEOUT_SECONDS = 12.0
 DJ_PHASES = {"INTRO", "NEXT", "SCORE"}
-GEMINI_STYLE_PROMPT = (
-    "Say in an energetic, playful, sarcastic Filipina hype-DJ voice, "
-    "fast and punchy: "
+# Gemini 3.8 TTS recites the transcript verbatim; delivery directions belong in
+# speechMetadata.style so the persona prompt is never spoken aloud.
+COUNTDOWN_JUDGE_STYLE = (
+    "witty, sarcastic Pinoy videoke DJ and judge; playful barkada roast; "
+    "natural Tagalog or Taglish; high-energy, punchy, easy to read out loud for TTS"
+)
+SCORE_JUDGE_STYLE = (
+    "witty, sarcastic Pinoy videoke DJ and judge; playful barkada roast; "
+    "natural Tagalog or Taglish; high-energy, punchy score reaction, "
+    "easy to read out loud for TTS"
 )
 
 _TITLE_NOISE_RE = re.compile(
@@ -65,7 +72,7 @@ SCORE_LOW_LINES = (
 class TtsSynthesizer(Protocol):
     voice: str
 
-    async def synthesize(self, text: str) -> bytes: ...
+    async def synthesize(self, text: str, *, phase: str = "INTRO") -> bytes: ...
 
 
 def ai_dj_available() -> bool:
@@ -168,16 +175,26 @@ class GeminiTtsSynthesizer:
         self.voice = f"gemini:{self.model}:{self.voice_name}"
         self._client = client
 
-    async def synthesize(self, text: str) -> bytes:
+    async def synthesize(self, text: str, *, phase: str = "INTRO") -> bytes:
         if not self.api_key:
             raise GeminiTtsError("GEMINI_API_KEY is not configured")
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{self.model}:generateContent"
         )
-        prompt = f"{GEMINI_STYLE_PROMPT}{text}"
+        style = SCORE_JUDGE_STYLE if phase == "SCORE" else COUNTDOWN_JUDGE_STYLE
         payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "text": text,
+                            "speechMetadata": {"style": style},
+                        }
+                    ],
+                }
+            ],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {
@@ -268,9 +285,12 @@ class AiDjService:
         while len(self._clips) > MAX_CLIPS:
             self._clips.popitem(last=False)
 
-    def _clip_id(self, text: str) -> str:
+    def _clip_id(self, text: str, phase: str = "INTRO") -> str:
         voice = str(getattr(self.synthesizer, "voice", "tts"))
-        return hashlib.sha256(f"{voice}\0{text}".encode("utf-8")).hexdigest()[:32]
+        style = "score" if phase == "SCORE" else "countdown"
+        return hashlib.sha256(
+            f"{voice}\0{style}\0{text}".encode("utf-8")
+        ).hexdigest()[:32]
 
     @staticmethod
     def _room_key(room: Any) -> str:
@@ -320,10 +340,10 @@ class AiDjService:
                     upcoming.added_by,
                     None,
                 )
-                self._ensure_prewarm(next_text)
+                self._ensure_prewarm(next_text, phase="NEXT")
 
-    def _ensure_prewarm(self, text: str) -> None:
-        clip_id = self._clip_id(text)
+    def _ensure_prewarm(self, text: str, *, phase: str = "NEXT") -> None:
+        clip_id = self._clip_id(text, phase)
         if self.get_clip(clip_id) is not None:
             return
         if clip_id in self._prewarm_tasks or clip_id in self._prewarm_attempted:
@@ -331,16 +351,16 @@ class AiDjService:
         self._prewarm_attempted[clip_id] = None
         while len(self._prewarm_attempted) > MAX_PREWARM_ATTEMPTS:
             self._prewarm_attempted.popitem(last=False)
-        task = asyncio.create_task(self._prewarm_clip(clip_id, text))
+        task = asyncio.create_task(self._prewarm_clip(clip_id, text, phase))
         self._prewarm_tasks[clip_id] = task
         task.add_done_callback(lambda _done, cid=clip_id: self._prewarm_tasks.pop(cid, None))
 
-    async def _prewarm_clip(self, clip_id: str, text: str) -> None:
+    async def _prewarm_clip(self, clip_id: str, text: str, phase: str) -> None:
         try:
             if self.synthesizer is None or self.get_clip(clip_id) is not None:
                 return
             data = await asyncio.wait_for(
-                self.synthesizer.synthesize(text),
+                self.synthesizer.synthesize(text, phase=phase),
                 timeout=SYNTH_TIMEOUT_SECONDS,
             )
             if data:
@@ -362,11 +382,11 @@ class AiDjService:
     async def _generate(self, room: Any, key: str, text: str) -> None:
         try:
             assert self.synthesizer is not None
-            clip_id = self._clip_id(text)
+            clip_id = self._clip_id(text, room.phase)
             data = self.get_clip(clip_id)
             if data is None:
                 data = await asyncio.wait_for(
-                    self.synthesizer.synthesize(text),
+                    self.synthesizer.synthesize(text, phase=room.phase),
                     timeout=SYNTH_TIMEOUT_SECONDS,
                 )
                 if not data:
