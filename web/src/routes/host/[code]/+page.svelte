@@ -13,6 +13,12 @@
 	import SingerPill from '#lib/components/SingerPill.svelte';
 	import { copyText, formatMs } from '#lib/format';
 	import {
+		buildQueueTurns,
+		buildVisibleQueueTurns,
+		COLLAPSED_QUEUE_ITEMS,
+		COLLAPSED_QUEUE_TURNS
+	} from '#lib/queueTurns';
+	import {
 		clearHostPin,
 		clearRoomSessions,
 		getHostPin,
@@ -49,6 +55,7 @@
 	let directPlaybackEnabled = $state(true);
 	let browserResolverEnabled = $state(true);
 	let tab = $state<'home' | 'search' | 'guests'>('home');
+	let showAllQueue = $state(false);
 	let confirmOpen = $state(false);
 	let pendingConfirm = $state<{
 		title: string;
@@ -588,28 +595,21 @@
 		}
 	}
 
-	const queueTurns = $derived.by(() => {
-		const queue = room?.queue ?? [];
-		if (!queue.length) return [];
-		const turns = room?.rotation_turns?.length
-			? room.rotation_turns
-			: [{ singer: '', count: queue.length, song_ids: queue.map((item) => item.id) }];
-		const indexById = new Map(queue.map((item, index) => [item.id, index]));
-		const result: {
-			singer: string;
-			count: number;
-			items: { item: (typeof queue)[number]; index: number }[];
-		}[] = [];
-		for (const turn of turns) {
-			const items: { item: (typeof queue)[number]; index: number }[] = [];
-			for (const songId of turn.song_ids) {
-				const index = indexById.get(songId);
-				if (index !== undefined) items.push({ item: queue[index], index });
-			}
-			if (items.length) result.push({ singer: turn.singer, count: turn.count, items });
-		}
-		return result;
-	});
+	const queueTurns = $derived(buildQueueTurns(room?.queue ?? [], room?.rotation_turns));
+	const queueCollapsible = $derived(
+		queueTurns.length > COLLAPSED_QUEUE_TURNS ||
+			(room?.queue.length ?? 0) > COLLAPSED_QUEUE_ITEMS
+	);
+	const visibleQueueTurns = $derived(
+		showAllQueue
+			? queueTurns
+			: buildVisibleQueueTurns(
+					room?.queue ?? [],
+					room?.rotation_turns,
+					COLLAPSED_QUEUE_ITEMS,
+					COLLAPSED_QUEUE_TURNS
+				).turns
+	);
 
 	const canPlayIdle = $derived(!!room && room.phase === 'IDLE' && room.queue.length > 0);
 	const showPause = $derived(!!room && room.phase === 'PLAYBACK' && room.playback !== 'PAUSED');
@@ -863,23 +863,47 @@
 				<section class="card">
 					<div class="card-title">
 						<span class="row"><Icon name="music" size={16} /> Up next</span>
-						<span class="pill">{room?.queue.length ?? 0} queued</span>
+						<div class="row up-next-head-actions">
+							<span class="pill">{room?.queue.length ?? 0} queued</span>
+							{#if (room?.queue.length ?? 0) > 0}
+								<button
+									type="button"
+									class="btn btn-small btn-ghost icon-label add-song-btn"
+									onclick={() => switchTab('search')}
+								>
+									<Icon name="search" size={13} /> Add song
+								</button>
+							{/if}
+						</div>
+					</div>
+					<div class="row-wrap queue-rules-summary">
+						{#if room?.settings.first_come_first_served}
+							<span class="pill cyan">First come, first served</span>
+						{:else}
+							<span class="pill">{room?.settings.guest_song_limit ?? 10} per guest</span>
+							<span class="pill">{room?.settings.songs_per_turn ?? 2} per turn</span>
+						{/if}
 					</div>
 					{#if !room?.queue.length}
 						<div class="empty">
 							<div class="empty-icon"><Icon name="sparkles" size={24} /></div>
-							No upcoming songs. Add one from search.
+							<p>No upcoming songs yet.</p>
+							<button class="btn btn-small btn-primary" type="button" onclick={() => switchTab('search')}>
+								<Icon name="search" size={14} /> Find a song
+							</button>
 						</div>
 					{:else}
 						<div>
-							{#each queueTurns as turn, turnIndex (turnIndex)}
-								<div class="turn-head">
-									<span class="turn-chip">
-										{turn.singer}
-										<span class="turn-count">×{turn.count}</span>
-									</span>
-									<span class="tiny muted">Turn {turnIndex + 1}</span>
-								</div>
+							{#each visibleQueueTurns as turn (turn.turnNumber)}
+								{#if turn.hasHeader}
+									<div class="turn-head">
+										<span class="turn-chip">
+											{turn.singer}
+											<span class="turn-count">×{turn.count}</span>
+										</span>
+										<span class="tiny muted">Turn {turn.turnNumber}</span>
+									</div>
+								{/if}
 								{#each turn.items as entry (entry.item.id)}
 									<div class="queue-item">
 										<span class="queue-index">{entry.index + 1}</span>
@@ -908,6 +932,18 @@
 									</div>
 								{/each}
 							{/each}
+							{#if queueCollapsible}
+								<button
+									type="button"
+									class="btn btn-ghost btn-small btn-block queue-toggle"
+									onclick={() => (showAllQueue = !showAllQueue)}
+									aria-expanded={showAllQueue}
+								>
+									{showAllQueue
+										? 'Show fewer songs'
+										: `Show all ${room?.queue.length ?? 0} songs`}
+								</button>
+							{/if}
 						</div>
 					{/if}
 				</section>
@@ -1093,11 +1129,19 @@
 											<div class="meta host-guest-status">
 												{#if guest.singing}
 													<span class="guest-singing"><span class="pulse-dot"></span> Singing now</span>
-													{#if guest.queued > 0}· {guest.queued} queued{/if}
-												{:else if guest.queued > 0}
-													{guest.queued} song{guest.queued === 1 ? '' : 's'} queued
+												{/if}
+												{#if room?.settings.first_come_first_served}
+													{#if guest.singing}<span aria-hidden="true">·</span>{/if}
+													<span>{guest.queued} queued</span>
 												{:else}
-													No songs yet
+													{#if guest.singing}<span aria-hidden="true">·</span>{/if}
+													<span
+														class="guest-quota-usage"
+														class:at-limit={guest.queued + (guest.singing ? 1 : 0) >=
+															(room?.settings.guest_song_limit ?? 10)}
+													>
+														{guest.queued + (guest.singing ? 1 : 0)}/{room?.settings.guest_song_limit ?? 10} active
+													</span>
 												{/if}
 											</div>
 										</div>

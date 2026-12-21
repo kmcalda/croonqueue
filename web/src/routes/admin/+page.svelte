@@ -6,6 +6,10 @@
 	import Marquee from '#lib/components/Marquee.svelte';
 	import SingerPill from '#lib/components/SingerPill.svelte';
 	import { copyText, formatMs } from '#lib/format';
+	import {
+		buildQueueTurns,
+		buildVisibleQueueTurns
+	} from '#lib/queueTurns';
 	import type {
 		AdminMe,
 		AdminOverview,
@@ -29,6 +33,7 @@
 	let copiedPin = $state(false);
 	let copiedLink = $state(false);
 	let copiedHostLink = $state(false);
+	let showAllAdminQueue = $state(false);
 	let confirmOpen = $state(false);
 	let pendingConfirm = $state<{
 		title: string;
@@ -57,29 +62,25 @@
 				)
 			: 0
 	);
-	const adminQueueTurns = $derived.by(() => {
-		const room = activeDetail?.room;
-		const queue = room?.queue ?? [];
-		if (!queue.length) return [];
-		const turns = room?.rotation_turns?.length
-			? room.rotation_turns
-			: [{ singer: '', count: queue.length, song_ids: queue.map((item) => item.id) }];
-		const indexById = new Map(queue.map((item, index) => [item.id, index]));
-		const result: {
-			singer: string;
-			count: number;
-			items: { item: (typeof queue)[number]; index: number }[];
-		}[] = [];
-		for (const turn of turns) {
-			const items: { item: (typeof queue)[number]; index: number }[] = [];
-			for (const songId of turn.song_ids) {
-				const index = indexById.get(songId);
-				if (index !== undefined && index < 12) items.push({ item: queue[index], index });
-			}
-			if (items.length) result.push({ singer: turn.singer, count: turn.count, items });
-		}
-		return result;
-	});
+	const ADMIN_COLLAPSED_TURNS = 4;
+	const ADMIN_COLLAPSED_ITEMS = 12;
+	const adminQueueTurns = $derived(
+		buildQueueTurns(activeDetail?.room.queue ?? [], activeDetail?.room.rotation_turns)
+	);
+	const adminQueueCollapsible = $derived(
+		adminQueueTurns.length > ADMIN_COLLAPSED_TURNS ||
+			(activeDetail?.room.queue.length ?? 0) > ADMIN_COLLAPSED_ITEMS
+	);
+	const visibleAdminQueueTurns = $derived(
+		showAllAdminQueue
+			? adminQueueTurns
+			: buildVisibleQueueTurns(
+					activeDetail?.room.queue ?? [],
+					activeDetail?.room.rotation_turns,
+					ADMIN_COLLAPSED_ITEMS,
+					ADMIN_COLLAPSED_TURNS
+				).turns
+	);
 
 	onMount(() => {
 		const params = new URLSearchParams(window.location.search);
@@ -208,6 +209,7 @@
 	async function selectRoom(code: string) {
 		selectedCode = code;
 		roomTab = 'room';
+		showAllAdminQueue = false;
 		error = '';
 		lastDetailJson = '';
 		try {
@@ -224,6 +226,7 @@
 	function closeDetail() {
 		selectedCode = null;
 		roomTab = 'room';
+		showAllAdminQueue = false;
 		applyDetail(null);
 	}
 
@@ -1022,11 +1025,19 @@
 													<span class="admin-guest-singing">
 														<span class="pulse-dot"></span> Singing now
 													</span>
-													{#if guest.queued > 0}
-														<span>· {guest.queued} queued</span>
-													{/if}
-												{:else}
+												{/if}
+												{#if activeDetail.room.settings.first_come_first_served}
+													{#if guest.singing}<span>·</span>{/if}
 													<span>{guest.queued} queued</span>
+												{:else}
+													{#if guest.singing}<span>·</span>{/if}
+													<span
+														class="guest-quota-usage"
+														class:at-limit={guest.queued + (guest.singing ? 1 : 0) >=
+															(activeDetail.room.settings.guest_song_limit ?? 10)}
+													>
+														{guest.queued + (guest.singing ? 1 : 0)}/{activeDetail.room.settings.guest_song_limit ?? 10} active
+													</span>
 												{/if}
 											</div>
 										</div>
@@ -1085,14 +1096,16 @@
 							</div>
 						{:else}
 							<div class="admin-list">
-								{#each adminQueueTurns as turn, turnIndex (turnIndex)}
-									<div class="turn-head">
-										<span class="turn-chip">
-											{turn.singer}
-											<span class="turn-count">×{turn.count}</span>
-										</span>
-										<span class="tiny muted">Turn {turnIndex + 1}</span>
-									</div>
+								{#each visibleAdminQueueTurns as turn (turn.turnNumber)}
+									{#if turn.hasHeader}
+										<div class="turn-head">
+											<span class="turn-chip">
+												{turn.singer}
+												<span class="turn-count">×{turn.count}</span>
+											</span>
+											<span class="tiny muted">Turn {turn.turnNumber}</span>
+										</div>
+									{/if}
 									{#each turn.items as entry (entry.item.id)}
 										<div class="admin-compact-row">
 											<span class="queue-index">{entry.index + 1}</span>
@@ -1126,8 +1139,17 @@
 										</div>
 									{/each}
 								{/each}
-								{#if activeDetail.room.queue.length > 12}
-									<div class="tiny muted">+{activeDetail.room.queue.length - 12} more</div>
+								{#if adminQueueCollapsible}
+									<button
+										type="button"
+										class="btn btn-ghost btn-small btn-block queue-toggle"
+										onclick={() => (showAllAdminQueue = !showAllAdminQueue)}
+										aria-expanded={showAllAdminQueue}
+									>
+										{showAllAdminQueue
+											? 'Show fewer songs'
+											: `Show all ${activeDetail.room.queue.length} songs`}
+									</button>
 								{/if}
 							</div>
 						{/if}

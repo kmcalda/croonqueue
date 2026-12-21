@@ -1184,6 +1184,32 @@ img {
 	}
 }
 
+.tv-upnext-turns,
+.tv-queue-turns {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+	overflow: hidden;
+}
+
+.tv-turn-group-head {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	min-width: 0;
+}
+
+.tv-turn-group-head .turn-chip {
+	max-width: 11rem;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-size: 0.7rem;
+	padding: 0.16rem 0.5rem;
+	background: rgba(49, 217, 245, 0.08);
+	border-color: rgba(49, 217, 245, 0.22);
+}
+
 .tv-upnext-list {
 	overflow: hidden;
 	display: flex;
@@ -4104,18 +4130,27 @@ select.input option {
 	margin-top: 0.35rem;
 }
 
-.guest-shell .up-next-head-actions {
+.up-next-head-actions {
 	gap: 0.35rem;
 	flex-wrap: nowrap;
 }
 
-.guest-shell .add-song-btn {
+.add-song-btn {
 	min-height: 2rem;
 	padding: 0.3rem 0.55rem;
 	font-size: 0.72rem;
 	border-color: rgba(255, 255, 255, 0.14);
 	background: rgba(255, 255, 255, 0.055);
 	color: var(--text-soft);
+}
+
+.guest-quota-usage {
+	color: var(--muted);
+}
+
+.guest-quota-usage.at-limit {
+	color: var(--yellow);
+	font-weight: 750;
 }
 
 .guest-shell .guest-quota {
@@ -4134,7 +4169,7 @@ select.input option {
 	line-height: 1.4;
 }
 
-.guest-shell .queue-toggle {
+.queue-toggle {
 	margin-top: 0.45rem;
 }
 
@@ -4176,6 +4211,11 @@ select.input option {
 	height: 3.65rem;
 	border-radius: 0.78rem;
 	box-shadow: 0 10px 22px rgba(0, 0, 0, 0.24);
+}
+
+.host-shell .queue-rules-summary {
+	margin-top: -0.15rem;
+	margin-bottom: 0.7rem;
 }
 
 .host-shell .now-title {

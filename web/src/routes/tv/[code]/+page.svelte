@@ -11,6 +11,7 @@
 	import Marquee from '#lib/components/Marquee.svelte';
 	import { DirectPlayer, type DirectPlaybackState } from '#lib/directPlayer';
 	import { copyText, formatMs } from '#lib/format';
+	import { buildVisibleQueueTurns } from '#lib/queueTurns';
 	import { resolvePublicStreams } from '#lib/publicResolver';
 	import {
 		playCountdownTick,
@@ -198,6 +199,12 @@
 			!showCountdownHold &&
 			remainingMs > 0 &&
 			remainingMs <= 15000
+	);
+	const waitingQueueTurns = $derived(
+		buildVisibleQueueTurns(room?.queue ?? [], room?.rotation_turns, 4, 3)
+	);
+	const upNextQueueTurns = $derived(
+		buildVisibleQueueTurns(room?.queue ?? [], room?.rotation_turns, 6, 3)
 	);
 	const visibleNotice = $derived(room?.notice || localNotice);
 
@@ -2136,30 +2143,29 @@
 			<aside class="tv-upnext" class:join-panel={room.queue.length === 0}>
 				{#if room.queue.length > 0}
 					<div class="eyebrow">Up next</div>
-					{#if room.rotation_turns?.length}
-						<div class="turn-strip tv-turn-strip">
-							{#each room.rotation_turns.slice(0, 4) as turn, turnIndex (turnIndex)}
-								{#if turnIndex > 0}<span class="turn-arrow">→</span>{/if}
-								<span class="turn-chip">
-									{turn.singer}
-									<span class="turn-count">×{turn.count}</span>
-								</span>
-							{/each}
-							{#if room.rotation_turns.length > 4}
-								<span class="tiny muted">+{room.rotation_turns.length - 4}</span>
+					<div class="tv-upnext-turns">
+						{#each upNextQueueTurns.turns as turn (turn.turnNumber)}
+							{#if turn.hasHeader}
+								<div class="tv-turn-group-head">
+									<span class="turn-chip">
+										{turn.singer}
+										<span class="turn-count">×{turn.count}</span>
+									</span>
+									<span class="tiny muted">Turn {turn.turnNumber}</span>
+								</div>
 							{/if}
-						</div>
-					{/if}
-					<div class="tv-upnext-list">
-						{#each room.queue.slice(0, 8) as item (item.id)}
-							<div class="tv-upnext-item">
-								<img src={item.thumbnail_url} alt="" />
-								<div class="name"><Marquee text={item.title} speed={30} /></div>
+							<div class="tv-upnext-list">
+								{#each turn.items as entry (entry.item.id)}
+									<div class="tv-upnext-item">
+										<img src={entry.item.thumbnail_url} alt="" />
+										<div class="name"><Marquee text={entry.item.title} speed={30} /></div>
+									</div>
+								{/each}
 							</div>
 						{/each}
 					</div>
-					{#if room.queue.length > 8}
-						<div class="tiny muted">+{room.queue.length - 8} more in the queue</div>
+					{#if upNextQueueTurns.hiddenCount > 0}
+						<div class="tiny muted">+{upNextQueueTurns.hiddenCount} more in the queue</div>
 					{/if}
 				{:else}
 					<div class="eyebrow">Keep the party going</div>
@@ -2261,30 +2267,29 @@
 									<div class="tv-queue-ready-title">Queue ready</div>
 									<span class="pill">{room.queue.length}</span>
 								</div>
-								{#if room.rotation_turns?.length}
-									<div class="turn-strip tv-turn-strip">
-										{#each room.rotation_turns.slice(0, 5) as turn, turnIndex (turnIndex)}
-											{#if turnIndex > 0}<span class="turn-arrow">→</span>{/if}
-											<span class="turn-chip">
-												{turn.singer}
-												<span class="turn-count">×{turn.count}</span>
-											</span>
-										{/each}
-										{#if room.rotation_turns.length > 5}
-											<span class="tiny muted">+{room.rotation_turns.length - 5}</span>
+								<div class="tv-queue-turns">
+									{#each waitingQueueTurns.turns as turn (turn.turnNumber)}
+										{#if turn.hasHeader}
+											<div class="tv-turn-group-head">
+												<span class="turn-chip">
+													{turn.singer}
+													<span class="turn-count">×{turn.count}</span>
+												</span>
+												<span class="tiny muted">Turn {turn.turnNumber}</span>
+											</div>
 										{/if}
-									</div>
-								{/if}
-								<div class="tv-upnext-list">
-									{#each room.queue.slice(0, 4) as item (item.id)}
-										<div class="tv-upnext-item">
-											<img src={item.thumbnail_url} alt="" />
-											<div class="name"><Marquee text={item.title} speed={30} always /></div>
+										<div class="tv-upnext-list">
+											{#each turn.items as entry (entry.item.id)}
+												<div class="tv-upnext-item">
+													<img src={entry.item.thumbnail_url} alt="" />
+													<div class="name"><Marquee text={entry.item.title} speed={30} always /></div>
+												</div>
+											{/each}
 										</div>
 									{/each}
 								</div>
-								{#if room.queue.length > 4}
-									<div class="tiny muted">+{room.queue.length - 4} more in the queue</div>
+								{#if waitingQueueTurns.hiddenCount > 0}
+									<div class="tiny muted">+{waitingQueueTurns.hiddenCount} more in the queue</div>
 								{/if}
 								<button
 									type="button"
@@ -2600,15 +2605,6 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.75rem;
-	}
-
-	.tv-turn-strip {
-		gap: 0.3rem;
-	}
-
-	.tv-turn-strip .turn-chip {
-		font-size: 0.72rem;
-		padding: 0.18rem 0.55rem;
 	}
 
 	.tv-queue-ready-title {
