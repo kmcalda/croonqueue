@@ -2588,7 +2588,12 @@ body::before {
 	right: var(--tv-end-panel-inset);
 }
 
-.tv-player-layer,
+.tv-player-layer {
+	transition:
+		visibility 0.28s ease,
+		opacity 0.28s ease;
+}
+
 .tv-direct-layer {
 	transition:
 		right 0.35s ease,

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { onAmbientPaused } from '#lib/ambient';
 
 	type Rgb = [number, number, number];
 
@@ -446,9 +447,10 @@
 	}
 
 	let canvas: HTMLCanvasElement | null = null;
+	let stage: HTMLDivElement | null = null;
 
 	onMount(() => {
-		if (!canvas) return;
+		if (!canvas || !stage) return;
 		let ctx: CanvasRenderingContext2D | null = null;
 		let raf = 0;
 		let elapsed = 0;
@@ -456,6 +458,7 @@
 		let width = 0;
 		let height = 0;
 		let dpr = 1;
+		let paused = false;
 
 		const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 		let reducedMotion = motionQuery.matches;
@@ -485,7 +488,7 @@
 		};
 
 		const start = () => {
-			if (reducedMotion || raf || document.hidden) return;
+			if (reducedMotion || paused || raf || document.hidden) return;
 			lastFrame = 0;
 			raf = window.requestAnimationFrame(frame);
 		};
@@ -495,6 +498,14 @@
 			window.cancelAnimationFrame(raf);
 			raf = 0;
 			lastFrame = 0;
+		};
+
+		const setPaused = (nextPaused: boolean) => {
+			if (paused === nextPaused) return;
+			paused = nextPaused;
+			if (stage) stage.hidden = paused;
+			if (paused) stop();
+			else start();
 		};
 
 		const onVisibilityChange = () => {
@@ -513,6 +524,7 @@
 		};
 
 		resize();
+		const unsubscribePause = onAmbientPaused(setPaused);
 		window.addEventListener('resize', resize);
 		document.addEventListener('visibilitychange', onVisibilityChange);
 		if (typeof motionQuery.addEventListener === 'function') {
@@ -523,6 +535,7 @@
 		start();
 
 		return () => {
+			unsubscribePause();
 			stop();
 			window.removeEventListener('resize', resize);
 			document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -535,7 +548,7 @@
 	});
 </script>
 
-<div class="ambient-stage" aria-hidden="true">
+<div class="ambient-stage" aria-hidden="true" bind:this={stage}>
 	<canvas bind:this={canvas}></canvas>
 </div>
 

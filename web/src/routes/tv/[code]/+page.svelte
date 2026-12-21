@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import * as api from '#lib/api';
 	import { parseActivity } from '#lib/activity';
+	import { setAmbientPaused } from '#lib/ambient';
 	import ActivityToasts from '#lib/components/ActivityToasts.svelte';
 	import ConfettiBurst from '#lib/components/ConfettiBurst.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
@@ -172,6 +173,7 @@
 	const scoreFinal = $derived(room?.score ?? 0);
 	const scoreSongKey = $derived(room?.now_playing?.id ?? room?.now_playing?.video_id ?? '');
 	const showPlayback = $derived(!!room && room.phase === 'PLAYBACK' && !showCountdownHold);
+	const playbackForAmbient = $derived(room?.phase === 'PLAYBACK');
 	const showIframeLayer = $derived(!!room && engine === 'iframe' && room.phase === 'PLAYBACK');
 	const showDirectLayer = $derived(!!room && engine === 'direct' && room.phase === 'PLAYBACK');
 	const countdownTotal = $derived(Math.max(1, room?.countdown_total ?? 10));
@@ -225,6 +227,15 @@
 
 	$effect(() => {
 		if (showPlayback) syncFullscreen();
+	});
+
+	$effect(() => {
+		// The full-screen ambient canvas is hidden behind the opaque player
+		// layer while a song is playing; stop its animation during playback so
+		// it does not compete with the YouTube iframe or direct video decode.
+		if (!playbackForAmbient) return;
+		setAmbientPaused('tv-playback', true);
+		return () => setAmbientPaused('tv-playback', false);
 	});
 
 	$effect(() => {
