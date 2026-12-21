@@ -198,7 +198,8 @@
 		note: NoteSpec,
 		iconCx: number,
 		iconCy: number,
-		tile: number
+		tile: number,
+		dp: number
 	): void {
 		const i = tile * 0.22;
 		const iconColor = rgba(note.iconColor, note.alpha);
@@ -211,7 +212,7 @@
 			ctx.beginPath();
 			ctx.arc(iconCx - i * 0.4, iconCy + i * 0.65, i * 0.34, 0, Math.PI * 2);
 			ctx.fill();
-			ctx.lineWidth = 2;
+			ctx.lineWidth = 2 * dp;
 			ctx.beginPath();
 			ctx.moveTo(iconCx - i * 0.08, iconCy + i * 0.6);
 			ctx.lineTo(iconCx - i * 0.08, iconCy - i * 0.85);
@@ -219,7 +220,7 @@
 			ctx.lineTo(iconCx + i * 0.75, iconCy + i * 0.45);
 			ctx.stroke();
 		} else if (note.kind === 'mic') {
-			ctx.lineWidth = 2.2;
+			ctx.lineWidth = 2.2 * dp;
 			roundRectPath(
 				ctx,
 				iconCx - i * 0.42,
@@ -258,6 +259,8 @@
 
 	function drawAmbient(ctx: CanvasRenderingContext2D, w: number, h: number, t: number): void {
 		const minDim = Math.max(w, h);
+		// Match Android TV dp scaling (emulator reference viewport ≈ 914×411 dp).
+		const dp = Math.min(w / 914, h / 411);
 
 		// Base vertical gradient.
 		const background = ctx.createLinearGradient(0, 0, 0, h);
@@ -272,7 +275,7 @@
 		for (const dot of DOTS) {
 			ctx.fillStyle = rgba(WHITE, 0.42 * twinkle * dot.shade);
 			ctx.beginPath();
-			ctx.arc(dot.fx * w, dot.fy * h, dot.radius, 0, Math.PI * 2);
+			ctx.arc(dot.fx * w, dot.fy * h, dot.radius * dp, 0, Math.PI * 2);
 			ctx.fill();
 		}
 
@@ -331,10 +334,10 @@
 			const angleT = (t * Math.PI * 2) / orb.duration + orb.phase;
 			const wave = Math.sin(angleT);
 			const alt = 0.5 - 0.5 * Math.cos(angleT);
-			const radius = orb.size * 0.5 * (1 + 0.14 * alt);
+			const radius = orb.size * dp * 0.5 * (1 + 0.14 * alt);
 			const baseX = orb.fromRight ? w * (1 - orb.leftFrac) : w * orb.leftFrac;
-			const cx = baseX + 20 * alt;
-			const cy = orb.topFrac * h - 32 * alt + 8 * wave;
+			const cx = baseX + 20 * dp * alt;
+			const cy = orb.topFrac * h - 32 * dp * alt + 8 * dp * wave;
 			const glowRadius = radius * 1.35;
 			const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, glowRadius);
 			grad.addColorStop(0, rgba(orb.color, 0.58));
@@ -350,12 +353,12 @@
 		for (const note of NOTES) {
 			const angleT = (t * Math.PI * 2) / note.duration + note.phase;
 			const alt = 0.5 - 0.5 * Math.cos(angleT);
-			const tile = note.size;
+			const tile = note.size * dp;
 			const baseLeft = note.fromRight ? w * (1 - note.sideFrac) - tile : w * note.sideFrac;
 			const baseTop = note.topFrac * h;
 			const rotation = note.rotation * (1 - 2 * alt);
-			const driftX = 8 * alt;
-			const driftY = -22 * alt;
+			const driftX = 8 * dp * alt;
+			const driftY = -22 * dp * alt;
 			const centerX = baseLeft + tile / 2;
 			const centerY = baseTop + tile / 2;
 			ctx.save();
@@ -371,17 +374,17 @@
 			ctx.fillStyle = grad;
 			ctx.fill();
 			ctx.strokeStyle = rgba(WHITE, 0.14 * note.alpha);
-			ctx.lineWidth = 1;
+			ctx.lineWidth = dp;
 			ctx.stroke();
 
-			drawNoteIcon(ctx, note, centerX, centerY, tile);
+			drawNoteIcon(ctx, note, centerX, centerY, tile, dp);
 			ctx.restore();
 		}
 
 		// Equalizer bars at bottom corners.
-		const barWidth = 6.7;
-		const leftStart = 22;
-		const spacing = 11.5;
+		const barWidth = 6.7 * dp;
+		const leftStart = 22 * dp;
+		const spacing = 11.5 * dp;
 		for (let index = 0; index <= 6; index += 1) {
 			const leftFrac = (34 + ((index * 37) % 56)) / 100;
 			const leftDuration = 0.9 + (index % 3) * 0.32;
