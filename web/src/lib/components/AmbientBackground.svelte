@@ -1,464 +1,553 @@
 <script lang="ts">
-	import Icon from '#lib/components/Icon.svelte';
+	import { onMount } from 'svelte';
 
-	const NOTES = [
-		{ icon: 'music', size: 34, cls: 'note-1' },
-		{ icon: 'mic', size: 30, cls: 'note-2' },
-		{ icon: 'sparkles', size: 30, cls: 'note-3' },
-		{ icon: 'music', size: 28, cls: 'note-4' },
-		{ icon: 'star', size: 24, cls: 'note-5' },
-		{ icon: 'music', size: 26, cls: 'note-6' }
+	type Rgb = [number, number, number];
+
+	const PINK: Rgb = [255, 79, 163];
+	const CYAN: Rgb = [49, 217, 245];
+	const PURPLE: Rgb = [139, 92, 246];
+	const YELLOW: Rgb = [251, 191, 36];
+	const WHITE: Rgb = [255, 255, 255];
+	const TRANSPARENT: Rgb = [0, 0, 0];
+	const VIGNETTE: Rgb = [4, 2, 9];
+
+	function rgba(color: Rgb, alpha: number): string {
+		return `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${alpha})`;
+	}
+
+	interface DotSpec {
+		fx: number;
+		fy: number;
+		radius: number;
+		shade: number;
+	}
+
+	interface AuroraSpec {
+		baseX: number;
+		baseY: number;
+		radius: number;
+		centerColor: Rgb;
+		edgeColor: Rgb;
+		duration: number;
+		phase: number;
+		dx: number;
+		dy: number;
+		rotateDeg: number;
+	}
+
+	interface BeamSpec {
+		xFrac: number;
+		baseAngle: number;
+		sweep: number;
+		duration: number;
+		phase: number;
+		colorA: Rgb;
+		colorB: Rgb;
+	}
+
+	interface OrbSpec {
+		leftFrac: number;
+		topFrac: number;
+		fromRight: boolean;
+		size: number;
+		duration: number;
+		phase: number;
+		color: Rgb;
+	}
+
+	type NoteKind = 'music' | 'mic' | 'sparkles' | 'star';
+
+	interface NoteSpec {
+		topFrac: number;
+		sideFrac: number;
+		fromRight: boolean;
+		size: number;
+		rotation: number;
+		duration: number;
+		phase: number;
+		colorA: Rgb;
+		colorB: Rgb;
+		iconColor: Rgb;
+		kind: NoteKind;
+		alpha: number;
+	}
+
+	// Mirrors android-tv/app/src/main/java/com/croonqueue/tv/ui/AmbientWaitingBackground.kt
+	const AURORAS: AuroraSpec[] = [
+		{
+			baseX: -0.04,
+			baseY: 0.05,
+			radius: 0.34,
+			centerColor: PINK,
+			edgeColor: PINK,
+			duration: 22,
+			phase: 0,
+			dx: 0.07,
+			dy: 0.05,
+			rotateDeg: 18
+		},
+		{
+			baseX: 1.02,
+			baseY: 0.34,
+			radius: 0.32,
+			centerColor: CYAN,
+			edgeColor: PURPLE,
+			duration: 26,
+			phase: 1.4,
+			dx: -0.08,
+			dy: 0.07,
+			rotateDeg: -16
+		},
+		{
+			baseX: 0.56,
+			baseY: 1.08,
+			radius: 0.36,
+			centerColor: PURPLE,
+			edgeColor: PINK,
+			duration: 24,
+			phase: 2.7,
+			dx: 0.07,
+			dy: -0.06,
+			rotateDeg: 12
+		}
 	];
-	const EQ_BARS = [0, 1, 2, 3, 4, 5, 6];
+
+	const BEAMS: BeamSpec[] = [
+		{ xFrac: 0.12, baseAngle: 22, sweep: 5, duration: 19, phase: 0, colorA: CYAN, colorB: PINK },
+		{ xFrac: 0.48, baseAngle: -18, sweep: 6, duration: 24, phase: 1.8, colorA: PINK, colorB: PURPLE },
+		{ xFrac: 0.86, baseAngle: 30, sweep: 5, duration: 21, phase: 3.4, colorA: PURPLE, colorB: CYAN }
+	];
+
+	const ORBS: OrbSpec[] = [
+		{ leftFrac: 0.08, topFrac: 0.34, fromRight: false, size: 112, duration: 11, phase: 0, color: [255, 107, 183] },
+		{ leftFrac: 0.12, topFrac: 0.26, fromRight: true, size: 72, duration: 14, phase: 2.4, color: [82, 232, 255] },
+		{ leftFrac: 0.22, topFrac: 0.14, fromRight: false, size: 88, duration: 13, phase: 4.8, color: [170, 126, 255] },
+		{ leftFrac: 0.24, topFrac: 0.22, fromRight: true, size: 48, duration: 10, phase: 1.9, color: [255, 217, 102] },
+		{ leftFrac: 0.08, topFrac: 0.42, fromRight: true, size: 35, duration: 12, phase: 3.6, color: [255, 157, 214] }
+	];
+
+	const NOTES: NoteSpec[] = [
+		{ topFrac: 0.1, sideFrac: 0.06, fromRight: false, size: 64, rotation: -12, duration: 8, phase: 0, colorA: PINK, colorB: PURPLE, iconColor: WHITE, kind: 'music', alpha: 1 },
+		{ topFrac: 0.17, sideFrac: 0.08, fromRight: true, size: 64, rotation: 11, duration: 10.5, phase: 1.7, colorA: CYAN, colorB: PURPLE, iconColor: CYAN, kind: 'mic', alpha: 1 },
+		{ topFrac: 0.5, sideFrac: 0.03, fromRight: false, size: 64, rotation: 9, duration: 12, phase: 3.1, colorA: YELLOW, colorB: PINK, iconColor: YELLOW, kind: 'sparkles', alpha: 1 },
+		{ topFrac: 0.58, sideFrac: 0.04, fromRight: true, size: 54, rotation: -9, duration: 9.5, phase: 4.4, colorA: PINK, colorB: PURPLE, iconColor: WHITE, kind: 'music', alpha: 1 },
+		{ topFrac: 0.78, sideFrac: 0.14, fromRight: false, size: 48, rotation: 16, duration: 11.5, phase: 2.3, colorA: WHITE, colorB: WHITE, iconColor: [255, 209, 102], kind: 'star', alpha: 1 },
+		{ topFrac: 0.36, sideFrac: 0.21, fromRight: true, size: 45, rotation: -14, duration: 13, phase: 5.2, colorA: PURPLE, colorB: CYAN, iconColor: WHITE, kind: 'music', alpha: 0.75 }
+	];
+
+	function makeDots(): DotSpec[] {
+		// Simple deterministic PRNG so the 26 twinkling dots stay consistent.
+		let state = 11;
+		const random = () => {
+			state = (state + 0x6d2b79f5) | 0;
+			let t = Math.imul(state ^ (state >>> 15), 1 | state);
+			t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+		};
+		const dots: DotSpec[] = [];
+		for (let index = 0; index < 26; index += 1) {
+			const fx = random();
+			const fy = random();
+			const radius = 0.8 + random() * 1.4;
+			const shade = 0.6 + random() * 0.4;
+			dots.push({ fx, fy, radius, shade });
+		}
+		return dots;
+	}
+
+	const DOTS = makeDots();
+
+	function roundRectPath(
+		ctx: CanvasRenderingContext2D,
+		x: number,
+		y: number,
+		width: number,
+		height: number,
+		radius: number
+	): void {
+		const r = Math.min(radius, width / 2, height / 2);
+		ctx.beginPath();
+		ctx.moveTo(x + r, y);
+		ctx.lineTo(x + width - r, y);
+		ctx.arcTo(x + width, y, x + width, y + r, r);
+		ctx.lineTo(x + width, y + height - r);
+		ctx.arcTo(x + width, y + height, x + width - r, y + height, r);
+		ctx.lineTo(x + r, y + height);
+		ctx.arcTo(x, y + height, x, y + height - r, r);
+		ctx.lineTo(x, y + r);
+		ctx.arcTo(x, y, x + r, y, r);
+		ctx.closePath();
+	}
+
+	function drawDiamond(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+		ctx.beginPath();
+		ctx.moveTo(cx, cy - r);
+		ctx.lineTo(cx + r * 0.32, cy - r * 0.32);
+		ctx.lineTo(cx + r, cy);
+		ctx.lineTo(cx + r * 0.32, cy + r * 0.32);
+		ctx.lineTo(cx, cy + r);
+		ctx.lineTo(cx - r * 0.32, cy + r * 0.32);
+		ctx.lineTo(cx - r, cy);
+		ctx.lineTo(cx - r * 0.32, cy - r * 0.32);
+		ctx.closePath();
+		ctx.fill();
+	}
+
+	function drawNoteIcon(
+		ctx: CanvasRenderingContext2D,
+		note: NoteSpec,
+		iconCx: number,
+		iconCy: number,
+		tile: number
+	): void {
+		const i = tile * 0.22;
+		const iconColor = rgba(note.iconColor, note.alpha);
+		ctx.fillStyle = iconColor;
+		ctx.strokeStyle = iconColor;
+		ctx.lineCap = 'round';
+		ctx.lineJoin = 'round';
+
+		if (note.kind === 'music') {
+			ctx.beginPath();
+			ctx.arc(iconCx - i * 0.4, iconCy + i * 0.65, i * 0.34, 0, Math.PI * 2);
+			ctx.fill();
+			ctx.lineWidth = 2;
+			ctx.beginPath();
+			ctx.moveTo(iconCx - i * 0.08, iconCy + i * 0.6);
+			ctx.lineTo(iconCx - i * 0.08, iconCy - i * 0.85);
+			ctx.lineTo(iconCx + i * 0.75, iconCy - i * 0.55);
+			ctx.lineTo(iconCx + i * 0.75, iconCy + i * 0.45);
+			ctx.stroke();
+		} else if (note.kind === 'mic') {
+			ctx.lineWidth = 2.2;
+			roundRectPath(
+				ctx,
+				iconCx - i * 0.42,
+				iconCy - i * 0.95,
+				i * 0.84,
+				i * 1.25,
+				i * 0.42
+			);
+			ctx.stroke();
+			ctx.beginPath();
+			ctx.ellipse(iconCx, iconCy + i * 0.145, i * 0.7, i * 0.525, 0, 0, Math.PI);
+			ctx.stroke();
+			ctx.beginPath();
+			ctx.moveTo(iconCx, iconCy + i * 0.68);
+			ctx.lineTo(iconCx, iconCy + i * 1.02);
+			ctx.stroke();
+		} else if (note.kind === 'sparkles') {
+			drawDiamond(ctx, iconCx - i * 0.15, iconCy - i * 0.2, i * 0.78);
+			drawDiamond(ctx, iconCx + i * 0.62, iconCy - i * 0.62, i * 0.34);
+		} else {
+			const cx = iconCx;
+			const cy = iconCy + i * 0.06;
+			ctx.beginPath();
+			for (let point = 0; point < 10; point += 1) {
+				const r = point % 2 === 0 ? i * 0.95 : i * 0.42;
+				const angle = -Math.PI / 2 + (point * Math.PI) / 5;
+				const px = cx + Math.cos(angle) * r;
+				const py = cy + Math.sin(angle) * r;
+				if (point === 0) ctx.moveTo(px, py);
+				else ctx.lineTo(px, py);
+			}
+			ctx.closePath();
+			ctx.fill();
+		}
+	}
+
+	function drawAmbient(ctx: CanvasRenderingContext2D, w: number, h: number, t: number): void {
+		const minDim = Math.max(w, h);
+
+		// Base vertical gradient.
+		const background = ctx.createLinearGradient(0, 0, 0, h);
+		background.addColorStop(0, '#070312');
+		background.addColorStop(0.5, '#14081f');
+		background.addColorStop(1, '#070312');
+		ctx.fillStyle = background;
+		ctx.fillRect(0, 0, w, h);
+
+		// Twinkling background dots.
+		const twinkle = 0.22 + 0.33 * ((Math.sin((t / 7) * Math.PI * 2) + 1) / 2);
+		for (const dot of DOTS) {
+			ctx.fillStyle = rgba(WHITE, 0.42 * twinkle * dot.shade);
+			ctx.beginPath();
+			ctx.arc(dot.fx * w, dot.fy * h, dot.radius, 0, Math.PI * 2);
+			ctx.fill();
+		}
+
+		// Drifting aurora blobs.
+		for (const aurora of AURORAS) {
+			const angleT = (t * Math.PI * 2) / aurora.duration + aurora.phase;
+			const wave = Math.sin(angleT);
+			const alt = 0.5 - 0.5 * Math.cos(angleT);
+			const cx = aurora.baseX * w + aurora.dx * w * wave;
+			const cy = aurora.baseY * h + aurora.dy * h * wave;
+			const r = minDim * aurora.radius * (1 + 0.09 * alt);
+			ctx.save();
+			ctx.translate(cx, cy);
+			ctx.rotate(((aurora.rotateDeg * alt * 0.35) * Math.PI) / 180);
+			ctx.translate(-cx, -cy);
+			const grad = ctx.createRadialGradient(
+				cx - r * 0.18,
+				cy - r * 0.18,
+				0,
+				cx - r * 0.18,
+				cy - r * 0.18,
+				r
+			);
+			grad.addColorStop(0, rgba(aurora.centerColor, 0.66));
+			grad.addColorStop(0.5, rgba(aurora.edgeColor, 0.16));
+			grad.addColorStop(1, rgba(TRANSPARENT, 0));
+			ctx.fillStyle = grad;
+			ctx.beginPath();
+			ctx.arc(cx, cy, r, 0, Math.PI * 2);
+			ctx.fill();
+			ctx.restore();
+		}
+
+		// Sweeping light beams.
+		for (const beam of BEAMS) {
+			const angleT = (t * Math.PI * 2) / beam.duration + beam.phase;
+			const wave = Math.sin(angleT);
+			const angle = beam.baseAngle + beam.sweep * wave;
+			const shift = w * 0.035 * Math.sin(angleT + 0.8);
+			const x = beam.xFrac * w + shift;
+			ctx.save();
+			ctx.translate(x, 0);
+			ctx.rotate((angle * Math.PI) / 180);
+			const grad = ctx.createLinearGradient(0, -h * 0.12, 0, h * 1.35);
+			grad.addColorStop(0, rgba(TRANSPARENT, 0));
+			grad.addColorStop(0.35, rgba(beam.colorA, 0.12));
+			grad.addColorStop(0.62, rgba(beam.colorB, 0.1));
+			grad.addColorStop(1, rgba(TRANSPARENT, 0));
+			ctx.fillStyle = grad;
+			ctx.fillRect(-w * 0.055, -h * 0.3, w * 0.11, h * 1.7);
+			ctx.restore();
+		}
+
+		// Floating orbs.
+		for (const orb of ORBS) {
+			const angleT = (t * Math.PI * 2) / orb.duration + orb.phase;
+			const wave = Math.sin(angleT);
+			const alt = 0.5 - 0.5 * Math.cos(angleT);
+			const radius = orb.size * 0.5 * (1 + 0.14 * alt);
+			const baseX = orb.fromRight ? w * (1 - orb.leftFrac) : w * orb.leftFrac;
+			const cx = baseX + 20 * alt;
+			const cy = orb.topFrac * h - 32 * alt + 8 * wave;
+			const glowRadius = radius * 1.35;
+			const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, glowRadius);
+			grad.addColorStop(0, rgba(orb.color, 0.58));
+			grad.addColorStop(0.5, rgba(orb.color, 0.08));
+			grad.addColorStop(1, rgba(TRANSPARENT, 0));
+			ctx.fillStyle = grad;
+			ctx.beginPath();
+			ctx.arc(cx, cy, glowRadius, 0, Math.PI * 2);
+			ctx.fill();
+		}
+
+		// Floating note tiles.
+		for (const note of NOTES) {
+			const angleT = (t * Math.PI * 2) / note.duration + note.phase;
+			const alt = 0.5 - 0.5 * Math.cos(angleT);
+			const tile = note.size;
+			const baseLeft = note.fromRight ? w * (1 - note.sideFrac) - tile : w * note.sideFrac;
+			const baseTop = note.topFrac * h;
+			const rotation = note.rotation * (1 - 2 * alt);
+			const driftX = 8 * alt;
+			const driftY = -22 * alt;
+			const centerX = baseLeft + tile / 2;
+			const centerY = baseTop + tile / 2;
+			ctx.save();
+			ctx.translate(driftX, driftY);
+			ctx.translate(centerX, centerY);
+			ctx.rotate((rotation * Math.PI) / 180);
+			ctx.translate(-centerX, -centerY);
+
+			const grad = ctx.createLinearGradient(baseLeft, baseTop, baseLeft + tile, baseTop + tile);
+			grad.addColorStop(0, rgba(note.colorA, 0.22 * note.alpha));
+			grad.addColorStop(1, rgba(note.colorB, 0.1 * note.alpha));
+			roundRectPath(ctx, baseLeft, baseTop, tile, tile, tile * 0.28);
+			ctx.fillStyle = grad;
+			ctx.fill();
+			ctx.strokeStyle = rgba(WHITE, 0.14 * note.alpha);
+			ctx.lineWidth = 1;
+			ctx.stroke();
+
+			drawNoteIcon(ctx, note, centerX, centerY, tile);
+			ctx.restore();
+		}
+
+		// Equalizer bars at bottom corners.
+		const barWidth = 6.7;
+		const leftStart = 22;
+		const spacing = 11.5;
+		for (let index = 0; index <= 6; index += 1) {
+			const leftFrac = (34 + ((index * 37) % 56)) / 100;
+			const leftDuration = 0.9 + (index % 3) * 0.32;
+			const leftWave =
+				0.5 - 0.5 * Math.cos((t * Math.PI * 2) / leftDuration + index * 0.17);
+			const leftHeight = h * leftFrac * (0.35 + 0.65 * leftWave);
+			const leftGradient = ctx.createLinearGradient(0, h - leftHeight, 0, h);
+			leftGradient.addColorStop(0, rgba(PINK, 0.04));
+			leftGradient.addColorStop(1, rgba(CYAN, 0.32));
+			ctx.globalAlpha = 0.65;
+			roundRectPath(ctx, leftStart + index * spacing, h - leftHeight, barWidth, leftHeight, barWidth);
+			ctx.fillStyle = leftGradient;
+			ctx.fill();
+			ctx.globalAlpha = 1;
+
+			const rightFrac = (38 + ((index * 29) % 52)) / 100;
+			const rightDuration = 1.05 + (index % 2) * 0.3;
+			const rightWave =
+				0.5 - 0.5 * Math.cos((t * Math.PI * 2) / rightDuration + index * 0.21);
+			const rightHeight = h * rightFrac * (0.35 + 0.65 * rightWave);
+			const rightGradient = ctx.createLinearGradient(0, h - rightHeight, 0, h);
+			rightGradient.addColorStop(0, rgba(PINK, 0.04));
+			rightGradient.addColorStop(1, rgba(CYAN, 0.32));
+			ctx.globalAlpha = 0.65;
+			roundRectPath(
+				ctx,
+				w - leftStart - index * spacing - barWidth,
+				h - rightHeight,
+				barWidth,
+				rightHeight,
+				barWidth
+			);
+			ctx.fillStyle = rightGradient;
+			ctx.fill();
+			ctx.globalAlpha = 1;
+		}
+
+		// Vignette.
+		const vignette = ctx.createRadialGradient(
+			w * 0.5,
+			h * 0.45,
+			0,
+			w * 0.5,
+			h * 0.45,
+			Math.max(w, h) * 0.72
+		);
+		vignette.addColorStop(0, rgba(TRANSPARENT, 0));
+		vignette.addColorStop(0.48, rgba(TRANSPARENT, 0));
+		vignette.addColorStop(1, rgba(VIGNETTE, 0.55));
+		ctx.fillStyle = vignette;
+		ctx.fillRect(0, 0, w, h);
+		const edgeShade = ctx.createLinearGradient(0, 0, 0, h);
+		edgeShade.addColorStop(0, rgba(VIGNETTE, 0.18));
+		edgeShade.addColorStop(0.22, rgba(TRANSPARENT, 0));
+		edgeShade.addColorStop(0.78, rgba(TRANSPARENT, 0));
+		edgeShade.addColorStop(1, rgba(VIGNETTE, 0.36));
+		ctx.fillStyle = edgeShade;
+		ctx.fillRect(0, 0, w, h);
+	}
+
+	let canvas: HTMLCanvasElement | null = null;
+
+	onMount(() => {
+		if (!canvas) return;
+		let ctx: CanvasRenderingContext2D | null = null;
+		let raf = 0;
+		let elapsed = 0;
+		let lastFrame = 0;
+		let width = 0;
+		let height = 0;
+		let dpr = 1;
+
+		const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+		let reducedMotion = motionQuery.matches;
+
+		const resize = () => {
+			if (!canvas) return;
+			width = window.innerWidth;
+			height = window.innerHeight;
+			dpr = Math.min(window.devicePixelRatio || 1, 2);
+			canvas.width = Math.max(1, Math.round(width * dpr));
+			canvas.height = Math.max(1, Math.round(height * dpr));
+			ctx = canvas.getContext('2d');
+			draw(elapsed);
+		};
+
+		const draw = (time: number) => {
+			if (!ctx) return;
+			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			drawAmbient(ctx, width, height, reducedMotion ? 0 : time);
+		};
+
+		const frame = (now: number) => {
+			if (lastFrame) elapsed += (now - lastFrame) / 1000;
+			lastFrame = now;
+			draw(elapsed);
+			raf = window.requestAnimationFrame(frame);
+		};
+
+		const start = () => {
+			if (reducedMotion || raf || document.hidden) return;
+			lastFrame = 0;
+			raf = window.requestAnimationFrame(frame);
+		};
+
+		const stop = () => {
+			if (!raf) return;
+			window.cancelAnimationFrame(raf);
+			raf = 0;
+			lastFrame = 0;
+		};
+
+		const onVisibilityChange = () => {
+			if (document.hidden) stop();
+			else start();
+		};
+
+		const onMotionChange = () => {
+			reducedMotion = motionQuery.matches;
+			if (reducedMotion) {
+				stop();
+				draw(0);
+			} else {
+				start();
+			}
+		};
+
+		resize();
+		window.addEventListener('resize', resize);
+		document.addEventListener('visibilitychange', onVisibilityChange);
+		if (typeof motionQuery.addEventListener === 'function') {
+			motionQuery.addEventListener('change', onMotionChange);
+		} else if (typeof motionQuery.addListener === 'function') {
+			motionQuery.addListener(onMotionChange);
+		}
+		start();
+
+		return () => {
+			stop();
+			window.removeEventListener('resize', resize);
+			document.removeEventListener('visibilitychange', onVisibilityChange);
+			if (typeof motionQuery.removeEventListener === 'function') {
+				motionQuery.removeEventListener('change', onMotionChange);
+			} else if (typeof motionQuery.removeListener === 'function') {
+				motionQuery.removeListener(onMotionChange);
+			}
+		};
+	});
 </script>
 
 <div class="ambient-stage" aria-hidden="true">
-	<div class="ambient-aurora aurora-1"></div>
-	<div class="ambient-aurora aurora-2"></div>
-	<div class="ambient-aurora aurora-3"></div>
-
-	<div class="ambient-beam beam-1"></div>
-	<div class="ambient-beam beam-2"></div>
-	<div class="ambient-beam beam-3"></div>
-
-	<div class="ambient-orb orb-1"></div>
-	<div class="ambient-orb orb-2"></div>
-	<div class="ambient-orb orb-3"></div>
-	<div class="ambient-orb orb-4"></div>
-	<div class="ambient-orb orb-5"></div>
-
-	{#each NOTES as note (note.cls)}
-		<span class="ambient-note {note.cls}">
-			<Icon name={note.icon} size={note.size} />
-		</span>
-	{/each}
-
-	{#each EQ_BARS as index (index)}
-		<span
-			class="eq-bar eq-left"
-			style={`--eq-index: ${index}; --bar-duration: ${0.9 + (index % 3) * 0.32}s; --bar-delay: -${index * 0.17}s; --bar-height: ${34 + ((index * 37) % 56)}%`}
-		></span>
-		<span
-			class="eq-bar eq-right"
-			style={`--eq-index: ${index}; --bar-duration: ${1.05 + (index % 2) * 0.3}s; --bar-delay: -${index * 0.21}s; --bar-height: ${38 + ((index * 29) % 52)}%`}
-		></span>
-	{/each}
-
-	<div class="ambient-vignette"></div>
+	<canvas bind:this={canvas}></canvas>
 </div>
 
 <style>
 	.ambient-stage {
 		position: fixed;
-		top: 0;
-		right: 0;
-		bottom: 0;
-		left: 0;
 		inset: 0;
 		z-index: 0;
 		overflow: hidden;
 		pointer-events: none;
 	}
 
-	.ambient-stage::before {
-		content: '';
-		position: absolute;
-		top: 0;
-		right: 0;
-		bottom: 0;
-		left: 0;
-		inset: 0;
-		background-image:
-			radial-gradient(circle at 14% 22%, rgba(255, 255, 255, 0.5) 1px, transparent 1.8px),
-			radial-gradient(circle at 78% 14%, rgba(255, 255, 255, 0.35) 1px, transparent 1.8px),
-			radial-gradient(circle at 62% 68%, rgba(255, 255, 255, 0.3) 1px, transparent 1.8px),
-			radial-gradient(circle at 26% 82%, rgba(255, 255, 255, 0.28) 1px, transparent 1.8px),
-			radial-gradient(circle at 90% 56%, rgba(255, 255, 255, 0.25) 1px, transparent 1.8px);
-		opacity: 0.45;
-		animation: twinkle 7s ease-in-out infinite alternate;
-	}
-
-	.ambient-aurora {
-		position: absolute;
-		border-radius: 42% 58% 63% 37% / 44% 39% 61% 56%;
-		opacity: 0.52;
-		will-change: transform;
-		mix-blend-mode: screen;
-	}
-
-	.aurora-1 {
-		width: 60vw;
-		height: 60vw;
-		min-width: 26rem;
-		min-height: 26rem;
-		top: -22vw;
-		left: -14vw;
-		background: radial-gradient(circle at 35% 35%, rgba(255, 79, 163, 0.75), rgba(255, 79, 163, 0.12) 62%, transparent 72%);
-		animation: aurora-drift-1 22s ease-in-out infinite alternate;
-	}
-
-	.aurora-2 {
-		width: 56vw;
-		height: 56vw;
-		min-width: 24rem;
-		min-height: 24rem;
-		top: 8vh;
-		right: -20vw;
-		background: radial-gradient(circle at 50% 50%, rgba(49, 217, 245, 0.62), rgba(139, 92, 246, 0.16) 58%, transparent 72%);
-		animation: aurora-drift-2 26s ease-in-out infinite alternate;
-	}
-
-	.aurora-3 {
-		width: 64vw;
-		height: 48vw;
-		min-width: 26rem;
-		min-height: 22rem;
-		bottom: -24vw;
-		left: 24vw;
-		background: radial-gradient(circle at 50% 50%, rgba(139, 92, 246, 0.66), rgba(255, 79, 163, 0.14) 58%, transparent 72%);
-		animation: aurora-drift-3 24s ease-in-out infinite alternate;
-	}
-
-	.ambient-beam {
-		position: absolute;
-		top: -30vh;
-		width: 12vw;
-		min-width: 5rem;
-		height: 160vh;
-		background: linear-gradient(to bottom, transparent, rgba(49, 217, 245, 0.13) 35%, rgba(255, 79, 163, 0.11) 60%, transparent);
-		-webkit-mask-image: linear-gradient(to right, transparent, #000 28%, #000 72%, transparent);
-		mask-image: linear-gradient(to right, transparent, #000 28%, #000 72%, transparent);
-		transform-origin: top center;
-		opacity: 0.75;
-		will-change: transform;
-	}
-
-	.beam-1 {
-		left: 12%;
-		transform: rotate(22deg);
-		animation: beam-sweep-1 19s ease-in-out infinite alternate;
-	}
-
-	.beam-2 {
-		left: 48%;
-		width: 9vw;
-		background: linear-gradient(to bottom, transparent, rgba(255, 79, 163, 0.13) 40%, rgba(139, 92, 246, 0.12) 66%, transparent);
-		transform: rotate(-18deg);
-		animation: beam-sweep-2 24s ease-in-out infinite alternate;
-	}
-
-	.beam-3 {
-		right: 4%;
-		width: 14vw;
-		background: linear-gradient(to bottom, transparent, rgba(139, 92, 246, 0.12) 42%, rgba(49, 217, 245, 0.12) 66%, transparent);
-		transform: rotate(30deg);
-		animation: beam-sweep-3 21s ease-in-out infinite alternate;
-	}
-
-	.ambient-orb {
-		position: absolute;
-		border-radius: 999px;
-		opacity: 0.55;
-		will-change: transform;
-	}
-
-	.orb-1 {
-		width: 7rem;
-		height: 7rem;
-		left: 8%;
-		top: 34%;
-		background: radial-gradient(circle at 35% 35%, rgba(255, 107, 183, 0.85), rgba(255, 79, 163, 0.08) 62%, transparent 100%);
-		animation: orb-float 11s ease-in-out infinite alternate;
-	}
-
-	.orb-2 {
-		width: 4.5rem;
-		height: 4.5rem;
-		right: 12%;
-		top: 26%;
-		background: radial-gradient(circle at 35% 35%, rgba(82, 232, 255, 0.8), rgba(49, 217, 245, 0.06) 62%, transparent 100%);
-		animation: orb-float 14s -4s ease-in-out infinite alternate;
-	}
-
-	.orb-3 {
-		width: 5.5rem;
-		height: 5.5rem;
-		left: 22%;
-		bottom: 14%;
-		background: radial-gradient(circle at 35% 35%, rgba(170, 126, 255, 0.8), rgba(139, 92, 246, 0.06) 62%, transparent 100%);
-		animation: orb-float 13s -7s ease-in-out infinite alternate;
-	}
-
-	.orb-4 {
-		width: 3rem;
-		height: 3rem;
-		right: 24%;
-		bottom: 22%;
-		background: radial-gradient(circle at 35% 35%, rgba(255, 217, 102, 0.75), rgba(251, 191, 36, 0.05) 62%, transparent 100%);
-		animation: orb-float 10s -3s ease-in-out infinite alternate;
-	}
-
-	.orb-5 {
-		width: 2.2rem;
-		height: 2.2rem;
-		right: 8%;
-		bottom: 42%;
-		background: radial-gradient(circle at 35% 35%, rgba(255, 157, 214, 0.78), rgba(255, 79, 163, 0.05) 62%, transparent 100%);
-		animation: orb-float 12s -6s ease-in-out infinite alternate;
-	}
-
-	.ambient-note {
-		--rot: 0deg;
-		position: absolute;
-		width: 4rem;
-		height: 4rem;
-		display: grid;
-		place-items: center;
-		border-radius: 1.35rem;
-		color: rgba(255, 255, 255, 0.8);
-		background: linear-gradient(145deg, rgba(255, 79, 163, 0.2), rgba(139, 92, 246, 0.09));
-		border: 1px solid rgba(255, 255, 255, 0.14);
-		box-shadow: 0 18px 42px rgba(0, 0, 0, 0.24);
-		transform: rotate(var(--rot));
-		animation: note-drift 9s ease-in-out infinite alternate;
-		will-change: transform;
-	}
-
-	.note-1 {
-		top: 10%;
-		left: 6%;
-		--rot: -12deg;
-		animation-duration: 8s;
-	}
-
-	.note-2 {
-		top: 17%;
-		right: 8%;
-		--rot: 11deg;
-		animation-duration: 10.5s;
-		color: var(--cyan);
-		background: linear-gradient(145deg, rgba(49, 217, 245, 0.22), rgba(139, 92, 246, 0.1));
-	}
-
-	.note-3 {
-		top: 50%;
-		left: 3%;
-		--rot: 9deg;
-		animation-duration: 12s;
-		color: var(--yellow);
-		background: linear-gradient(145deg, rgba(251, 191, 36, 0.17), rgba(255, 79, 163, 0.1));
-	}
-
-	.note-4 {
-		top: 58%;
-		right: 4%;
-		--rot: -9deg;
-		animation-duration: 9.5s;
-		width: 3.4rem;
-		height: 3.4rem;
-	}
-
-	.note-5 {
-		top: 78%;
-		left: 14%;
-		--rot: 16deg;
-		animation-duration: 11.5s;
-		width: 3rem;
-		height: 3rem;
-		color: #ffd166;
-		background: rgba(255, 255, 255, 0.04);
-	}
-
-	.note-6 {
-		top: 36%;
-		right: 21%;
-		--rot: -14deg;
-		animation-duration: 13s;
-		width: 2.8rem;
-		height: 2.8rem;
-		opacity: 0.75;
-		background: linear-gradient(145deg, rgba(139, 92, 246, 0.22), rgba(49, 217, 245, 0.09));
-	}
-
-	.eq-bar {
-		position: absolute;
-		bottom: 0;
-		width: 0.42rem;
-		height: var(--bar-height);
-		border-radius: 999px 999px 0 0;
-		background: linear-gradient(to top, rgba(255, 79, 163, 0.04), rgba(49, 217, 245, 0.32));
-		transform-origin: bottom;
-		animation: eq-bounce var(--bar-duration) ease-in-out infinite alternate;
-		animation-delay: var(--bar-delay);
-		opacity: 0.65;
-		will-change: transform;
-	}
-
-	.eq-left {
-		left: calc(1.4rem + var(--eq-index, 0) * 0.72rem);
-	}
-
-	.eq-right {
-		right: calc(1.4rem + var(--eq-index, 0) * 0.72rem);
-	}
-
-	.ambient-vignette {
-		position: absolute;
-		top: 0;
-		right: 0;
-		bottom: 0;
-		left: 0;
-		inset: 0;
-		background:
-			radial-gradient(120% 90% at 50% 45%, transparent 48%, rgba(4, 2, 9, 0.55) 100%),
-			linear-gradient(to bottom, rgba(4, 2, 9, 0.18), transparent 22%, transparent 78%, rgba(4, 2, 9, 0.36));
-	}
-
-	@keyframes twinkle {
-		from {
-			opacity: 0.22;
-		}
-		to {
-			opacity: 0.55;
-		}
-	}
-
-	@keyframes aurora-drift-1 {
-		from {
-			transform: translate3d(-4%, -3%, 0) scale(1) rotate(0deg);
-		}
-		to {
-			transform: translate3d(10%, 8%, 0) scale(1.18) rotate(18deg);
-		}
-	}
-
-	@keyframes aurora-drift-2 {
-		from {
-			transform: translate3d(5%, -6%, 0) scale(1.05) rotate(0deg);
-		}
-		to {
-			transform: translate3d(-11%, 10%, 0) scale(1.2) rotate(-16deg);
-		}
-	}
-
-	@keyframes aurora-drift-3 {
-		from {
-			transform: translate3d(-6%, 6%, 0) scale(1);
-		}
-		to {
-			transform: translate3d(9%, -9%, 0) scale(1.16);
-		}
-	}
-
-	@keyframes beam-sweep-1 {
-		from {
-			transform: rotate(18deg) translateX(-4vw);
-			opacity: 0.45;
-		}
-		to {
-			transform: rotate(28deg) translateX(6vw);
-			opacity: 0.85;
-		}
-	}
-
-	@keyframes beam-sweep-2 {
-		from {
-			transform: rotate(-23deg) translateX(5vw);
-			opacity: 0.4;
-		}
-		to {
-			transform: rotate(-11deg) translateX(-6vw);
-			opacity: 0.8;
-		}
-	}
-
-	@keyframes beam-sweep-3 {
-		from {
-			transform: rotate(24deg) translateX(-3vw);
-			opacity: 0.4;
-		}
-		to {
-			transform: rotate(34deg) translateX(4vw);
-			opacity: 0.78;
-		}
-	}
-
-	@keyframes orb-float {
-		from {
-			transform: translate3d(0, 0, 0) scale(1);
-		}
-		to {
-			transform: translate3d(1.6rem, -2.4rem, 0) scale(1.14);
-		}
-	}
-
-	@keyframes note-drift {
-		from {
-			transform: translateY(0) rotate(var(--rot));
-		}
-		to {
-			transform: translateY(-22px) translateX(8px) rotate(calc(var(--rot) * -1));
-		}
-	}
-
-	@keyframes eq-bounce {
-		from {
-			transform: scaleY(0.35);
-		}
-		to {
-			transform: scaleY(1);
-		}
-	}
-
-	@media (max-width: 640px) {
-		.ambient-note {
-			opacity: 0.45;
-			width: 3rem;
-			height: 3rem;
-			border-radius: 1rem;
-		}
-
-		.note-1 {
-			left: -0.5rem;
-		}
-
-		.note-2 {
-			right: -0.5rem;
-		}
-
-		.note-3 {
-			left: -0.6rem;
-		}
-
-		.note-4 {
-			right: -0.5rem;
-		}
-
-		.note-6 {
-			display: none;
-		}
-
-		.ambient-beam {
-			opacity: 0.45;
-		}
-
-		.eq-bar {
-			width: 0.3rem;
-		}
-
-		.eq-left {
-			left: calc(0.7rem + var(--eq-index, 0) * 0.5rem);
-		}
-
-		.eq-right {
-			right: calc(0.7rem + var(--eq-index, 0) * 0.5rem);
-		}
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.ambient-stage *,
-		.ambient-stage::before {
-			animation: none !important;
-		}
+	.ambient-stage canvas {
+		display: block;
+		width: 100%;
+		height: 100%;
 	}
 </style>
