@@ -61,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -108,7 +109,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.croonqueue.tv.R
 import com.croonqueue.tv.TvUiState
+import com.croonqueue.tv.data.ActivityEvent
 import com.croonqueue.tv.data.QueueItem
+import com.croonqueue.tv.data.RoomSettings
 import com.croonqueue.tv.data.RoomSnapshot
 import com.croonqueue.tv.data.RoomSocket
 import com.croonqueue.tv.player.ScoreSounds
@@ -266,6 +269,46 @@ fun RoomScreen(
             )
         }
 
+        val showActivityToasts = room.phase != "INTRO" &&
+            room.phase != "NEXT" &&
+            room.phase != "SCORE"
+        val hasActivityToasts = showActivityToasts && ui.activityToasts.isNotEmpty()
+        val bottomLeftAssembly = waitingScreenVisible || room.phase == "PLAYBACK"
+        if (bottomLeftAssembly) {
+            if (!visibleToast.isNullOrBlank() || hasActivityToasts) {
+                val bottomOffset = if (room.phase == "PLAYBACK") {
+                    if (compact) 64.dp else 84.dp
+                } else {
+                    if (compact) 12.dp else 18.dp
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(
+                            start = if (compact) 18.dp else 42.dp,
+                            end = if (compact) 18.dp else 42.dp,
+                            bottom = bottomOffset,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+                    horizontalAlignment = Alignment.Start,
+                ) {
+                    if (!visibleToast.isNullOrBlank()) {
+                        BannerText(
+                            text = visibleToast.orEmpty(),
+                            modifier = Modifier.widthIn(max = if (compact) 360.dp else 430.dp),
+                        )
+                    }
+                    if (hasActivityToasts) {
+                        ActivityToastStack(
+                            activities = ui.activityToasts,
+                            compact = compact,
+                            horizontalAlignment = Alignment.Start,
+                        )
+                    }
+                }
+            }
+        }
+
         RoomCornerActions(
             muted = room.muted,
             onToggleMute = onToggleMute,
@@ -276,8 +319,7 @@ fun RoomScreen(
                 .padding(horizontal = if (room.phase == "PLAYBACK") 16.dp else 12.dp, vertical = 10.dp),
         )
 
-        if (!visibleToast.isNullOrBlank()) {
-            val isPlayback = room.phase == "PLAYBACK"
+        if (!bottomLeftAssembly && !visibleToast.isNullOrBlank()) {
             BannerText(
                 text = visibleToast.orEmpty(),
                 modifier = Modifier
@@ -285,7 +327,7 @@ fun RoomScreen(
                     .padding(
                         start = 24.dp,
                         end = 24.dp,
-                        bottom = if (isPlayback) 108.dp else 58.dp,
+                        bottom = 58.dp,
                     ),
             )
         }
@@ -312,6 +354,75 @@ fun RoomScreen(
         )
 
         RoomDialog.Hidden -> Unit
+    }
+}
+
+@Composable
+private fun ActivityToastStack(
+    activities: List<ActivityEvent>,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    horizontalAlignment: Alignment.Horizontal = Alignment.End,
+) {
+    Column(
+        modifier = modifier.widthIn(max = if (compact) 250.dp else 340.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp),
+        horizontalAlignment = horizontalAlignment,
+    ) {
+        activities.forEach { activity ->
+            key(activity.id) {
+                ActivityToast(activity = activity, compact = compact)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityToast(
+    activity: ActivityEvent,
+    compact: Boolean,
+) {
+    val shape = RoundedCornerShape(if (compact) 10.dp else 14.dp)
+    val accent = if (activity.kind == "guest_joined") WaitingCyan else WaitingPink
+    val iconRes = if (activity.kind == "guest_joined") R.drawable.ic_users else R.drawable.ic_music
+    Surface(
+        shape = shape,
+        color = Color(0xFF090412).copy(alpha = 0.92f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+        shadowElevation = 12.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 9.dp else 12.dp,
+                vertical = if (compact) 6.dp else 8.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 20.dp else 26.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(if (compact) 11.dp else 14.dp),
+                )
+            }
+            Text(
+                text = activity.message,
+                color = Color.White,
+                fontSize = if (compact) 10.sp else 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        }
     }
 }
 
@@ -623,14 +734,18 @@ private fun WaitingScreen(
                         if (room.queue.isNotEmpty()) {
                             QueueReadyCard(room, compact, onPlay = onPlayQueued)
                         } else {
-                            Text(
-                                text = "Scan. Pick a song.\nStart singing.",
-                                color = Color.White,
-                                fontSize = if (compact) 27.sp else 46.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                lineHeight = if (compact) 29.sp else 48.sp,
-                                letterSpacing = (-1).sp,
-                            )
+                            Column {
+                                Text(
+                                    text = "Scan. Pick a song.\nStart singing.",
+                                    color = Color.White,
+                                    fontSize = if (compact) 27.sp else 46.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    lineHeight = if (compact) 29.sp else 48.sp,
+                                    letterSpacing = (-1).sp,
+                                )
+                                Spacer(Modifier.height(if (compact) 7.dp else 12.dp))
+                                QueueRulePills(room.settings, compact)
+                            }
                         }
                         Spacer(Modifier.height(if (compact) 8.dp else 18.dp))
                         Text(
@@ -846,6 +961,8 @@ private fun QueueReadyCard(
                 )
             }
             Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+            QueueRulePills(room.settings, compact)
+            Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
             QueueTurnGroups(
                 turns = visibleTurns.turns,
                 compact = compact,
@@ -869,6 +986,30 @@ private fun QueueReadyCard(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+    }
+}
+
+@Composable
+private fun QueueRulePills(
+    settings: RoomSettings,
+    compact: Boolean,
+) {
+    val labels = queueRuleLabels(settings)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        labels.forEach { label ->
+            PillLabel(
+                text = label,
+                color = if (settings.first_come_first_served) {
+                    WaitingCyan
+                } else {
+                    Color.White.copy(alpha = 0.86f)
+                },
+                compact = compact,
+            )
+        }
     }
 }
 

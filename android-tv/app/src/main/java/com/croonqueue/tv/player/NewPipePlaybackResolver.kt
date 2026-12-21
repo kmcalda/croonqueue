@@ -7,6 +7,7 @@ import com.metrolist.innertubex.cipher.RemotePlayerConfigStore
 import com.metrolist.innertubex.cipher.YouTubeCipherService
 import com.metrolist.innertubex.extraction.AudioQuality
 import com.metrolist.innertubex.extraction.ContentHints
+import com.metrolist.innertubex.extraction.ExtractedStream
 import com.metrolist.innertubex.extraction.InnerTubeExtractor
 import com.metrolist.innertubex.extraction.StreamResolveException
 import com.metrolist.innertubex.extraction.YtConfigParserImpl
@@ -19,6 +20,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
@@ -217,9 +220,97 @@ class NewPipePlaybackResolver {
             innerTube = innerTube,
         )
 
+        private val mutex = Mutex()
+        private var visitorDataLoaded = false
+
         fun resolve(videoId: String): ResolvedMedia = runBlocking {
-            val muxed = extractor.extract(
-                videoId = videoId,
+            mutex.withLock {
+                ensureVisitorData()
+                for (strategy in strategies()) {
+                    val media = tryStrategy(videoId, strategy)
+                    if (media != null) return@withLock media
+                }
+                throw PlaybackResolveException("No playable video stream was found")
+            }
+        }
+
+        private data class Strategy(
+            val name: String,
+            val hints: ContentHints,
+            val attempts: Int = 1,
+        )
+
+        private suspend fun tryStrategy(videoId: String, strategy: Strategy): ResolvedMedia? {
+            for (attempt in 1..strategy.attempts) {
+                try {
+                    val stream = extractor.extract(
+                        videoId = videoId,
+                        hints = strategy.hints,
+                        audioQuality = AudioQuality.HIGH,
+                    )
+                    val media = stream?.toResolvedMedia()
+                    if (media != null) {
+                        Log.i(
+                            TAG,
+                            "InnerTube strategy ${strategy.name} (attempt $attempt/${strategy.attempts}) " +
+                                "resolved $videoId: client=${stream.clientName} profile=${stream.profileId} " +
+                                "mime=${stream.mimeType} videoMime=${stream.videoMimeType} " +
+                                "splitAudio=${media.audioUrl != null}",
+                        )
+                        return media
+                    }
+                    val streamSummary = stream?.let {
+                        "client=${it.clientName} mime=${it.mimeType} videoUrl=${it.videoUrl != null} " +
+                            "sabr=${it.sabrBootstrap != null}/${it.sabrVideoBootstrap != null}"
+                    } ?: "null"
+                    Log.w(TAG, "InnerTube strategy ${strategy.name} produced no direct stream for $videoId: $streamSummary")
+                    return null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(
+                        TAG,
+                        "InnerTube strategy ${strategy.name} attempt $attempt/${strategy.attempts} " +
+                            "failed for $videoId: ${describe(e)}",
+                    )
+                }
+            }
+            return null
+        }
+
+        private suspend fun ensureVisitorData() {
+            if (visitorDataLoaded) return
+            visitorDataLoaded = true
+            if (!innerTube.visitorData.isNullOrBlank()) return
+            val visitor = try {
+                innerTube.fetchFreshVisitorData()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "InnerTube visitor data fetch failed: ${safeError(e)}")
+                null
+            }
+            Log.i(TAG, "InnerTube visitor data ${if (visitor.isNullOrBlank()) "unavailable" else "ready"}")
+        }
+
+        private fun strategies(): List<Strategy> = listOf(
+            Strategy(
+                name = "visionos_video",
+                hints = ContentHints(
+                    wantVideo = true,
+                    playbackClientOverrideId = "VISIONOS_0_1",
+                    maxVideoHeight = 1080,
+                ).withStreamCapabilities(
+                    allowHls = true,
+                    allowSabr = false,
+                    allowBoundedRange = true,
+                    allowProgressive = false,
+                    allowWebmVideo = false,
+                ),
+                attempts = 4,
+            ),
+            Strategy(
+                name = "ios_producer",
                 hints = ContentHints(
                     wantVideo = false,
                     playbackClientOverrideId = "IOS_PRODUCER",
@@ -230,17 +321,54 @@ class NewPipePlaybackResolver {
                     allowProgressive = true,
                     allowWebmVideo = false,
                 ),
-                audioQuality = AudioQuality.HIGH,
-            )
-            val mime = muxed?.mimeType
-            if (muxed != null && muxed.audioUrl.isNotBlank() && mime?.startsWith("video/") == true) {
-                return@runBlocking ResolvedMedia(
-                    videoUrl = muxed.audioUrl,
-                    videoMimeType = mime,
-                    headers = muxed.headers,
+            ),
+        )
+
+        private fun ExtractedStream.toResolvedMedia(): ResolvedMedia? {
+            val mime = mimeType?.substringBefore(";")?.trim()
+            val videoMime = videoMimeType?.substringBefore(";")?.trim()
+            val hlsUrl = listOfNotNull(videoUrl, audioUrl).firstOrNull { candidate ->
+                candidate.contains(".m3u8", ignoreCase = true) ||
+                    mime?.contains("mpegurl", ignoreCase = true) == true ||
+                    videoMime?.contains("mpegurl", ignoreCase = true) == true
+            }
+            if (!hlsUrl.isNullOrBlank()) {
+                return ResolvedMedia(
+                    videoUrl = hlsUrl,
+                    videoMimeType = "application/vnd.apple.mpegurl",
+                    headers = headers,
                 )
             }
-            throw PlaybackResolveException("No playable video stream was found")
+            val directVideo = videoUrl?.takeIf { it.isNotBlank() }
+            if (directVideo != null) {
+                val audio = audioUrl.takeIf { it.isNotBlank() && it != directVideo }
+                return ResolvedMedia(
+                    videoUrl = directVideo,
+                    videoMimeType = videoMime ?: "video/mp4",
+                    audioUrl = audio,
+                    audioMimeType = if (audio != null) mime ?: "audio/mp4" else null,
+                    headers = headers,
+                )
+            }
+            // Muxed progressive formats (for example IOS_PRODUCER itag 18) are exposed
+            // through audioUrl with a video/* MIME type.
+            if (audioUrl.isNotBlank() && mime?.startsWith("video/") == true) {
+                return ResolvedMedia(
+                    videoUrl = audioUrl,
+                    videoMimeType = mime,
+                    headers = headers,
+                )
+            }
+            return null
+        }
+
+        private fun describe(error: Throwable): String {
+            val details = error as? StreamResolveException
+            val attempts = details?.diagnostics?.attempts
+                ?.take(20)
+                ?.joinToString("; ") { "${it.profileId ?: it.clientName}:${it.outcome}" }
+            val cause = error.cause?.let { "${it::class.java.simpleName}: ${it.message?.take(160)}" }
+            return "${safeError(error)} reason=${details?.reason} attempts=$attempts cause=$cause"
         }
     }
 

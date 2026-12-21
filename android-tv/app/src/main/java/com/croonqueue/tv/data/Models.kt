@@ -8,7 +8,7 @@ data class RoomSettings(
     val joins_locked: Boolean = false,
     val strict_join: Boolean = false,
     val ad_free: Boolean = false,
-    val guest_song_limit: Int = 4,
+    val guest_song_limit: Int = 10,
     val songs_per_turn: Int = 2,
     val first_come_first_served: Boolean = false,
 )
@@ -32,6 +32,15 @@ data class RotationTurn(
     val singer: String = "",
     val count: Int = 0,
     val song_ids: List<String> = emptyList(),
+)
+
+@Serializable
+data class ActivityEvent(
+    val id: String = "",
+    val kind: String = "",
+    val message: String = "",
+    val actor: String = "",
+    val title: String? = null,
 )
 
 @Serializable

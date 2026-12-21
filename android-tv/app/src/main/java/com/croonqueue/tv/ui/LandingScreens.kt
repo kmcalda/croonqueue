@@ -1,6 +1,5 @@
 package com.croonqueue.tv.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -9,15 +8,14 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,14 +42,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,14 +68,17 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.sp
 import com.croonqueue.tv.R
 import com.croonqueue.tv.TvUiState
 import com.croonqueue.tv.data.DEFAULT_SERVER_URL
+import com.croonqueue.tv.data.normalizeServerUrl
 import kotlinx.coroutines.delay
 
 private val LandingPink = Color(0xFFFF4FA3)
@@ -99,6 +100,11 @@ private val LandingCyan = Color(0xFF31D9F5)
 private val LandingYellow = Color(0xFFFBBF24)
 private val LandingGreen = Color(0xFF4ADE80)
 private val LandingMuted = Color(0xFFBFAED6)
+private val ActionGradientPurple = Color(0xFF9B6CF7)
+private val ActionGradientBlue = Color(0xFF31B9F5)
+private val ActionGradientPinkHover = Color(0xFFFF66B2)
+private val ActionGradientPurpleHover = Color(0xFFA77CFF)
+private val ActionGradientBlueHover = Color(0xFF4BC6F8)
 
 private suspend fun requestFocusWhenReady(requester: FocusRequester) {
     repeat(3) {
@@ -115,7 +121,7 @@ private suspend fun requestFocusWhenReady(requester: FocusRequester) {
 @Composable
 internal fun LandingLoadingScreen(ui: TvUiState) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val compact = maxHeight < 520.dp
+        val compact = maxHeight < 520.dp || maxWidth < 600.dp
         AmbientWaitingBackdrop {
             Box(
                 modifier = Modifier.fillMaxSize().padding(20.dp),
@@ -170,13 +176,21 @@ internal fun LandingSetupScreen(
     val resetFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val isDefaultServer = url.trim().trimEnd('/').equals(DEFAULT_SERVER_URL, ignoreCase = true)
+    val normalizedUrl = remember(url) {
+        runCatching { normalizeServerUrl(url) }.getOrNull()
+    }
+    val urlError = when {
+        normalizedUrl != null -> null
+        url.isBlank() -> "Enter a CroonQueue server URL"
+        else -> "Enter a valid http(s) server URL."
+    }
     LaunchedEffect(ui.busy, ui.canGoBackFromSetup) {
         if (!ui.busy) {
             requestFocusWhenReady(primaryFocus)
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val compact = maxHeight < 520.dp
+        val compact = maxHeight < 520.dp || maxWidth < 600.dp
         AmbientWaitingBackdrop {
             Box(
                 modifier = Modifier
@@ -215,7 +229,7 @@ internal fun LandingSetupScreen(
                     Text(
                         text = "Connect to your CroonQueue server",
                         color = Color.White,
-                        fontSize = if (compact) 20.sp else 26.sp,
+                        fontSize = if (compact) 21.sp else 28.sp,
                         fontWeight = FontWeight.ExtraBold,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
@@ -224,8 +238,8 @@ internal fun LandingSetupScreen(
                     Text(
                         text = "Use the hosted Render server, a machine on your LAN, or your own deployment.",
                         color = LandingMuted,
-                        fontSize = if (compact) 11.sp else 13.sp,
-                        lineHeight = if (compact) 15.sp else 18.sp,
+                        fontSize = if (compact) 12.sp else 14.sp,
+                        lineHeight = if (compact) 16.sp else 19.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -248,7 +262,7 @@ internal fun LandingSetupScreen(
                         },
                         textStyle = TextStyle(
                             color = Color.White,
-                            fontSize = if (compact) 13.sp else 15.sp,
+                            fontSize = if (compact) 14.sp else 16.sp,
                             fontWeight = FontWeight.SemiBold,
                         ),
                         keyboardOptions = KeyboardOptions(
@@ -256,7 +270,7 @@ internal fun LandingSetupScreen(
                             imeAction = ImeAction.Done,
                         ),
                         keyboardActions = KeyboardActions(
-                            onDone = { if (!ui.busy) onSave(url) },
+                            onDone = { if (!ui.busy && normalizedUrl != null) onSave(url) },
                         ),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
@@ -298,20 +312,58 @@ internal fun LandingSetupScreen(
                     )
                     Spacer(Modifier.height(if (compact) 5.dp else 8.dp))
                     Text(
-                        text = "HTTP works for LAN servers · Render Free may take up to a minute to wake.",
-                        color = LandingMuted.copy(alpha = 0.85f),
-                        fontSize = if (compact) 10.sp else 11.sp,
-                        lineHeight = if (compact) 13.sp else 15.sp,
+                        text = "Examples: $DEFAULT_SERVER_URL or http://192.168.1.20:8000",
+                        color = LandingMuted.copy(alpha = 0.88f),
+                        fontSize = if (compact) 11.sp else 12.sp,
+                        lineHeight = if (compact) 14.sp else 16.sp,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (!isDefaultServer) {
-                        Spacer(Modifier.height(if (compact) 6.dp else 8.dp))
-                        Row(
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "HTTP works for LAN servers · Render Free may take up to a minute to wake.",
+                        color = LandingMuted.copy(alpha = 0.85f),
+                        fontSize = if (compact) 11.sp else 12.sp,
+                        lineHeight = if (compact) 14.sp else 16.sp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (urlError != null) {
+                        Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
+                        Text(
+                            text = urlError,
+                            color = Color(0xFFFCA5A5),
+                            fontSize = if (compact) 11.sp else 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = if (compact) 14.sp else 16.sp,
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
+                        )
+                    } else if (normalizedUrl != null && normalizedUrl != url.trim()) {
+                        Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
+                        Text(
+                            text = "Will connect to $normalizedUrl",
+                            color = LandingCyan.copy(alpha = 0.92f),
+                            fontSize = if (compact) 11.sp else 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = if (compact) 14.sp else 16.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (isDefaultServer) {
+                            StatusPill(
+                                text = "Hosted server selected",
+                                color = LandingCyan,
+                                compact = compact,
+                            )
+                        } else {
                             LandingButton(
-                                text = "Reset to hosted server",
+                                text = "Use hosted server",
                                 onClick = {
                                     url = DEFAULT_SERVER_URL
                                     try {
@@ -320,9 +372,11 @@ internal fun LandingSetupScreen(
                                         // Save & Connect is always composed here; ignore transient focus errors.
                                     }
                                 },
+                                iconRes = R.drawable.ic_check,
                                 enabled = !ui.busy,
                                 primary = false,
                                 compact = compact,
+                                dense = true,
                                 modifier = Modifier.focusRequester(resetFocus),
                             )
                         }
@@ -354,6 +408,7 @@ internal fun LandingSetupScreen(
                                 text = "Save & Connect",
                                 onClick = { onSave(url) },
                                 iconRes = R.drawable.ic_check,
+                                enabled = normalizedUrl != null,
                                 compact = compact,
                                 modifier = Modifier.weight(1f).focusRequester(primaryFocus),
                             )
@@ -376,8 +431,8 @@ internal fun LandingHomeScreen(
     onDismissNotice: () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val compact = maxHeight < 520.dp
         val twoPane = maxWidth >= 700.dp
+        val compact = maxHeight < 520.dp || !twoPane
         AmbientWaitingBackdrop {
             Box(Modifier.fillMaxSize()) {
                 if (twoPane) {
@@ -387,11 +442,11 @@ internal fun LandingHomeScreen(
                             .padding(
                                 start = if (compact) 34.dp else 52.dp,
                                 end = if (compact) 34.dp else 52.dp,
-                                top = if (compact) 50.dp else 76.dp,
-                                bottom = if (compact) 10.dp else 24.dp,
+                                top = if (compact) 46.dp else 64.dp,
+                                bottom = if (compact) 10.dp else 22.dp,
                             ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (compact) 26.dp else 48.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 26.dp else 46.dp),
                     ) {
                         LandingHero(
                             compact = compact,
@@ -403,6 +458,7 @@ internal fun LandingHomeScreen(
                             onStartRoom = onStartRoom,
                             onResume = onResume,
                             onForget = onForget,
+                            onEditServer = onEditServer,
                             onDismissError = onDismissError,
                             onDismissNotice = onDismissNotice,
                             modifier = Modifier
@@ -415,7 +471,12 @@ internal fun LandingHomeScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(start = 20.dp, end = 20.dp, top = 64.dp, bottom = 18.dp),
+                            .padding(
+                                start = 20.dp,
+                                end = 20.dp,
+                                top = if (compact) 48.dp else 64.dp,
+                                bottom = 18.dp,
+                            ),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         LandingHero(compact = true, modifier = Modifier.fillMaxWidth())
@@ -426,25 +487,13 @@ internal fun LandingHomeScreen(
                             onStartRoom = onStartRoom,
                             onResume = onResume,
                             onForget = onForget,
+                            onEditServer = onEditServer,
                             onDismissError = onDismissError,
                             onDismissNotice = onDismissNotice,
                             modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp),
                         )
                     }
                 }
-                LandingCornerIconButton(
-                    iconRes = R.drawable.ic_settings,
-                    contentDescription = "Change server",
-                    onClick = onEditServer,
-                    enabled = !ui.busy,
-                    compact = compact,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(
-                            top = if (compact) 6.dp else 18.dp,
-                            end = if (compact) 16.dp else 24.dp,
-                        ),
-                )
             }
         }
     }
@@ -456,38 +505,40 @@ private fun LandingHero(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier, horizontalAlignment = Alignment.Start) {
-        BrandLockup(height = if (compact) 172.dp else 236.dp)
-        Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
+        BrandLockup(height = if (compact) 156.dp else 200.dp)
+        Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
         Text(
             text = "Turn any screen into a karaoke party.",
             color = Color.White,
-            fontSize = if (compact) 21.sp else 30.sp,
+            fontSize = if (compact) 22.sp else 32.sp,
             fontWeight = FontWeight.ExtraBold,
-            lineHeight = if (compact) 25.sp else 35.sp,
+            lineHeight = if (compact) 26.sp else 37.sp,
             letterSpacing = (-0.6).sp,
         )
         Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
         Text(
             text = "Queue songs from your phone, join with a room code, and sing along on the big screen.",
             color = LandingMuted,
-            fontSize = if (compact) 12.sp else 15.sp,
-            lineHeight = if (compact) 17.sp else 22.sp,
-            modifier = Modifier.widthIn(max = 460.dp),
+            fontSize = if (compact) 13.sp else 16.sp,
+            lineHeight = if (compact) 18.sp else 24.sp,
+            modifier = Modifier.widthIn(max = 480.dp),
         )
-        Spacer(Modifier.height(if (compact) 11.dp else 18.dp))
+        Spacer(Modifier.height(if (compact) 11.dp else 16.dp))
         Row(
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FeatureChip(R.drawable.ic_tv, "Big-screen player", LandingPink, compact)
             FeatureChip(R.drawable.ic_mic, "Phone remote", LandingCyan, compact)
             FeatureChip(R.drawable.ic_sparkles, "Ad-free when available", LandingYellow, compact)
         }
-        Spacer(Modifier.height(if (compact) 8.dp else 13.dp))
+        Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
         Text(
             text = "Guests join from any phone browser — no app install needed.",
-            color = LandingMuted.copy(alpha = 0.78f),
-            fontSize = if (compact) 10.sp else 12.sp,
+            color = LandingMuted.copy(alpha = 0.84f),
+            fontSize = if (compact) 11.sp else 13.sp,
+            lineHeight = if (compact) 15.sp else 18.sp,
+            modifier = Modifier.widthIn(max = 480.dp),
         )
     }
 }
@@ -499,20 +550,25 @@ private fun LandingActions(
     onStartRoom: () -> Unit,
     onResume: () -> Unit,
     onForget: () -> Unit,
+    onEditServer: () -> Unit,
     onDismissError: () -> Unit,
     onDismissNotice: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val hasSaved = ui.hasSavedSession && !ui.savedRoomCode.isNullOrBlank()
+    var confirmForget by remember { mutableStateOf(false) }
     val primaryFocus = remember { FocusRequester() }
     LaunchedEffect(hasSaved, ui.savedRoomCode, ui.busy) {
         if (!ui.busy) {
             requestFocusWhenReady(primaryFocus)
         }
     }
+    LaunchedEffect(hasSaved) {
+        if (!hasSaved) confirmForget = false
+    }
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 12.dp),
     ) {
         if (ui.notice != null) {
             BannerText(text = ui.notice, modifier = Modifier.fillMaxWidth())
@@ -538,45 +594,51 @@ private fun LandingActions(
             }
         }
         if (hasSaved) {
-            GlassCard(tint = LandingGreen, compact = compact, modifier = Modifier.fillMaxWidth()) {
+            ActionCard(accent = LandingGreen, compact = compact, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = "TV SESSION SAVED",
-                        color = LandingCyan,
-                        fontSize = if (compact) 9.sp else 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.6.sp,
+                    ActionIconTile(
+                        iconRes = R.drawable.ic_tv,
+                        tint = LandingGreen,
+                        compact = compact,
                     )
-                    StatusPill(text = "Ready to resume", color = LandingGreen, compact = compact)
+                    Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "TV SESSION SAVED",
+                                color = LandingCyan,
+                                fontSize = if (compact) 9.sp else 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.6.sp,
+                            )
+                            StatusPill(text = "Ready to resume", color = LandingGreen, compact = compact)
+                        }
+                        Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = "Room ",
+                                color = Color.White,
+                                fontSize = if (compact) 22.sp else 28.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text(
+                                text = ui.savedRoomCode.orEmpty(),
+                                color = LandingCyan,
+                                fontSize = if (compact) 26.sp else 34.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 2.sp,
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.height(if (compact) 3.dp else 8.dp))
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        text = "Room ",
-                        color = Color.White,
-                        fontSize = if (compact) 20.sp else 26.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                    Text(
-                        text = ui.savedRoomCode.orEmpty(),
-                        color = LandingCyan,
-                        fontSize = if (compact) 24.sp else 32.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 2.sp,
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "TV session saved on this device. Guests in the room can keep singing.",
-                    color = LandingMuted,
-                    fontSize = if (compact) 11.sp else 13.sp,
-                    lineHeight = if (compact) 15.sp else 18.sp,
-                )
-                Spacer(Modifier.height(if (compact) 6.dp else 16.dp))
+                Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
                 if (ui.busy) {
                     BusyRow(text = "Creating room / contacting server…", compact = compact)
                 } else {
@@ -587,7 +649,7 @@ private fun LandingActions(
                         compact = compact,
                         modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus),
                     )
-                    Spacer(Modifier.height(if (compact) 5.dp else 10.dp))
+                    Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp),
@@ -601,57 +663,221 @@ private fun LandingActions(
                             modifier = Modifier.weight(1f),
                         )
                         LandingButton(
-                            text = "Forget saved room",
-                            onClick = onForget,
+                            text = "Forget room",
+                            onClick = { confirmForget = true },
                             primary = false,
                             compact = compact,
                             modifier = Modifier.weight(1f),
                         )
                     }
                 }
+                Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
+                Text(
+                    text = "TV session saved on this device. Guests in the room can keep singing.",
+                    color = LandingMuted,
+                    fontSize = if (compact) 12.sp else 14.sp,
+                    lineHeight = if (compact) 16.sp else 20.sp,
+                )
             }
         } else {
-            GlassCard(tint = LandingPink, compact = compact, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "BIG SCREEN / TV",
-                    color = LandingCyan,
-                    fontSize = if (compact) 9.sp else 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.6.sp,
-                )
-                Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-                Text(
-                    text = "Host the party",
-                    color = Color.White,
-                    fontSize = if (compact) 20.sp else 26.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.3).sp,
-                )
-                Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-                Text(
-                    text = "Create a TV room, show a QR code for guests, and play karaoke videos directly on this screen.",
-                    color = LandingMuted,
-                    fontSize = if (compact) 11.sp else 13.sp,
-                    lineHeight = if (compact) 15.sp else 18.sp,
-                )
-                Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
+            ActionCard(accent = LandingPurple, compact = compact, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ActionIconTile(
+                        iconRes = R.drawable.ic_tv,
+                        tint = LandingPurple,
+                        compact = compact,
+                    )
+                    Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "BIG SCREEN / TV",
+                            color = LandingPink.copy(alpha = 0.92f),
+                            fontSize = if (compact) 10.sp else 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.6.sp,
+                        )
+                        Spacer(Modifier.height(if (compact) 1.dp else 2.dp))
+                        Text(
+                            text = "Host the party",
+                            color = Color.White,
+                            fontSize = if (compact) 22.sp else 28.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.3).sp,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(if (compact) 12.dp else 18.dp))
                 if (ui.busy) {
                     BusyRow(text = "Starting room…", compact = compact)
                 } else {
                     LandingButton(
                         text = "Start a karaoke room",
                         onClick = onStartRoom,
-                        iconRes = R.drawable.ic_play,
+                        iconRes = R.drawable.ic_tv,
                         compact = compact,
                         modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus),
                     )
                 }
+                Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+                Text(
+                    text = "Creates a room on this TV, shows a QR code for guests, and plays karaoke videos directly on the big screen.",
+                    color = LandingMuted,
+                    fontSize = if (compact) 12.sp else 14.sp,
+                    lineHeight = if (compact) 16.sp else 20.sp,
+                )
             }
         }
         ServerCard(
             serverUrl = ui.serverUrl,
             compact = compact,
+            enabled = !ui.busy,
+            onClick = onEditServer,
         )
+    }
+    if (confirmForget) {
+        ForgetSavedRoomDialog(
+            roomCode = ui.savedRoomCode.orEmpty(),
+            onDismiss = { confirmForget = false },
+            onConfirm = {
+                confirmForget = false
+                onForget()
+            },
+        )
+    }
+}
+
+@Composable
+private fun ActionCard(
+    accent: Color,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(if (compact) 20.dp else 24.dp)
+    Column(
+        modifier = modifier
+            .shadow(
+                elevation = if (compact) 16.dp else 22.dp,
+                shape = shape,
+                ambientColor = accent.copy(alpha = 0.35f),
+                spotColor = Color.Black,
+            )
+            .clip(shape)
+            .background(
+                Brush.linearGradient(listOf(Color(0xF2180F2C), Color(0xF2100920))),
+                shape,
+            )
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        LandingPurple.copy(alpha = 0.30f),
+                        Color(0x00180F2C),
+                        LandingCyan.copy(alpha = 0.16f),
+                    ),
+                ),
+                shape,
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.24f),
+                        accent.copy(alpha = 0.38f),
+                        LandingCyan.copy(alpha = 0.28f),
+                    ),
+                ),
+                shape = shape,
+            )
+            .padding(if (compact) 14.dp else 22.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun ActionIconTile(
+    iconRes: Int,
+    tint: Color,
+    compact: Boolean,
+) {
+    val shape = RoundedCornerShape(if (compact) 12.dp else 15.dp)
+    Box(
+        modifier = Modifier
+            .size(if (compact) 42.dp else 50.dp)
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    listOf(tint.copy(alpha = 0.38f), tint.copy(alpha = 0.10f)),
+                ),
+            )
+            .border(1.dp, tint.copy(alpha = 0.50f), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(Color.White.copy(alpha = 0.94f)),
+            modifier = Modifier.size(if (compact) 20.dp else 24.dp),
+        )
+    }
+}
+
+@Composable
+private fun ForgetSavedRoomDialog(
+    roomCode: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val keepFocus = remember { FocusRequester() }
+    TvDialog(
+        accent = DialogDanger,
+        onDismissRequest = onDismiss,
+        initialFocus = keepFocus,
+    ) { compact ->
+        Text(
+            text = "FORGET SAVED ROOM",
+            color = DialogMuted.copy(alpha = 0.85f),
+            fontSize = if (compact) 9.sp else 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.6.sp,
+        )
+        Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
+        Text(
+            text = "Forget room ${roomCode.ifBlank { "?" }}?",
+            color = Color.White,
+            fontSize = if (compact) 21.sp else 27.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.4).sp,
+        )
+        Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+        Text(
+            text = "This removes the saved TV session from this device. The room stays active, but you will need its room code to reconnect.",
+            color = DialogMuted,
+            fontSize = if (compact) 11.sp else 13.sp,
+            lineHeight = if (compact) 15.sp else 18.sp,
+        )
+        Spacer(Modifier.height(if (compact) 12.dp else 18.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+        ) {
+            TvDialogButton(
+                text = "Keep room",
+                onClick = onDismiss,
+                primary = false,
+                compact = compact,
+                modifier = Modifier.weight(1f).focusRequester(keepFocus),
+            )
+            TvDialogButton(
+                text = "Forget room",
+                onClick = onConfirm,
+                danger = true,
+                compact = compact,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
@@ -659,11 +885,24 @@ private fun LandingActions(
 private fun ServerCard(
     serverUrl: String,
     compact: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(if (compact) 16.dp else 20.dp)
+    val scale by animateFloatAsState(
+        targetValue = if (focused && enabled) 1.02f else 1f,
+        animationSpec = tween(durationMillis = 140),
+        label = "server-card-scale",
+    )
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(shape)
             .background(
                 Brush.linearGradient(listOf(Color(0xD91A102D), Color(0xD9120A20))),
@@ -673,107 +912,75 @@ private fun ServerCard(
                 Brush.linearGradient(listOf(LandingCyan.copy(alpha = 0.12f), Color.Transparent)),
                 shape,
             )
-            .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
+            .border(
+                BorderStroke(
+                    width = if (focused && enabled) 2.dp else 1.dp,
+                    color = if (focused && enabled) Color.White else Color.White.copy(alpha = 0.14f),
+                ),
+                shape,
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = "Change server",
+                onClick = onClick,
+            )
             .padding(
                 horizontal = if (compact) 12.dp else 16.dp,
-                vertical = if (compact) 6.dp else 9.dp,
+                vertical = if (compact) 8.dp else 11.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "SERVER",
-                color = LandingMuted.copy(alpha = 0.75f),
-                fontSize = if (compact) 8.sp else 10.sp,
+                color = LandingMuted.copy(alpha = 0.78f),
+                fontSize = if (compact) 9.sp else 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.4.sp,
             )
+            Spacer(Modifier.height(1.dp))
             Text(
                 text = serverUrl,
-                color = LandingCyan,
-                fontSize = if (compact) 11.sp else 13.sp,
+                color = LandingCyan.copy(alpha = if (enabled) 1f else 0.55f),
+                fontSize = if (compact) 12.sp else 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
-
-@Composable
-private fun LandingCornerIconButton(
-    iconRes: Int,
-    contentDescription: String,
-    onClick: () -> Unit,
-    compact: Boolean,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused && enabled) 1.08f else 1f,
-        animationSpec = tween(durationMillis = 140),
-        label = "landing-corner-scale",
-    )
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AnimatedVisibility(
-            visible = focused && enabled,
-            enter = fadeIn(tween(150)) +
-                expandHorizontally(tween(170), expandFrom = Alignment.End),
-            exit = fadeOut(tween(120)) +
-                shrinkHorizontally(tween(150), shrinkTowards = Alignment.End),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color(0xE61B102E),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                ) {
-                    Text(
-                        text = contentDescription,
-                        color = Color.White,
-                        fontSize = if (compact) 11.sp else 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(
-                            horizontal = if (compact) 9.dp else 11.dp,
-                            vertical = if (compact) 5.dp else 6.dp,
-                        ),
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-            }
-        }
-        IconButton(
-            onClick = onClick,
-            enabled = enabled,
+        Spacer(Modifier.width(10.dp))
+        Row(
             modifier = Modifier
-                .size(if (compact) 40.dp else 48.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    alpha = if (enabled) 1f else 0.55f
-                }
+                .clip(CircleShape)
                 .background(
-                    Brush.linearGradient(listOf(Color(0xCC241536), Color(0xCC160D28))),
+                    if (focused && enabled) Color.White.copy(alpha = 0.16f) else LandingCyan.copy(alpha = 0.10f),
+                )
+                .border(
+                    1.dp,
+                    if (focused && enabled) Color.White.copy(alpha = 0.55f) else LandingCyan.copy(alpha = 0.28f),
                     CircleShape,
                 )
-                .onFocusChanged { focused = it.isFocused }
-                .border(
-                    BorderStroke(
-                        width = if (focused && enabled) 2.dp else 1.dp,
-                        color = if (focused && enabled) Color.White else Color.White.copy(alpha = 0.18f),
-                    ),
-                    CircleShape,
+                .padding(
+                    horizontal = if (compact) 9.dp else 11.dp,
+                    vertical = if (compact) 5.dp else 6.dp,
                 ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            Text(
+                text = "Change",
+                color = if (focused && enabled) Color.White else LandingCyan,
+                fontSize = if (compact) 10.sp else 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
             Icon(
-                painter = painterResource(iconRes),
-                contentDescription = contentDescription,
-                tint = Color.White,
-                modifier = Modifier.size(if (compact) 19.dp else 22.dp),
+                painter = painterResource(R.drawable.ic_arrow_right),
+                contentDescription = null,
+                tint = if (focused && enabled) Color.White else LandingCyan,
+                modifier = Modifier.size(if (compact) 12.dp else 14.dp),
             )
         }
     }
@@ -927,25 +1134,25 @@ private fun FeatureChip(
     Row(
         modifier = Modifier
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.045f))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+            .background(Color.White.copy(alpha = 0.055f))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
             .padding(
-                horizontal = if (compact) 7.dp else 8.dp,
-                vertical = if (compact) 5.dp else 6.dp,
+                horizontal = if (compact) 8.dp else 11.dp,
+                vertical = if (compact) 5.dp else 7.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp),
     ) {
         Image(
             painter = painterResource(iconRes),
             contentDescription = null,
             colorFilter = ColorFilter.tint(tint),
-            modifier = Modifier.size(11.dp),
+            modifier = Modifier.size(if (compact) 11.dp else 14.dp),
         )
         Text(
             text = text,
             color = LandingMuted,
-            fontSize = 10.sp,
+            fontSize = if (compact) 10.sp else 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
@@ -964,22 +1171,22 @@ private fun StatusPill(
             .background(color.copy(alpha = 0.14f))
             .border(1.dp, color.copy(alpha = 0.36f), CircleShape)
             .padding(
-                horizontal = if (compact) 8.dp else 10.dp,
-                vertical = if (compact) 3.dp else 4.dp,
+                horizontal = if (compact) 9.dp else 11.dp,
+                vertical = if (compact) 4.dp else 5.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(if (compact) 5.dp else 6.dp)
+                .size(if (compact) 6.dp else 7.dp)
                 .clip(CircleShape)
                 .background(color),
         )
         Text(
             text = text,
             color = color,
-            fontSize = if (compact) 9.sp else 11.sp,
+            fontSize = if (compact) 10.sp else 12.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
         )
@@ -1025,30 +1232,72 @@ private fun LandingButton(
     iconRes: Int? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
+    var buttonWidthPx by remember { mutableIntStateOf(0) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val shape = RoundedCornerShape(if (compact || dense) 12.dp else 15.dp)
+    val hoverT by animateFloatAsState(
+        targetValue = if (focused && enabled) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "landing-button-hover",
+    )
     val scale by animateFloatAsState(
-        targetValue = if (focused && enabled) 1.035f else 1f,
+        targetValue = when {
+            !enabled -> 1f
+            pressed -> 0.97f
+            focused -> 1.035f
+            else -> 1f
+        },
         animationSpec = tween(durationMillis = 140),
         label = "landing-button-scale",
     )
     val height = when {
-        dense -> if (compact) 32.dp else 38.dp
-        compact -> 42.dp
-        else -> 52.dp
+        dense -> if (compact) 36.dp else 42.dp
+        compact -> 44.dp
+        else -> 54.dp
     }
     val fontSize = when {
-        dense -> if (compact) 10.sp else 11.sp
-        compact -> 13.sp
-        else -> 15.sp
+        dense -> if (compact) 11.sp else 12.sp
+        compact -> 14.sp
+        else -> 16.sp
     }
     val horizontalPadding = when {
-        dense -> if (compact) 10.dp else 12.dp
-        compact -> 14.dp
-        else -> 18.dp
+        dense -> if (compact) 11.dp else 13.dp
+        compact -> 16.dp
+        else -> 20.dp
     }
-    val background = when {
+    val gradientProgress = if (primary && enabled) {
+        val transition = rememberInfiniteTransition(label = "landing-primary-gradient")
+        val progress by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 7000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "landing-primary-gradient-progress",
+        )
+        progress
+    } else {
+        0f
+    }
+    val background: Brush = when {
         !enabled -> Brush.horizontalGradient(listOf(Color(0xFF4B3D63), Color(0xFF3D3152)))
-        primary -> Brush.horizontalGradient(listOf(LandingPink, LandingPurple))
+        primary -> {
+            val widthPx = buttonWidthPx.coerceAtLeast(1).toFloat()
+            val span = widthPx * 1.8f
+            val shift = (span - widthPx) * gradientProgress
+            val startColor = lerp(LandingPink, ActionGradientPinkHover, hoverT)
+            val midColor = lerp(ActionGradientPurple, ActionGradientPurpleHover, hoverT)
+            val endColor = lerp(ActionGradientBlue, ActionGradientBlueHover, hoverT)
+            Brush.linearGradient(
+                0f to startColor,
+                0.52f to midColor,
+                1f to endColor,
+                start = Offset(-shift, 0f),
+                end = Offset(span - shift, span * 0.35f),
+            )
+        }
         else -> Brush.horizontalGradient(listOf(Color(0xFF34234F), Color(0xFF26193D)))
     }
     Button(
@@ -1062,13 +1311,26 @@ private fun LandingButton(
             disabledContainerColor = Color.Transparent,
             disabledContentColor = Color.White.copy(alpha = 0.55f),
         ),
+        interactionSource = interactionSource,
         modifier = modifier
             .height(height)
+            .onSizeChanged { buttonWidthPx = it.width }
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
                 alpha = if (enabled) 1f else 0.7f
             }
+            .shadow(
+                elevation = when {
+                    !enabled -> 0.dp
+                    focused -> 14.dp
+                    primary -> 8.dp
+                    else -> 0.dp
+                },
+                shape = shape,
+                ambientColor = if (primary) LandingPink.copy(alpha = 0.42f) else LandingCyan.copy(alpha = 0.35f),
+                spotColor = if (primary) LandingPink.copy(alpha = 0.25f) else Color.Black,
+            )
             .background(background, shape)
             .onFocusChanged { focused = it.isFocused }
             .border(
@@ -1095,13 +1357,13 @@ private fun LandingButton(
                     colorFilter = ColorFilter.tint(Color.White),
                     modifier = Modifier.size(
                         when {
-                            dense -> 13.dp
-                            compact -> 15.dp
-                            else -> 18.dp
+                            dense -> 14.dp
+                            compact -> 16.dp
+                            else -> 19.dp
                         },
                     ),
                 )
-                Spacer(Modifier.width(if (dense) 5.dp else 7.dp))
+                Spacer(Modifier.width(if (dense) 6.dp else 8.dp))
             }
             Text(
                 text = text,

@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import com.croonqueue.tv.data.ActivityEvent
 import com.croonqueue.tv.data.ApiException
 import com.croonqueue.tv.data.CroonQueueApi
 import com.croonqueue.tv.data.DEFAULT_SERVER_URL
@@ -87,6 +88,7 @@ data class TvUiState(
     val countdownExiting: Boolean = false,
     val countdownHoldLabel: String = "First singer",
     val canGoBackFromSetup: Boolean = false,
+    val activityToasts: List<ActivityEvent> = emptyList(),
 )
 
 class TvViewModel(application: Application) : AndroidViewModel(application) {
@@ -122,12 +124,16 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private var countdownHoldPlayingStarted = false
     private val resolvedCache = ConcurrentHashMap<String, CachedResolution>()
     private val prefetchInFlight = ConcurrentHashMap.newKeySet<String>()
+    private val activityDismissJobs = ConcurrentHashMap<String, Job>()
     private val resolverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private companion object {
         const val RESOLUTION_CACHE_TTL_MS = 5 * 60 * 1000L
         const val MAX_RESOLUTION_CACHE_ENTRIES = 6
         const val PRELOAD_RELAY_DELAY_MS = 1200L
+        const val PUBLIC_FALLBACK_DELAY_MS = 1000L
+        const val MAX_ACTIVITY_TOASTS = 3
+        const val ACTIVITY_TOAST_MS = 4000L
     }
 
     init {
@@ -186,6 +192,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     fun editServer() {
         stopPlayback()
         closeSocket()
+        clearActivityToasts()
         activeServer = ""
         activeCode = ""
         activeToken = ""
@@ -299,6 +306,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         cancelCountdownHold()
         stopPlayback()
         closeSocket()
+        clearActivityToasts()
         activeServer = ""
         activeCode = ""
         activeToken = ""
@@ -358,6 +366,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             cancelCountdownHold()
             stopPlayback()
             closeSocket()
+            clearActivityToasts()
             activeServer = ""
             activeCode = ""
             activeToken = ""
@@ -443,6 +452,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         cancelCountdownHold()
         stopPlayback()
         closeSocket()
+        cancelActivityToastJobs()
         exoPlayer?.release()
         exoPlayer = null
         _player.value = null
@@ -465,6 +475,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: ApiException) {
             if (e.status == 404 || e.status == 401) {
                 settings.clearSession()
+                clearActivityToasts()
                 _ui.update {
                     it.copy(
                         screen = TvScreen.Home,
@@ -477,6 +488,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } else {
+                clearActivityToasts()
                 _ui.update {
                     it.copy(
                         screen = TvScreen.Home,
@@ -489,6 +501,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         } catch (e: Exception) {
+            clearActivityToasts()
             _ui.update {
                 it.copy(
                     screen = TvScreen.Home,
@@ -514,6 +527,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         stopPlayback()
         closeSocket()
         cancelCountdownHold()
+        clearActivityToasts()
         resolvedCache.clear()
         activeServer = base
         activeCode = code
@@ -639,12 +653,58 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 "stop" -> stopPlayback()
             }
 
+            "activity" -> {
+                val activityElement = message["activity"] ?: return
+                val activity = try {
+                    container.json.decodeFromJsonElement<ActivityEvent>(activityElement)
+                } catch (_: Exception) {
+                    return
+                }
+                if (activity.id.isBlank() || activity.message.isBlank()) return
+                if (activity.kind != "guest_joined" && activity.kind != "song_added") return
+                showActivityToast(activity)
+            }
+
             "error" -> {
                 val text = message.str("error")
                 if (!text.isNullOrBlank()) {
                     _ui.update { it.copy(error = text) }
                 }
             }
+        }
+    }
+
+    private fun showActivityToast(activity: ActivityEvent) {
+        val current = _ui.value.activityToasts
+        if (current.any { it.id == activity.id }) return
+        val overflow = (current.size + 1 - MAX_ACTIVITY_TOASTS).coerceAtLeast(0)
+        current.take(overflow).forEach { dropped ->
+            activityDismissJobs.remove(dropped.id)?.cancel()
+        }
+        _ui.update { state ->
+            state.copy(
+                activityToasts = (state.activityToasts.filterNot { it.id == activity.id } + activity)
+                    .takeLast(MAX_ACTIVITY_TOASTS),
+            )
+        }
+        activityDismissJobs[activity.id] = viewModelScope.launch {
+            delay(ACTIVITY_TOAST_MS)
+            _ui.update { state ->
+                state.copy(activityToasts = state.activityToasts.filterNot { it.id == activity.id })
+            }
+            activityDismissJobs.remove(activity.id)
+        }
+    }
+
+    private fun cancelActivityToastJobs() {
+        activityDismissJobs.values.forEach { it.cancel() }
+        activityDismissJobs.clear()
+    }
+
+    private fun clearActivityToasts() {
+        cancelActivityToastJobs()
+        if (_ui.value.activityToasts.isNotEmpty()) {
+            _ui.update { it.copy(activityToasts = emptyList()) }
         }
     }
 
@@ -658,6 +718,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         cancelCountdownHold()
         stopPlayback()
         closeSocket()
+        clearActivityToasts()
         activeServer = ""
         activeCode = ""
         activeToken = ""
@@ -823,7 +884,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
      */
     private suspend fun resolveWithRelayRace(videoId: String, maxHeight: Int): ResolvedMedia {
         cachedMedia(videoId)?.let { return it }
-        val results = Channel<Result<ResolvedMedia>>(2)
+        val results = Channel<Result<ResolvedMedia>>(3)
         val localJob = resolverScope.launch {
             val result = runCatching { resolver.resolve(videoId) }
             result.exceptionOrNull()?.let {
@@ -839,9 +900,20 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (isActive) results.trySend(result)
         }
+        val publicJob = resolverScope.launch {
+            delay(PUBLIC_FALLBACK_DELAY_MS)
+            val result = runCatching {
+                resolvePublicFallbackMedia(videoId, maxHeight)
+                    ?: throw IllegalStateException("Public Invidious fallback found no playable stream")
+            }
+            result.exceptionOrNull()?.let {
+                Log.w(TAG, "Raced public fallback failed for $videoId: ${it::class.java.simpleName}")
+            }
+            if (isActive) results.trySend(result)
+        }
         var lastError: Throwable? = null
         try {
-            repeat(2) {
+            repeat(3) {
                 val result = results.receive()
                 val media = result.getOrNull()
                 if (media != null) {
@@ -856,9 +928,26 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         } finally {
             localJob.cancel()
             relayJob.cancel()
+            publicJob.cancel()
             results.close()
         }
     }
+
+    private fun resolvePublicFallbackMedia(videoId: String, maxHeight: Int): ResolvedMedia? =
+        try {
+            publicFallback.resolve(videoId, maxHeight)?.also { media ->
+                Log.i(
+                    TAG,
+                    "Public Invidious fallback resolved $videoId: mime=${media.videoMimeType} " +
+                        "splitAudio=${media.audioUrl != null}",
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Public Invidious fallback failed for $videoId: ${e::class.java.simpleName}")
+            null
+        }
 
     private fun beginLoad(
         videoId: String,
@@ -928,7 +1017,14 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Local resolution failed for $videoId: ${e::class.java.simpleName}; trying CroonQueue relay")
-            resolveRelayMedia(videoId, maxHeight, force = false)
+            try {
+                resolveRelayMedia(videoId, maxHeight, force = false)
+            } catch (relayError: CancellationException) {
+                throw relayError
+            } catch (relayError: Exception) {
+                Log.w(TAG, "Relay resolution failed for $videoId: ${relayError::class.java.simpleName}; trying public resolver")
+                resolvePublicFallbackMedia(videoId, maxHeight) ?: throw relayError
+            }
         }
         cacheResolved(videoId, media)
         return media
@@ -1044,16 +1140,8 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun prefetchUpcoming(room: RoomSnapshot) {
         if (activeCode.isBlank()) return
-        val candidates = mutableListOf<String>()
-        val nowPlayingId = room.now_playing?.video_id
-        val nextQueued = room.queue.firstOrNull {
-            it.video_id.isNotBlank() && it.video_id != nowPlayingId
-        }?.video_id
-        if (!nextQueued.isNullOrBlank()) {
-            candidates.add(nextQueued)
-        }
-        candidates.take(2).forEach { videoId ->
-            if (videoId == currentVideoId || preloadTargetVideoId == videoId) return@forEach
+        val candidates = prefetchCandidateVideoIds(room, currentVideoId, preloadTargetVideoId)
+        candidates.forEach { videoId ->
             if (cachedMedia(videoId) != null) return@forEach
             if (!prefetchInFlight.add(videoId)) return@forEach
             Log.i(TAG, "Prefetching stream resolution for $videoId")
