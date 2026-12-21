@@ -1,29 +1,34 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import io
 import logging
 import os
 import re
+import wave
 from collections import OrderedDict
 from typing import Any, Protocol
+
+import httpx
 
 from .models import DjAnnouncement
 
 logger = logging.getLogger("croonqueue.ai_dj")
 
-try:  # Optional at import time so tests/deployments without the package still boot.
-    import edge_tts
-except Exception:  # pragma: no cover - exercised only when dependency is missing
-    edge_tts = None
-
-DEFAULT_VOICE = "fil-PH-BlessicaNeural"
-DEFAULT_RATE = "+18%"
-DEFAULT_PITCH = "+4Hz"
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash-tts"
+DEFAULT_GEMINI_VOICE = "Kore"
+DEFAULT_SAMPLE_RATE = 24000
+DEFAULT_CHANNELS = 1
 MAX_CLIPS = 128
 MAX_PREWARM_ATTEMPTS = 128
 SYNTH_TIMEOUT_SECONDS = 12.0
 DJ_PHASES = {"INTRO", "NEXT", "SCORE"}
+GEMINI_STYLE_PROMPT = (
+    "Say in an energetic, playful, sarcastic Filipina hype-DJ voice, "
+    "fast and punchy: "
+)
 
 _TITLE_NOISE_RE = re.compile(
     r"\s*[\(\[\{][^\)\]\}]*\b(official|lyric|lyrics|audio|video|hd|4k|remaster|mv|visualizer|karaoke|version|instrumental)\b[^\)\]\}]*[\)\]\}]",
@@ -67,7 +72,7 @@ def ai_dj_available() -> bool:
     disabled = os.environ.get("AI_DJ_ENABLED", "").strip().lower()
     if disabled in {"0", "false", "no", "off"}:
         return False
-    return edge_tts is not None
+    return bool(os.environ.get("GEMINI_API_KEY", "").strip())
 
 
 def _clean_spoken_name(raw: str) -> str:
@@ -111,41 +116,125 @@ def build_announcement_text(phase: str, title: str, queued_by: str, score: int |
     return template.format(name=name, title=spoken_title)
 
 
-class EdgeTtsSynthesizer:
+def pcm_to_wav(
+    pcm: bytes,
+    *,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+    channels: int = DEFAULT_CHANNELS,
+    sample_width: int = 2,
+) -> bytes:
+    usable = len(pcm) - (len(pcm) % max(1, channels * sample_width))
+    if usable <= 0:
+        raise RuntimeError("Gemini TTS returned empty PCM audio")
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as writer:
+        writer.setnchannels(max(1, channels))
+        writer.setsampwidth(sample_width)
+        writer.setframerate(max(8000, sample_rate))
+        writer.writeframes(pcm[:usable])
+    return buffer.getvalue()
+
+
+def _pcm_format_from_mime(mime_type: str) -> tuple[int, int]:
+    rate_match = re.search(r"rate=(\d+)", mime_type, re.IGNORECASE)
+    channel_match = re.search(r"channels=(\d+)", mime_type, re.IGNORECASE)
+    sample_rate = int(rate_match.group(1)) if rate_match else DEFAULT_SAMPLE_RATE
+    channels = int(channel_match.group(1)) if channel_match else DEFAULT_CHANNELS
+    return sample_rate, channels
+
+
+class GeminiTtsError(RuntimeError):
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class GeminiTtsSynthesizer:
     def __init__(
         self,
-        voice: str | None = None,
-        rate: str | None = None,
-        pitch: str | None = None,
+        api_key: str | None = None,
+        model: str | None = None,
+        voice_name: str | None = None,
+        *,
+        client: httpx.AsyncClient | None = None,
     ):
-        self.voice = (voice or os.environ.get("AI_DJ_VOICE") or DEFAULT_VOICE).strip()
-        self.rate = (rate or os.environ.get("AI_DJ_RATE") or DEFAULT_RATE).strip()
-        self.pitch = (pitch or os.environ.get("AI_DJ_PITCH") or DEFAULT_PITCH).strip()
+        self.api_key = (api_key or os.environ.get("GEMINI_API_KEY", "")).strip()
+        self.model = (
+            model or os.environ.get("AI_DJ_GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
+        ).strip()
+        self.voice_name = (
+            voice_name or os.environ.get("AI_DJ_GEMINI_VOICE") or DEFAULT_GEMINI_VOICE
+        ).strip()
+        self.voice = f"gemini:{self.model}:{self.voice_name}"
+        self._client = client
 
     async def synthesize(self, text: str) -> bytes:
-        if edge_tts is None:
-            raise RuntimeError("edge-tts is not installed")
-        communicate = edge_tts.Communicate(
-            text,
-            self.voice,
-            rate=self.rate,
-            pitch=self.pitch,
+        if not self.api_key:
+            raise GeminiTtsError("GEMINI_API_KEY is not configured")
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{self.model}:generateContent"
         )
-        audio = bytearray()
-        async for chunk in communicate.stream():
-            if chunk.get("type") == "audio":
-                data = chunk.get("data")
-                if data:
-                    audio.extend(data)
-        if not audio:
-            raise RuntimeError("Edge TTS returned no audio")
-        return bytes(audio)
+        prompt = f"{GEMINI_STYLE_PROMPT}{text}"
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {"voiceName": self.voice_name}
+                    }
+                },
+            },
+        }
+        headers = {
+            "x-goog-api-key": self.api_key,
+            "Content-Type": "application/json",
+        }
+        if self._client is not None:
+            response = await self._client.post(url, json=payload, headers=headers)
+        else:
+            async with httpx.AsyncClient(timeout=SYNTH_TIMEOUT_SECONDS) as client:
+                response = await client.post(url, json=payload, headers=headers)
+        if response.status_code >= 400:
+            raise GeminiTtsError(
+                f"Gemini TTS request failed ({response.status_code})",
+                status_code=response.status_code,
+            )
+        data = response.json()
+        return self._extract_audio(data)
+
+    @staticmethod
+    def _extract_audio(data: dict[str, Any]) -> bytes:
+        candidates = data.get("candidates")
+        if not isinstance(candidates, list) or not candidates:
+            raise GeminiTtsError("Gemini TTS returned no candidates")
+        content = candidates[0].get("content") if isinstance(candidates[0], dict) else None
+        parts = content.get("parts") if isinstance(content, dict) else None
+        if not isinstance(parts, list):
+            raise GeminiTtsError("Gemini TTS returned no content parts")
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            inline = part.get("inlineData") or part.get("inline_data")
+            if not isinstance(inline, dict):
+                continue
+            encoded = inline.get("data")
+            if not isinstance(encoded, str) or not encoded:
+                continue
+            raw = base64.b64decode(encoded)
+            mime_type = str(inline.get("mimeType") or inline.get("mime_type") or "")
+            if raw[:4] == b"RIFF":
+                return raw
+            sample_rate, channels = _pcm_format_from_mime(mime_type)
+            return pcm_to_wav(raw, sample_rate=sample_rate, channels=channels)
+        raise GeminiTtsError("Gemini TTS returned no audio data")
 
 
 def default_synthesizer() -> TtsSynthesizer | None:
     if not ai_dj_available():
         return None
-    return EdgeTtsSynthesizer()
+    return GeminiTtsSynthesizer()
 
 
 class AiDjService:

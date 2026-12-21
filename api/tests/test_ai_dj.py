@@ -1,11 +1,24 @@
+import asyncio
+import base64
+import io
+import random
 import threading
 import time
+import wave
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.ai_dj import build_announcement_text
+from app import ai_dj
+from app.ai_dj import (
+    GeminiTtsError,
+    GeminiTtsSynthesizer,
+    build_announcement_text,
+)
 from app.main import create_app
+from app.models import DjAnnouncement, HostCommand
+from app.room_service import DJ_HOLD_MAX_SECONDS, RoomService
 from app.search import FakeSearchProvider
 
 
@@ -26,7 +39,7 @@ class FakeSynthesizer:
                 await _sleep(0.02)
         if self.fail:
             raise RuntimeError("synthetic TTS failure")
-        return b"ID3fake-mp3-data"
+        return b"RIFFfake-wav-data"
 
 
 async def _sleep(seconds: float) -> None:
@@ -143,24 +156,24 @@ def test_ai_dj_defaults_off_and_generates_countdown_announcement(ai_dj_env):
     ).json()["room"]
     assert host_room["dj_announcement"] is None
 
-    # Audio download needs the TV token and returns the generated MP3 bytes.
-    clip_url = f"/api/rooms/{code}/dj/{announcement['id']}.mp3"
+    # Audio download needs the TV token and returns the generated WAV bytes.
+    clip_url = f"/api/rooms/{code}/dj/{announcement['id']}.wav"
     assert client.get(clip_url).status_code == 401
     assert client.get(clip_url, headers={"X-Guest-Token": guest_token}).status_code == 401
     audio = client.get(clip_url, headers={"X-TV-Token": tv_token})
     assert audio.status_code == 200
-    assert audio.headers["content-type"].startswith("audio/mpeg")
-    assert audio.content == b"ID3fake-mp3-data"
+    assert audio.headers["content-type"].startswith("audio/wav")
+    assert audio.content == b"RIFFfake-wav-data"
     assert (
         client.get(
-            f"/api/rooms/{code}/dj/00000000000000000000000000000000.mp3",
+            f"/api/rooms/{code}/dj/00000000000000000000000000000000.wav",
             headers={"X-TV-Token": tv_token},
         ).status_code
         == 404
     )
     assert (
         client.get(
-            f"/api/rooms/{code}/dj/not-a-valid-clip.mp3",
+            f"/api/rooms/{code}/dj/not-a-valid-clip.wav",
             headers={"X-TV-Token": tv_token},
         ).status_code
         == 404
@@ -264,3 +277,181 @@ def test_build_announcement_text_taglish_and_cleanup():
     assert build_announcement_text("NEXT", "Song", "Maya", None) == (
         build_announcement_text("NEXT", "Song", "Maya", None)
     )
+
+
+def test_ai_dj_availability_requires_gemini_key(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("AI_DJ_ENABLED", raising=False)
+    assert ai_dj.ai_dj_available() is False
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    assert ai_dj.ai_dj_available() is True
+    assert isinstance(ai_dj.default_synthesizer(), GeminiTtsSynthesizer)
+    monkeypatch.setenv("AI_DJ_ENABLED", "0")
+    assert ai_dj.ai_dj_available() is False
+    assert ai_dj.default_synthesizer() is None
+
+
+def test_gemini_tts_provider_wraps_pcm_as_wav():
+    pcm = b"\x01\x00\xff\x7f"
+    encoded = base64.b64encode(pcm).decode("ascii")
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["api_key"] = request.headers.get("x-goog-api-key")
+        captured["json"] = request.read().decode("utf-8")
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "inlineData": {
+                                        "mimeType": "audio/L16;rate=24000;channels=1",
+                                        "data": encoded,
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    async def run() -> bytes:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            synth = GeminiTtsSynthesizer(
+                api_key="test-key",
+                model="gemini-3.8-flash-tts",
+                voice_name="Kore",
+                client=client,
+            )
+            return await synth.synthesize("Si Alex at ang Tyla IS IT!")
+
+    audio = asyncio.run(run())
+    assert audio[:4] == b"RIFF"
+    assert captured["url"] == (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        "gemini-3.8-flash-tts:generateContent"
+    )
+    assert captured["api_key"] == "test-key"
+    assert "Filipina hype-DJ" in str(captured["json"])
+    assert "Si Alex at ang Tyla IS IT!" in str(captured["json"])
+    assert '"voiceName":"Kore"' in str(captured["json"])
+    with wave.open(io.BytesIO(audio), "rb") as reader:
+        assert reader.getnchannels() == 1
+        assert reader.getsampwidth() == 2
+        assert reader.getframerate() == 24000
+        assert reader.getnframes() == 2
+        assert reader.readframes(2) == pcm
+
+
+def test_gemini_tts_provider_surfaces_http_error():
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"error": {"message": "quota"}})
+
+    async def run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            synth = GeminiTtsSynthesizer(api_key="test-key", client=client)
+            await synth.synthesize("test")
+
+    with pytest.raises(GeminiTtsError) as exc:
+        asyncio.run(run())
+    assert exc.value.status_code == 429
+
+
+class _FakeClock:
+    def __init__(self, start: float = 1000.0):
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def test_dj_state_holds_and_resumes_countdown():
+    clock = _FakeClock()
+    service = RoomService(FakeSearchProvider(), clock=clock, rng=random.Random(7))
+    room = service.create_room()
+    service.handle_host_command(
+        room, HostCommand(command="set_ai_dj", ai_dj_enabled=True)
+    )
+    joined = service.join_guest(room, "Alice")
+    guest = service.require_guest(room, joined.token)
+    page = asyncio.run(service.guest_search(room, guest, "hold", None))
+    service.add_song(room, guest, page.results[0].video_id)
+    assert room.phase == "INTRO"
+    clock.advance(2.0)
+    service.tick()
+    remaining_before = room.countdown_deadline - clock.now
+    assert remaining_before == pytest.approx(8.0)
+
+    room.dj_announcement = DjAnnouncement(id="a" * 32, phase="INTRO", text="hello")
+    stale = service.on_tv_dj_state(room, "b" * 32, "started")
+    assert stale is False
+    assert service.on_tv_dj_state(room, "a" * 32, "started") is True
+    assert room.dj_holding is True
+    assert room.countdown_deadline is None
+    assert room.countdown_remaining == pytest.approx(remaining_before)
+
+    clock.advance(4.0)
+    service.tick()
+    assert room.phase == "INTRO"
+    assert room.dj_holding is True
+    assert room.countdown_remaining == pytest.approx(remaining_before)
+
+    assert service.on_tv_dj_state(room, "a" * 32, "finished") is True
+    assert room.dj_holding is False
+    assert room.countdown_deadline == pytest.approx(clock.now + remaining_before)
+    clock.advance(1.0)
+    service.tick()
+    assert room.phase == "INTRO"
+    assert room.countdown_remaining == pytest.approx(remaining_before - 1.0)
+
+    # Host pause during a DJ hold keeps the countdown paused after DJ finishes.
+    assert service.on_tv_dj_state(room, "a" * 32, "started") is True
+    service.handle_host_command(
+        room, HostCommand(command="pause_countdown", paused=True)
+    )
+    assert service.on_tv_dj_state(room, "a" * 32, "finished") is True
+    assert room.countdown_paused is True
+    assert room.countdown_deadline is None
+    service.handle_host_command(
+        room, HostCommand(command="pause_countdown", paused=False)
+    )
+    assert room.countdown_deadline is not None
+
+    # A stuck TV cannot pause the room forever.
+    assert service.on_tv_dj_state(room, "a" * 32, "started") is True
+    clock.advance(DJ_HOLD_MAX_SECONDS + 0.5)
+    service.tick()
+    assert room.dj_holding is False
+    assert room.countdown_deadline is not None
+
+
+def test_tv_websocket_dj_state_holds_timer(ai_dj_env):
+    client, synth, app = ai_dj_env
+    code, pin, tv_token, guest_token = _setup_room(client)
+    _set_ai_dj(client, code, pin, True)
+    _add_song(client, code, guest_token)
+    announcement = _wait_for(
+        lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
+    )
+    room = app.state.service.rooms[code]
+    with client.websocket_connect(
+        f"/ws/rooms/{code}?role=tv&token={tv_token}"
+    ) as ws:
+        ws.send_json({"type": "dj_state", "id": announcement["id"], "state": "started"})
+        _wait_for(lambda: room.dj_holding)
+        assert room.countdown_deadline is None
+        ws.send_json({"type": "dj_state", "id": announcement["id"], "state": "finished"})
+        _wait_for(lambda: not room.dj_holding)
+        assert room.countdown_deadline is not None

@@ -224,6 +224,7 @@ fun RoomScreen(
                 room = room,
                 sounds = sounds,
                 djEnabled = room.settings.ai_dj_enabled,
+                djSpeaking = ui.djSpeaking,
             )
             "PLAYBACK" -> {
                 val nowPlaying = room.now_playing
@@ -257,6 +258,7 @@ fun RoomScreen(
                 heldLabel = ui.countdownHoldLabel,
                 exiting = ui.countdownExiting,
                 djSpeaking = ui.djSpeaking,
+                djEnabled = room.settings.ai_dj_enabled,
             )
         }
 
@@ -1219,10 +1221,13 @@ private fun CountdownOverlay(
     heldLabel: String,
     exiting: Boolean,
     djSpeaking: Boolean,
+    djEnabled: Boolean,
 ) {
     val songKey = room.now_playing?.id ?: room.now_playing?.video_id ?: room.code
     val starting = held
     val paused = !held && room.countdown_paused
+    val djHold = !held && djEnabled && djSpeaking
+    val clockPaused = paused || djHold
     val counting = !held && (room.phase == "INTRO" || room.phase == "NEXT")
     val totalSeconds = room.countdown_total.coerceAtLeast(room.countdown_seconds).coerceAtLeast(1)
     val clock = remember(songKey) { CountdownClock(room.countdown_seconds.toFloat()) }
@@ -1235,7 +1240,7 @@ private fun CountdownOverlay(
 
     // Anchor/resync the local clock from server snapshots without driving
     // frame-by-frame animation from once-per-second snapshot arrivals.
-    LaunchedEffect(songKey, room.countdown_seconds, paused, starting, room.phase) {
+    LaunchedEffect(songKey, room.countdown_seconds, clockPaused, starting, room.phase) {
         val nowNanos = withFrameNanos { it }
         when {
             starting -> {
@@ -1243,7 +1248,7 @@ private fun CountdownOverlay(
                 clock.seek(0f, nowNanos)
                 remaining.floatValue = 0f
             }
-            paused -> clock.pause()
+            clockPaused -> clock.pause()
             else -> {
                 if (clock.snapshotDrifted(room.countdown_seconds)) {
                     clock.resync(room.countdown_seconds, nowNanos)
@@ -1256,8 +1261,8 @@ private fun CountdownOverlay(
         }
     }
 
-    LaunchedEffect(songKey, counting, paused, starting) {
-        if (!counting || paused || starting) return@LaunchedEffect
+    LaunchedEffect(songKey, counting, clockPaused, starting) {
+        if (!counting || clockPaused || starting) return@LaunchedEffect
         while (true) {
             withFrameNanos { frameNanos ->
                 remaining.floatValue = clock.update(frameNanos)
@@ -1326,6 +1331,8 @@ private fun CountdownOverlay(
             remaining = remaining,
             totalSeconds = totalSeconds,
             paused = paused,
+            ringPaused = clockPaused,
+            djHold = djHold,
             starting = starting,
         )
     }
@@ -1340,6 +1347,8 @@ private fun CountdownStageContent(
     remaining: State<Float>,
     totalSeconds: Int,
     paused: Boolean,
+    ringPaused: Boolean,
+    djHold: Boolean,
     starting: Boolean,
 ) {
     Box(
@@ -1418,14 +1427,38 @@ private fun CountdownStageContent(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        CountdownRing(
-                            remaining = remaining,
-                            totalSeconds = totalSeconds,
-                            seconds = seconds,
-                            paused = paused,
-                            starting = starting,
-                            compact = compact,
-                        )
+                        if (djHold) {
+                            Box(
+                                modifier = Modifier.size(if (compact) 104.dp else 154.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "DJ",
+                                        color = Color.White,
+                                        fontSize = if (compact) 34.sp else 48.sp,
+                                        fontWeight = FontWeight.Black,
+                                        lineHeight = if (compact) 36.sp else 50.sp,
+                                    )
+                                    Text(
+                                        text = "SPEAKING…",
+                                        color = WaitingPink,
+                                        fontSize = if (compact) 10.sp else 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.2.sp,
+                                    )
+                                }
+                            }
+                        } else {
+                            CountdownRing(
+                                remaining = remaining,
+                                totalSeconds = totalSeconds,
+                                seconds = seconds,
+                                paused = ringPaused,
+                                starting = starting,
+                                compact = compact,
+                            )
+                        }
                         Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
                         MarqueeText(
                             text = room.now_playing?.title.orEmpty(),
@@ -1599,6 +1632,7 @@ private fun ScoreScreen(
     room: RoomSnapshot,
     sounds: ScoreSounds,
     djEnabled: Boolean,
+    djSpeaking: Boolean,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 520.dp
@@ -1815,7 +1849,11 @@ private fun ScoreScreen(
                     )
                     Spacer(Modifier.height(if (compact) 5.dp else 10.dp))
                     Text(
-                        text = "Next singer in ${room.countdown_seconds}s",
+                        text = if (djEnabled && djSpeaking) {
+                            "DJ is judging…"
+                        } else {
+                            "Next singer in ${room.countdown_seconds}s"
+                        },
                         color = Color(0xFFA79BB8),
                         fontSize = if (compact) 12.sp else 15.sp,
                         fontWeight = FontWeight.Medium,

@@ -50,6 +50,7 @@ JOIN_DECISION_TTL_SECONDS = 120
 INTRO_SECONDS = 10
 NEXT_SECONDS = 5
 SCORE_SECONDS = 5
+DJ_HOLD_MAX_SECONDS = 10.0
 CURSOR_TTL_SECONDS = 600
 SEARCH_WINDOW_SECONDS = 60.0
 GUEST_SEARCH_LIMIT = 10
@@ -153,6 +154,9 @@ class Room:
     created_at: float = field(default_factory=time.time)
     dj_announcement: DjAnnouncement | None = None
     dj_key: str | None = None
+    dj_holding: bool = False
+    dj_hold_started_at: float | None = None
+    dj_hold_clip_id: str | None = None
 
 
 class RoomService:
@@ -827,6 +831,67 @@ class RoomService:
     def _clear_dj(room: Room) -> None:
         room.dj_announcement = None
         room.dj_key = None
+        room.dj_holding = False
+        room.dj_hold_started_at = None
+        room.dj_hold_clip_id = None
+
+    def _release_dj_hold(
+        self,
+        room: Room,
+        now: float | None = None,
+        *,
+        clip_id: str | None = None,
+    ) -> bool:
+        if not room.dj_holding:
+            return False
+        if clip_id is not None and room.dj_hold_clip_id != clip_id:
+            return False
+        now = self._clock() if now is None else now
+        room.dj_holding = False
+        room.dj_hold_started_at = None
+        room.dj_hold_clip_id = None
+        if (
+            room.phase in COUNTDOWN_PHASES
+            and not room.countdown_paused
+            and room.countdown_deadline is None
+        ):
+            room.countdown_deadline = now + max(0.05, room.countdown_remaining)
+        room.dirty = True
+        return True
+
+    def release_dj_hold(self, room: Room, now: float | None = None) -> bool:
+        return self._release_dj_hold(room, now)
+
+    def on_tv_dj_state(
+        self,
+        room: Room,
+        clip_id: str,
+        state: str,
+        now: float | None = None,
+    ) -> bool:
+        now = self._clock() if now is None else now
+        if (
+            not room.settings.ai_dj_enabled
+            or room.phase not in COUNTDOWN_PHASES
+            or room.dj_announcement is None
+            or room.dj_announcement.id != clip_id
+        ):
+            return False
+        normalized = (state or "").strip().lower()
+        if normalized == "started":
+            if room.dj_holding:
+                return False
+            if room.countdown_deadline is not None:
+                room.countdown_remaining = max(0.0, room.countdown_deadline - now)
+                room.countdown_deadline = None
+            room.dj_holding = True
+            room.dj_hold_started_at = now
+            room.dj_hold_clip_id = clip_id
+            room.dirty = True
+            return True
+        if normalized == "finished":
+            return self._release_dj_hold(room, now, clip_id=clip_id)
+        return False
 
     def _begin_song(self, room: Room, phase: str, now: float) -> None:
         if not room.queue:
@@ -958,7 +1023,8 @@ class RoomService:
             room.countdown_paused = True
         else:
             room.countdown_paused = False
-            room.countdown_deadline = now + max(0.05, room.countdown_remaining)
+            if not room.dj_holding:
+                room.countdown_deadline = now + max(0.05, room.countdown_remaining)
         room.dirty = True
 
     def handle_host_command(self, room: Room, command: HostCommand, now: float | None = None) -> None:
@@ -1182,11 +1248,14 @@ class RoomService:
             self._tick_room(room, now)
 
     def _tick_room(self, room: Room, now: float) -> None:
-        if (
-            room.phase not in COUNTDOWN_PHASES
-            or room.countdown_paused
-            or room.countdown_deadline is None
-        ):
+        if room.phase not in COUNTDOWN_PHASES:
+            return
+        if room.dj_holding:
+            started = room.dj_hold_started_at
+            if started is not None and now - started < DJ_HOLD_MAX_SECONDS:
+                return
+            self._release_dj_hold(room, now)
+        if room.countdown_paused or room.countdown_deadline is None:
             return
         remaining = max(0.0, room.countdown_deadline - now)
         room.countdown_remaining = remaining

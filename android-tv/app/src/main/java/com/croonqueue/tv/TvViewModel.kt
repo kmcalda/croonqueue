@@ -134,6 +134,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private var djLoadJob: Job? = null
     private var djPlayedId: String? = null
     private var djContextKey: String? = null
+    private var djActiveClipId: String? = null
 
     private companion object {
         const val RESOLUTION_CACHE_TTL_MS = 5 * 60 * 1000L
@@ -1502,8 +1503,8 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val file = withContext(Dispatchers.IO) {
                     val safeId = clipId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }
-                    val out = File(app.cacheDir, "dj_$safeId.mp3")
-                    if (!out.exists() || out.length() < 4L) {
+                    val out = File(app.cacheDir, "dj_$safeId.wav")
+                    if (!out.exists() || out.length() < 44L) {
                         val bytes = api.downloadDjClip(server, code, token, clipId)
                         val tmp = File(app.cacheDir, "dj_$safeId.tmp")
                         tmp.writeBytes(bytes)
@@ -1522,7 +1523,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                     !latest.muted &&
                     _ui.value.screen == TvScreen.Room
                 if (!stillValid) return@launch
-                startDjPlayer(file)
+                startDjPlayer(file, clipId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1534,7 +1535,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun startDjPlayer(file: File) {
+    private fun startDjPlayer(file: File, clipId: String) {
         releaseDjPlayer()
         val player = MediaPlayer()
         try {
@@ -1548,28 +1549,39 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             val volume = if (_ui.value.room?.muted == true) 0f else 1f
             player.setVolume(volume, volume)
             player.setOnCompletionListener { completed ->
+                var finishedClip: String? = null
                 if (djPlayer === completed) {
                     djPlayer = null
+                    finishedClip = djActiveClipId ?: clipId
+                    djActiveClipId = null
                     _ui.update { it.copy(djSpeaking = false) }
                 }
                 releaseMediaPlayerQuietly(completed)
+                finishedClip?.let { sendDjState(it, "finished") }
             }
             player.setOnErrorListener { failed, _, _ ->
+                var finishedClip: String? = null
                 if (djPlayer === failed) {
                     djPlayer = null
+                    finishedClip = djActiveClipId ?: clipId
+                    djActiveClipId = null
                     _ui.update { it.copy(djSpeaking = false) }
                 }
                 releaseMediaPlayerQuietly(failed)
+                finishedClip?.let { sendDjState(it, "finished") }
                 true
             }
             djPlayer = player
             player.prepare()
             player.start()
+            djActiveClipId = clipId
             _ui.update { it.copy(djSpeaking = true) }
+            sendDjState(clipId, "started")
         } catch (e: Exception) {
             if (djPlayer === player) {
                 djPlayer = null
             }
+            djActiveClipId = null
             releaseMediaPlayerQuietly(player)
             Log.w(TAG, "AI DJ playback failed: ${e.message}")
             if (_ui.value.djSpeaking) {
@@ -1610,12 +1622,26 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun stopDjPlayback() {
+        val activeClip = djActiveClipId
+        djActiveClipId = null
         djLoadJob?.cancel()
         djLoadJob = null
         releaseDjPlayer()
         if (_ui.value.djSpeaking) {
             _ui.update { it.copy(djSpeaking = false) }
         }
+        activeClip?.let { sendDjState(it, "finished") }
+    }
+
+    private fun sendDjState(clipId: String, state: String) {
+        if (clipId.isBlank()) return
+        socket?.send(
+            buildJsonObject {
+                put("type", "dj_state")
+                put("id", clipId)
+                put("state", state)
+            },
+        )
     }
 
     private fun closeSocket() {

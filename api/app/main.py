@@ -732,7 +732,7 @@ def create_app(
             await hub.broadcast_room(room.code)
         return Response(status_code=204)
 
-    @app.get("/api/rooms/{code}/dj/{clip_id}.mp3")
+    @app.get("/api/rooms/{code}/dj/{clip_id}.wav")
     async def dj_audio(code: str, clip_id: str, request: Request) -> Response:
         room = service.require_room(code)
         service.require_tv(room, _tv_token(request))
@@ -743,7 +743,7 @@ def create_app(
             raise RoomError("Announcement not found", 404)
         return Response(
             content=data,
-            media_type="audio/mpeg",
+            media_type="audio/wav",
             headers={"Cache-Control": "private, max-age=300"},
         )
 
@@ -1189,6 +1189,12 @@ def create_app(
                         service.on_player_ended(room, data.get("video_id"))
                     elif message_type == "player_error":
                         service.on_player_error(room, data)
+                    elif message_type == "dj_state":
+                        service.on_tv_dj_state(
+                            room,
+                            str(data.get("id") or ""),
+                            str(data.get("state") or ""),
+                        )
                     else:
                         continue
                     await hub.broadcast_room(room.code)
@@ -1198,7 +1204,10 @@ def create_app(
             pass
         finally:
             hub.remove(room.code, client)
-            if role in {"tv", "host"} and service.rooms.get(room.code) is not None:
+            room_still_open = service.rooms.get(room.code) is not None
+            if role == "tv" and room_still_open:
+                service.release_dj_hold(room)
+            if role in {"tv", "host"} and room_still_open:
                 with suppress(Exception):
                     await hub.broadcast_room(room.code)
 

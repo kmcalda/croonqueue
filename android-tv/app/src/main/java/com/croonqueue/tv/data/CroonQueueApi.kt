@@ -116,7 +116,7 @@ class CroonQueueApi(
         clipId: String,
     ): ByteArray = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url("$serverUrl/api/rooms/$roomCode/dj/$clipId.mp3")
+            .url("$serverUrl/api/rooms/$roomCode/dj/$clipId.wav")
             .header("X-TV-Token", tvToken)
             .build()
         httpClient.newCall(request).execute().use { response ->
