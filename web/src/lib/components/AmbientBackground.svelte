@@ -447,10 +447,10 @@
 	}
 
 	let canvas: HTMLCanvasElement | null = null;
-	let stage: HTMLDivElement | null = null;
 
 	onMount(() => {
-		if (!canvas || !stage) return;
+		if (!canvas) return;
+		const stage = canvas.parentElement;
 		let ctx: CanvasRenderingContext2D | null = null;
 		let raf = 0;
 		let elapsed = 0;
@@ -548,7 +548,7 @@
 	});
 </script>
 
-<div class="ambient-stage" aria-hidden="true" bind:this={stage}>
+<div class="ambient-stage" aria-hidden="true">
 	<canvas bind:this={canvas}></canvas>
 </div>
 
