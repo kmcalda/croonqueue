@@ -79,9 +79,9 @@
 
 	const guests = $derived(room?.guests ?? []);
 	const aiDjProvider = $derived(room?.settings.ai_dj_provider ?? 'auto');
-	const aiDjLanguage = $derived(room?.settings.ai_dj_language ?? 'taglish');
+	const aiDjLanguage = $derived(room?.settings.ai_dj_language ?? 'english');
 	const aiDjStyle = $derived(room?.settings.ai_dj_style ?? 'sarcastic');
-	const aiDjGender = $derived(room?.settings.ai_dj_gender ?? 'female');
+	const aiDjGender = $derived(room?.settings.ai_dj_gender ?? 'male');
 	const aiDjLanguageLabels: Record<string, string> = {
 		taglish: 'Tagalog / Taglish',
 		english: 'English'
@@ -419,7 +419,7 @@
 	async function onAiDjLanguageChange(event: Event) {
 		const select = event.currentTarget as HTMLSelectElement;
 		await runCommand({ command: 'set_ai_dj_language', ai_dj_language: select.value });
-		select.value = room?.settings.ai_dj_language ?? 'taglish';
+		select.value = room?.settings.ai_dj_language ?? 'english';
 	}
 
 	async function onAiDjStyleChange(event: Event) {
@@ -431,7 +431,7 @@
 	async function onAiDjGenderChange(event: Event) {
 		const select = event.currentTarget as HTMLSelectElement;
 		await runCommand({ command: 'set_ai_dj_gender', ai_dj_gender: select.value });
-		select.value = room?.settings.ai_dj_gender ?? 'female';
+		select.value = room?.settings.ai_dj_gender ?? 'male';
 	}
 
 	async function toggleMute() {
@@ -1089,7 +1089,7 @@
 								disabled={busy || !aiDjAvailable}
 							></button>
 						</div>
-						{#if aiDjCapabilities && aiDjAvailable}
+						{#if aiDjCapabilities && aiDjAvailable && room?.settings.ai_dj_enabled}
 							<div class="ai-dj-options">
 								<div class="ai-dj-option">
 									<label class="strong tiny" for="host-ai-dj-provider">Provider</label>

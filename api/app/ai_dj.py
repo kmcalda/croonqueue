@@ -257,9 +257,9 @@ class TtsSynthesizer(Protocol):
         text: str,
         *,
         phase: str = "INTRO",
-        language: str = "taglish",
+        language: str = "english",
         style: str = "sarcastic",
-        gender: str = "female",
+        gender: str = "male",
     ) -> bytes: ...
 
 
@@ -311,10 +311,10 @@ def build_announcement_text(
     queued_by: str,
     score: int | None,
     *,
-    language: str = "taglish",
+    language: str = "english",
     style: str = "sarcastic",
 ) -> str:
-    language = language if language in LANGUAGES else "taglish"
+    language = language if language in LANGUAGES else "english"
     style = style if style in STYLES else "sarcastic"
     name = _clean_spoken_name(queued_by)
     spoken_title = _clean_spoken_title(title)
@@ -436,15 +436,15 @@ class GeminiTtsSynthesizer:
         text: str,
         *,
         phase: str = "INTRO",
-        language: str = "taglish",
+        language: str = "english",
         style: str = "sarcastic",
-        gender: str = "female",
+        gender: str = "male",
     ) -> bytes:
         if not self.api_key:
             raise GeminiTtsError("GEMINI_API_KEY is not configured")
-        language = language if language in LANGUAGES else "taglish"
+        language = language if language in LANGUAGES else "english"
         style = style if style in STYLES else "sarcastic"
-        gender = gender if gender in GENDERS else "female"
+        gender = gender if gender in GENDERS else "male"
         voice_name = self._voice_name(style, gender)
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -569,16 +569,16 @@ class CloudflareTtsSynthesizer:
         text: str,
         *,
         phase: str = "INTRO",
-        language: str = "taglish",
+        language: str = "english",
         style: str = "sarcastic",
-        gender: str = "female",
+        gender: str = "male",
     ) -> bytes:
         if not self.account_id or not self.api_token:
             raise CloudflareTtsError(
                 "CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required"
             )
         style = style if style in STYLES else "sarcastic"
-        gender = gender if gender in GENDERS else "female"
+        gender = gender if gender in GENDERS else "male"
         speaker = self._speaker(style, gender)
         url = (
             "https://api.cloudflare.com/client/v4/accounts/"
@@ -782,10 +782,10 @@ class AiDjService:
         language = (
             settings.ai_dj_language
             if settings.ai_dj_language in LANGUAGES
-            else "taglish"
+            else "english"
         )
         style = settings.ai_dj_style if settings.ai_dj_style in STYLES else "sarcastic"
-        gender = settings.ai_dj_gender if settings.ai_dj_gender in GENDERS else "female"
+        gender = settings.ai_dj_gender if settings.ai_dj_gender in GENDERS else "male"
         provider = settings.ai_dj_provider or "auto"
         return provider, language, style, gender
 

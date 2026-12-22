@@ -43,9 +43,9 @@ class FakeSynthesizer:
         text: str,
         *,
         phase: str = "INTRO",
-        language: str = "taglish",
+        language: str = "english",
         style: str = "sarcastic",
-        gender: str = "female",
+        gender: str = "male",
     ) -> bytes:
         self.texts.append(text)
         self.calls.append(
@@ -286,17 +286,21 @@ def test_ai_dj_discards_stale_clip_when_disabled(tmp_path):
 
 def test_build_announcement_text_taglish_and_cleanup():
     line = build_announcement_text(
-        "INTRO", "Tyla - IS IT (Official Video) (4K Remaster)", "Alex", None
+        "INTRO",
+        "Tyla - IS IT (Official Video) (4K Remaster)",
+        "Alex",
+        None,
+        language="taglish",
     )
     assert "Alex" in line
     assert "Tyla - IS IT" in line
     assert "Official Video" not in line
 
-    high = build_announcement_text("SCORE", "Song", "Maya", 95)
+    high = build_announcement_text("SCORE", "Song", "Maya", 95, language="taglish")
     assert "95 points" in high and "Maya" in high
-    mid = build_announcement_text("SCORE", "Song", "Maya", 70)
+    mid = build_announcement_text("SCORE", "Song", "Maya", 70, language="taglish")
     assert "70 points" in mid and "Maya" in mid
-    low = build_announcement_text("SCORE", "Song", "Maya", 20)
+    low = build_announcement_text("SCORE", "Song", "Maya", 20, language="taglish")
     assert "20 points" in low and "Maya" in low
     assert build_announcement_text("NEXT", "Song", "Maya", None) == (
         build_announcement_text("NEXT", "Song", "Maya", None)
@@ -354,7 +358,12 @@ def test_gemini_tts_provider_wraps_pcm_as_wav():
                 voice_name="Kore",
                 client=client,
             )
-            return await synth.synthesize("Si Alex at ang Tyla IS IT!", phase="INTRO")
+            return await synth.synthesize(
+                "Si Alex at ang Tyla IS IT!",
+                phase="INTRO",
+                language="taglish",
+                gender="female",
+            )
 
     audio = asyncio.run(run())
     assert audio[:4] == b"RIFF"
@@ -556,9 +565,9 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     settings = host["room"]["settings"]
     assert settings["ai_dj_enabled"] is False
     assert settings["ai_dj_provider"] == "auto"
-    assert settings["ai_dj_language"] == "taglish"
+    assert settings["ai_dj_language"] == "english"
     assert settings["ai_dj_style"] == "sarcastic"
-    assert settings["ai_dj_gender"] == "female"
+    assert settings["ai_dj_gender"] == "male"
 
     invalid_commands = (
         {"command": "set_ai_dj_provider"},
@@ -580,29 +589,23 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     assert response.status_code == 200
     assert response.json()["settings"]["ai_dj_provider"] == "gemini"
     response = _host_command(
-        client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "english"}
+        client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "taglish"}
     )
-    assert response.json()["settings"]["ai_dj_language"] == "english"
+    assert response.json()["settings"]["ai_dj_language"] == "taglish"
     response = _host_command(
         client, code, pin, {"command": "set_ai_dj_style", "ai_dj_style": "roast"}
     )
     assert response.json()["settings"]["ai_dj_style"] == "roast"
     response = _host_command(
-        client, code, pin, {"command": "set_ai_dj_gender", "ai_dj_gender": "male"}
+        client, code, pin, {"command": "set_ai_dj_gender", "ai_dj_gender": "female"}
     )
-    assert response.json()["settings"]["ai_dj_gender"] == "male"
+    assert response.json()["settings"]["ai_dj_gender"] == "female"
 
 
 def test_ai_dj_auto_english_falls_back_to_gemini(ai_dj_env):
     client, synth, _app = ai_dj_env
     code, pin, tv_token, guest_token = _setup_room(client)
     _set_ai_dj(client, code, pin, True)
-    assert (
-        _host_command(
-            client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "english"}
-        ).status_code
-        == 200
-    )
     _add_song(client, code, guest_token)
     announcement = _wait_for(
         lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
@@ -634,56 +637,30 @@ def test_ai_dj_cloudflare_routing_language_rules_and_mp3(tmp_path):
         assert providers["gemini"]["available"] is True
         assert providers["cloudflare"]["available"] is True
 
+        settings = host["room"]["settings"]
+        assert settings["ai_dj_language"] == "english"
+        assert settings["ai_dj_gender"] == "male"
         _set_ai_dj(client, code, pin, True)
         result = _add_song(client, code, guest_token)
 
-        # Default settings: auto + Taglish -> Gemini WAV.
+        # Default settings: auto + English + male -> Cloudflare MP3.
         first = _wait_for(
             lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
         )
         assert first["phase"] == "INTRO"
-        assert first["audio_format"] == "wav"
-        assert any(
-            call["phase"] == "INTRO" and call["language"] == "taglish"
-            for call in gemini.calls
-        )
-        assert cloudflare.calls == []
-        wav_url = f"/api/rooms/{code}/dj/{first['id']}.wav"
-        wav = client.get(wav_url, headers={"X-TV-Token": tv_token})
-        assert wav.status_code == 200
-        assert wav.headers["content-type"].startswith("audio/wav")
-        assert wav.content == b"RIFFgemini-wav-data"
-        assert (
-            client.get(
-                f"/api/rooms/{code}/dj/{first['id']}.mp3",
-                headers={"X-TV-Token": tv_token},
-            ).status_code
-            == 404
-        )
-
-        # Auto + English -> Cloudflare MP3.
-        assert (
-            _host_command(
-                client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "english"}
-            ).status_code
-            == 200
-        )
-        second = _wait_for(
-            lambda: (a := _tv_state(client, code, tv_token)["room"]["dj_announcement"])
-            and a["phase"] == "INTRO"
-            and a["audio_format"] == "mp3"
-            and a["id"] != first["id"]
-            and a
-        )
-        intro_cloudflare = [call for call in cloudflare.calls if call["phase"] == "INTRO"]
+        assert first["audio_format"] == "mp3"
+        intro_cloudflare = [
+            call for call in cloudflare.calls if call["phase"] == "INTRO"
+        ]
         assert len(intro_cloudflare) == 1
         assert intro_cloudflare[0]["language"] == "english"
         assert intro_cloudflare[0]["style"] == "sarcastic"
-        assert intro_cloudflare[0]["gender"] == "female"
-        assert second["text"] == intro_cloudflare[0]["text"]
-        assert "Alice" in second["text"]
+        assert intro_cloudflare[0]["gender"] == "male"
+        assert first["text"] == intro_cloudflare[0]["text"]
+        assert "Alice" in first["text"]
+        assert gemini.calls == []
         mp3 = client.get(
-            f"/api/rooms/{code}/dj/{second['id']}.mp3",
+            f"/api/rooms/{code}/dj/{first['id']}.mp3",
             headers={"X-TV-Token": tv_token},
         )
         assert mp3.status_code == 200
@@ -691,44 +668,123 @@ def test_ai_dj_cloudflare_routing_language_rules_and_mp3(tmp_path):
         assert mp3.content == b"ID3cloudflare-mp3-data"
         assert (
             client.get(
-                f"/api/rooms/{code}/dj/{second['id']}.wav",
+                f"/api/rooms/{code}/dj/{first['id']}.wav",
                 headers={"X-TV-Token": tv_token},
             ).status_code
             == 404
         )
 
-        # Explicit Cloudflare rejects Taglish; switching to Gemini allows it.
+        # Explicit Gemini + English -> Gemini WAV with the male voice.
         assert (
             _host_command(
-                client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "cloudflare"}
+                client,
+                code,
+                pin,
+                {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"},
             ).status_code
             == 200
         )
-        assert (
-            _host_command(
-                client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "taglish"}
-            ).status_code
-            == 400
-        )
-        assert (
-            _host_command(
-                client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"}
-            ).status_code
-            == 200
-        )
-        assert (
-            _host_command(
-                client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "taglish"}
-            ).status_code
-            == 200
-        )
-        third = _wait_for(
+        second = _wait_for(
             lambda: (a := _tv_state(client, code, tv_token)["room"]["dj_announcement"])
             and a["phase"] == "INTRO"
             and a["audio_format"] == "wav"
             and a
         )
-        assert "Alice" in third["text"]
+        assert any(
+            call["phase"] == "INTRO"
+            and call["language"] == "english"
+            and call["gender"] == "male"
+            for call in gemini.calls
+        )
+        wav = client.get(
+            f"/api/rooms/{code}/dj/{second['id']}.wav",
+            headers={"X-TV-Token": tv_token},
+        )
+        assert wav.status_code == 200
+        assert wav.headers["content-type"].startswith("audio/wav")
+        assert wav.content == b"RIFFgemini-wav-data"
+        assert (
+            client.get(
+                f"/api/rooms/{code}/dj/{second['id']}.mp3",
+                headers={"X-TV-Token": tv_token},
+            ).status_code
+            == 404
+        )
+
+        # Auto + Taglish -> Gemini WAV.
+        assert (
+            _host_command(
+                client,
+                code,
+                pin,
+                {"command": "set_ai_dj_provider", "ai_dj_provider": "auto"},
+            ).status_code
+            == 200
+        )
+        assert (
+            _host_command(
+                client,
+                code,
+                pin,
+                {"command": "set_ai_dj_language", "ai_dj_language": "taglish"},
+            ).status_code
+            == 200
+        )
+        expected_taglish = build_announcement_text(
+            "INTRO", result["title"], "Alice", None, language="taglish"
+        )
+        taglish_announcement = _wait_for(
+            lambda: (a := _tv_state(client, code, tv_token)["room"]["dj_announcement"])
+            and a["phase"] == "INTRO"
+            and a["audio_format"] == "wav"
+            and a["text"] == expected_taglish
+            and a
+        )
+        assert taglish_announcement["text"] == expected_taglish
+        assert any(
+            call["phase"] == "INTRO"
+            and call["language"] == "taglish"
+            and call["gender"] == "male"
+            for call in gemini.calls
+        )
+
+        # Explicit Cloudflare rejects Taglish; switching to Gemini allows it.
+        assert (
+            _host_command(
+                client,
+                code,
+                pin,
+                {"command": "set_ai_dj_provider", "ai_dj_provider": "cloudflare"},
+            ).status_code
+            == 200
+        )
+        assert (
+            _host_command(
+                client,
+                code,
+                pin,
+                {"command": "set_ai_dj_language", "ai_dj_language": "taglish"},
+            ).status_code
+            == 400
+        )
+        assert (
+            _host_command(
+                client,
+                code,
+                pin,
+                {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"},
+            ).status_code
+            == 200
+        )
+        assert (
+            _host_command(
+                client,
+                code,
+                pin,
+                {"command": "set_ai_dj_language", "ai_dj_language": "taglish"},
+            ).status_code
+            == 200
+        )
 
         # Style + gender + provider are forwarded to the selected provider.
         cloudflare.calls.clear()
@@ -740,7 +796,7 @@ def test_ai_dj_cloudflare_routing_language_rules_and_mp3(tmp_path):
         )
         assert (
             _host_command(
-                client, code, pin, {"command": "set_ai_dj_gender", "ai_dj_gender": "male"}
+                client, code, pin, {"command": "set_ai_dj_gender", "ai_dj_gender": "female"}
             ).status_code
             == 200
         )
@@ -770,7 +826,7 @@ def test_ai_dj_cloudflare_routing_language_rules_and_mp3(tmp_path):
             call["phase"] == "INTRO"
             and call["language"] == "english"
             and call["style"] == "roast"
-            and call["gender"] == "male"
+            and call["gender"] == "female"
             and call["text"] == expected_text
             for call in cloudflare.calls
         )
@@ -818,18 +874,22 @@ def test_ai_dj_score_preassigned_hidden_and_prewarmed(tmp_path):
         assert _tv_state(client, code, tv_token)["room"]["dj_announcement"] is None
 
         expected_score_text = build_announcement_text(
-            "SCORE", result["title"], "Alice", planned
+            "SCORE",
+            result["title"],
+            "Alice",
+            planned,
+            language="english",
         )
-        provider_id, synth_obj = app.state.ai_dj.resolve_synthesizer("auto", "taglish")
+        provider_id, synth_obj = app.state.ai_dj.resolve_synthesizer("auto", "english")
         assert provider_id == "gemini" and synth_obj is synth
         score_clip_id = app.state.ai_dj._clip_id(
             expected_score_text,
             "SCORE",
             provider_id,
             synth_obj,
-            "taglish",
+            "english",
             "sarcastic",
-            "female",
+            "male",
         )
         _wait_for(lambda: app.state.ai_dj.get_clip(score_clip_id) is not None)
         assert any(

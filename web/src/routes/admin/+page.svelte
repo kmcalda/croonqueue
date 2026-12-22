@@ -53,9 +53,9 @@
 	);
 	const aiDjCapabilities = $derived(activeDetail?.ai_dj_capabilities ?? null);
 	const aiDjProvider = $derived(activeDetail?.room.settings.ai_dj_provider ?? 'auto');
-	const aiDjLanguage = $derived(activeDetail?.room.settings.ai_dj_language ?? 'taglish');
+	const aiDjLanguage = $derived(activeDetail?.room.settings.ai_dj_language ?? 'english');
 	const aiDjStyle = $derived(activeDetail?.room.settings.ai_dj_style ?? 'sarcastic');
-	const aiDjGender = $derived(activeDetail?.room.settings.ai_dj_gender ?? 'female');
+	const aiDjGender = $derived(activeDetail?.room.settings.ai_dj_gender ?? 'male');
 	const aiDjLanguageLabels: Record<string, string> = {
 		taglish: 'Tagalog / Taglish',
 		english: 'English'
@@ -340,7 +340,7 @@
 	async function onAiDjLanguageChange(event: Event) {
 		const select = event.currentTarget as HTMLSelectElement;
 		await runCommand({ command: 'set_ai_dj_language', ai_dj_language: select.value });
-		select.value = activeDetail?.room.settings.ai_dj_language ?? 'taglish';
+		select.value = activeDetail?.room.settings.ai_dj_language ?? 'english';
 	}
 
 	async function onAiDjStyleChange(event: Event) {
@@ -352,7 +352,7 @@
 	async function onAiDjGenderChange(event: Event) {
 		const select = event.currentTarget as HTMLSelectElement;
 		await runCommand({ command: 'set_ai_dj_gender', ai_dj_gender: select.value });
-		select.value = activeDetail?.room.settings.ai_dj_gender ?? 'female';
+		select.value = activeDetail?.room.settings.ai_dj_gender ?? 'male';
 	}
 
 	async function approveJoin(requestId: string, name: string) {
@@ -979,7 +979,7 @@
 								disabled={busy || activeDetail.ai_dj_available === false}
 							></button>
 						</div>
-						{#if aiDjCapabilities && activeDetail.ai_dj_available !== false}
+						{#if aiDjCapabilities && activeDetail.ai_dj_available !== false && activeDetail.room.settings.ai_dj_enabled}
 							<div class="ai-dj-options">
 								<div class="ai-dj-option">
 									<label class="strong tiny" for="admin-ai-dj-provider">Provider</label>

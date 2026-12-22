@@ -11,9 +11,9 @@ class RoomSettings(BaseModel):
     first_come_first_served: bool = False
     ai_dj_enabled: bool = False
     ai_dj_provider: str = "auto"
-    ai_dj_language: str = "taglish"
+    ai_dj_language: str = "english"
     ai_dj_style: str = "sarcastic"
-    ai_dj_gender: str = "female"
+    ai_dj_gender: str = "male"
 
 
 class DjAnnouncement(BaseModel):
