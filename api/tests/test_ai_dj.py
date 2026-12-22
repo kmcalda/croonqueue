@@ -970,13 +970,30 @@ def test_build_announcement_text_languages_and_styles():
 
 
 def test_announcement_template_packs_cover_languages_and_styles():
+    total_lines = 0
     for language in ("taglish", "english"):
         for style in ("sarcastic", "hype", "chill", "roast"):
-            assert ai_dj.COUNTDOWN_LINES[language][style]
+            countdown = ai_dj.COUNTDOWN_LINES[language][style]
+            assert len(countdown) >= 8
+            assert len(set(countdown)) == len(countdown)
+            for line in countdown:
+                assert "{name}" in line and "{title}" in line
+                rendered = line.format(name="Alex", title="Tyla - IS IT")
+                assert "Alex" in rendered and "Tyla - IS IT" in rendered
+            total_lines += len(countdown)
             tiers = ai_dj.SCORE_LINES[language][style]
             assert set(tiers) == {"high", "mid", "low"}
             for tier in ("high", "mid", "low"):
-                assert tiers[tier]
+                lines = tiers[tier]
+                assert len(lines) >= 5
+                assert len(set(lines)) == len(lines)
+                for line in lines:
+                    assert "{name}" in line and "{score}" in line
+                    assert "{score} points" in line
+                    rendered = line.format(name="Maya", score=88)
+                    assert "Maya" in rendered and "88 points" in rendered
+                total_lines += len(lines)
+    assert total_lines >= 184
     for style in ("sarcastic", "hype", "chill", "roast"):
         assert set(ai_dj.COUNTDOWN_LINES["taglish"][style]) != set(
             ai_dj.COUNTDOWN_LINES["english"][style]
