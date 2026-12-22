@@ -189,6 +189,7 @@ class RoomService:
         self._suggest_cache: dict[str, tuple[float, list[str]]] = {}
         self._rate_hits: dict[str, deque[float]] = defaultdict(deque)
         self.ai_dj_provider_available: Callable[[str], bool] | None = None
+        self.tv_supports_ai_dj: Callable[[Room], bool] | None = None
 
     # ------------------------------------------------------------------ rooms
     def create_room(self) -> Room:
@@ -907,8 +908,7 @@ class RoomService:
             return self._release_dj_hold(room, now, clip_id=clip_id)
         return False
 
-    @staticmethod
-    def _countdown_seconds(room: Room, phase: str) -> int:
+    def _countdown_seconds(self, room: Room, phase: str) -> int:
         if phase == "NEXT":
             default_seconds = NEXT_SECONDS
             ai_dj_seconds = AI_DJ_NEXT_SECONDS
@@ -916,7 +916,10 @@ class RoomService:
             default_seconds = INTRO_SECONDS
             ai_dj_seconds = AI_DJ_INTRO_SECONDS
         countdown_dj = room.settings.ai_dj_phases in {"both", "countdown"}
-        if room.settings.ai_dj_enabled and countdown_dj:
+        tv_ready = (
+            self.tv_supports_ai_dj is not None and self.tv_supports_ai_dj(room)
+        )
+        if room.settings.ai_dj_enabled and countdown_dj and tv_ready:
             return ai_dj_seconds
         return default_seconds
 

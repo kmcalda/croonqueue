@@ -486,6 +486,7 @@ class _FakeClock:
 def test_dj_state_holds_and_resumes_countdown():
     clock = _FakeClock()
     service = RoomService(FakeSearchProvider(), clock=clock, rng=random.Random(7))
+    service.tv_supports_ai_dj = lambda _room: True
     room = service.create_room()
     service.handle_host_command(
         room, HostCommand(command="set_ai_dj", ai_dj_enabled=True)
@@ -546,6 +547,7 @@ def test_dj_state_holds_and_resumes_countdown():
 def test_ai_dj_shortens_countdown_timers():
     clock = _FakeClock()
     service = RoomService(FakeSearchProvider(), clock=clock, rng=random.Random(11))
+    service.tv_supports_ai_dj = lambda _room: True
     room = service.create_room()
     service.handle_host_command(
         room, HostCommand(command="set_ai_dj", ai_dj_enabled=True)
@@ -584,6 +586,59 @@ def test_ai_dj_shortens_countdown_timers():
     )
     assert service._countdown_seconds(disabled, "INTRO") == INTRO_SECONDS
     assert service._countdown_seconds(disabled, "NEXT") == NEXT_SECONDS
+
+    # A TV that cannot play AI DJ announcements keeps the standard timers.
+    service.tv_supports_ai_dj = lambda _room: False
+    assert service._countdown_seconds(room, "INTRO") == INTRO_SECONDS
+    assert service._countdown_seconds(room, "NEXT") == NEXT_SECONDS
+
+
+def test_ai_dj_countdown_gating_uses_tv_capabilities(ai_dj_env):
+    client, _synth, app = ai_dj_env
+
+    # Device Voice needs a TV that can speak (Android TTS or browser TTS);
+    # clip playback alone is not enough.
+    code, pin, tv_token, guest_token = _setup_room(client)
+    _set_ai_dj(client, code, pin, True)
+    with client.websocket_connect(
+        f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1"
+    ):
+        _add_song(client, code, guest_token)
+        room = app.state.service.rooms[code]
+        assert room.phase == "INTRO"
+        assert room.countdown_total == INTRO_SECONDS
+
+    # Web TV can notify the server once browser TTS voices are available.
+    code, pin, tv_token, guest_token = _setup_room(client)
+    _set_ai_dj(client, code, pin, True)
+    with client.websocket_connect(
+        f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1"
+    ) as ws:
+        ws.send_json({"type": "capabilities", "device_tts": True})
+        ws.send_json({"type": "ping"})
+        while ws.receive_json().get("type") != "pong":
+            pass
+        _add_song(client, code, guest_token)
+        room = app.state.service.rooms[code]
+        assert room.phase == "INTRO"
+        assert room.countdown_total == AI_DJ_INTRO_SECONDS
+
+    # Server-rendered online clips only require server clip playback support.
+    code, pin, tv_token, guest_token = _setup_room(client)
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"}
+        ).status_code
+        == 200
+    )
+    _set_ai_dj(client, code, pin, True)
+    with client.websocket_connect(
+        f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1"
+    ):
+        _add_song(client, code, guest_token)
+        room = app.state.service.rooms[code]
+        assert room.phase == "INTRO"
+        assert room.countdown_total == AI_DJ_INTRO_SECONDS
 
 
 def test_tv_websocket_dj_state_holds_timer(ai_dj_env):

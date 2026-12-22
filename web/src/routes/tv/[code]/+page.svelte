@@ -4,6 +4,12 @@
 	import { page } from '$app/state';
 	import * as api from '#lib/api';
 	import { parseActivity } from '#lib/activity';
+	import {
+		resumeSpeechSynthesis,
+		speakAiDjAnnouncement,
+		watchSpeechSynthesis,
+		type AiDjSpeechControl
+	} from '#lib/aiDj';
 	import { setAmbientPaused } from '#lib/ambient';
 	import ActivityToasts from '#lib/components/ActivityToasts.svelte';
 	import ConfettiBurst from '#lib/components/ConfettiBurst.svelte';
@@ -152,6 +158,12 @@
 	let countdownExitTimer: ReturnType<typeof setTimeout> | null = null;
 	let countdownPlayTimer: ReturnType<typeof setTimeout> | null = null;
 	let heldCountdownLabel = $state<'First singer' | 'Next singer'>('First singer');
+	let browserTtsAvailable = false;
+	let stopSpeechWatch: (() => void) | null = null;
+	let djContextKey = '';
+	let djPlayedId: string | null = null;
+	let djPlayback: { clipId: string; started: boolean; stop: () => void } | null = null;
+	let djPlayToken = 0;
 
 	const joinLink = $derived(
 		joinUrl || (typeof window !== 'undefined' ? `${window.location.origin}/join/${code}` : '')
@@ -291,6 +303,13 @@
 		}
 		tvToken = token;
 		let cancelled = false;
+		stopSpeechWatch = watchSpeechSynthesis((available) => {
+			browserTtsAvailable = available;
+			if (available) {
+				socket?.send({ type: 'capabilities', ai_dj: true, device_tts: true });
+				if (room) syncDjAnnouncement(room);
+			}
+		});
 		api
 			.getTvState(code, token)
 			.then((state) => {
@@ -321,11 +340,22 @@
 		initDirectPlayer();
 		displayClockTimer = setInterval(updateDisplayClock, 200);
 
+		const wsParams = new URLSearchParams({ role: 'tv', token, ai_dj: '1' });
+		if (browserTtsAvailable) wsParams.set('device_tts', '1');
 		socket = new RoomSocket(
-			api.wsUrl(`/ws/rooms/${encodeURIComponent(code)}?role=tv&token=${encodeURIComponent(token)}`),
+			api.wsUrl(`/ws/rooms/${encodeURIComponent(code)}?${wsParams.toString()}`),
 			{
 				onMessage: handleMessage,
-				onStatus: (next) => (status = next),
+				onStatus: (next) => {
+					status = next;
+					if (next === 'open') {
+						socket?.send({
+							type: 'capabilities',
+							ai_dj: true,
+							device_tts: browserTtsAvailable
+						});
+					}
+				},
 				onFatal: (closeCode) => {
 					fatal =
 						closeCode === 4404
@@ -347,6 +377,9 @@
 
 		return () => {
 			cancelled = true;
+			stopSpeechWatch?.();
+			stopSpeechWatch = null;
+			stopDjPlayback();
 			pauseTvOnLeave();
 			socket?.close();
 			stopProgress();
@@ -772,6 +805,7 @@
 					stopProgress();
 				}
 				maybePreloadCountdown(next);
+				syncDjAnnouncement(next);
 				return;
 			}
 			if (next.phase !== 'PLAYBACK') {
@@ -780,6 +814,7 @@
 				pendingDirectPlay = null;
 				if (engine !== null) stopPlayback();
 			}
+			syncDjAnnouncement(next);
 			return;
 		}
 		if (message.type === 'sync') {
@@ -1263,6 +1298,195 @@
 		startProgress();
 	}
 
+	function sendDjState(clipId: string, state: 'started' | 'finished') {
+		if (!clipId) return;
+		socket?.send({ type: 'dj_state', id: clipId, state });
+	}
+
+	function stopDjPlayback() {
+		djPlayToken += 1;
+		const active = djPlayback;
+		djPlayback = null;
+		if (!active) return;
+		try {
+			active.stop();
+		} catch {
+			// ignore
+		}
+		if (active.started) sendDjState(active.clipId, 'finished');
+	}
+
+	function syncDjAnnouncement(next: RoomSnapshot) {
+		const phase = next.phase;
+		const inDjPhase = phase === 'INTRO' || phase === 'NEXT' || phase === 'SCORE';
+		const songKey = next.now_playing?.id ?? next.now_playing?.video_id ?? '';
+		const contextKey = `${phase}:${songKey}:${next.score ?? ''}`;
+		if (contextKey !== djContextKey) {
+			stopDjPlayback();
+			djContextKey = contextKey;
+			djPlayedId = null;
+		}
+		if (!next.settings.ai_dj_enabled) {
+			stopDjPlayback();
+			djPlayedId = null;
+			return;
+		}
+		if (!inDjPhase) {
+			stopDjPlayback();
+			return;
+		}
+		const announcement = next.dj_announcement;
+		if (!announcement || !announcement.id || announcement.phase !== phase) {
+			stopDjPlayback();
+			djPlayedId = null;
+			return;
+		}
+		if (next.muted) {
+			djPlayedId = announcement.id;
+			stopDjPlayback();
+			return;
+		}
+		if (announcement.id === djPlayedId) return;
+		if (!soundUnlocked || status !== 'open') return;
+		const deviceVoice = announcement.audio_format === 'device';
+		if (deviceVoice && !browserTtsAvailable) return;
+		djPlayedId = announcement.id;
+		if (deviceVoice) {
+			startDjSpeechAnnouncement(announcement, next);
+		} else {
+			startDjClipAnnouncement(announcement, next);
+		}
+	}
+
+	function startDjSpeechAnnouncement(
+		announcement: NonNullable<RoomSnapshot['dj_announcement']>,
+		next: RoomSnapshot
+	) {
+		const clipId = announcement.id;
+		const text = announcement.text.trim();
+		if (!text) return;
+		stopDjPlayback();
+		let control: AiDjSpeechControl | null = null;
+		const entry = {
+			clipId,
+			started: false,
+			stop: () => {
+				control?.stop();
+			}
+		};
+		control = speakAiDjAnnouncement(
+			text,
+			{
+				language: next.settings.ai_dj_language || 'english',
+				style: next.settings.ai_dj_style || 'sarcastic',
+				gender: next.settings.ai_dj_gender || 'female'
+			},
+			{
+				onStart: () => {
+					if (djPlayback !== entry) return;
+					entry.started = true;
+					sendDjState(clipId, 'started');
+				},
+				onFinish: () => {
+					if (djPlayback !== entry) return;
+					const wasStarted = entry.started;
+					djPlayback = null;
+					if (wasStarted) sendDjState(clipId, 'finished');
+				}
+			}
+		);
+		if (!control) return;
+		djPlayback = entry;
+	}
+
+	function startDjClipAnnouncement(
+		announcement: NonNullable<RoomSnapshot['dj_announcement']>,
+		next: RoomSnapshot
+	) {
+		const clipId = announcement.id;
+		const format = announcement.audio_format === 'mp3' ? 'mp3' : 'wav';
+		const phase = next.phase;
+		stopDjPlayback();
+		const token = djPlayToken;
+		void (async () => {
+			try {
+				const blob = await api.downloadDjClip(code, tvToken, clipId, format);
+				if (token !== djPlayToken) return;
+				const current = room;
+				if (
+					!current ||
+					status !== 'open' ||
+					!soundUnlocked ||
+					current.muted ||
+					!current.settings.ai_dj_enabled ||
+					current.phase !== phase ||
+					current.dj_announcement?.id !== clipId
+				) {
+					return;
+				}
+				const url = URL.createObjectURL(blob);
+				const audio = new Audio(url);
+				audio.preload = 'auto';
+				audio.volume = tvMuted ? 0 : 1;
+				let cleaned = false;
+				const cleanup = () => {
+					if (cleaned) return;
+					cleaned = true;
+					audio.onplaying = null;
+					audio.onended = null;
+					audio.onerror = null;
+					try {
+						audio.pause();
+					} catch {
+						// ignore
+					}
+					try {
+						URL.revokeObjectURL(url);
+					} catch {
+						// ignore
+					}
+				};
+				const entry = {
+					clipId,
+					started: false,
+					stop: () => cleanup()
+				};
+				const finish = () => {
+					if (djPlayback !== entry) {
+						cleanup();
+						return;
+					}
+					const wasStarted = entry.started;
+					djPlayback = null;
+					cleanup();
+					if (wasStarted) sendDjState(clipId, 'finished');
+				};
+				audio.onplaying = () => {
+					if (djPlayback !== entry || entry.started) return;
+					entry.started = true;
+					sendDjState(clipId, 'started');
+				};
+				audio.onended = finish;
+				audio.onerror = finish;
+				djPlayback = entry;
+				try {
+					await audio.play();
+				} catch {
+					if (djPlayback === entry) {
+						const wasStarted = entry.started;
+						djPlayback = null;
+						cleanup();
+						if (wasStarted) sendDjState(clipId, 'finished');
+					} else {
+						cleanup();
+					}
+				}
+			} catch {
+				// Clip unavailable or room changed; skip without holding the countdown.
+			}
+		})();
+	}
+
 	function stopPlayback() {
 		playRequestToken += 1;
 		pendingIframePlay = null;
@@ -1299,6 +1523,7 @@
 		}
 		countdownHold = false;
 		clearCountdownExit();
+		stopDjPlayback();
 	}
 
 	function stateName(raw: number): string {
@@ -1843,8 +2068,10 @@
 
 	function unlockSound() {
 		soundUnlocked = true;
+		resumeSpeechSynthesis();
 		unlockScoreSounds();
 		preloadScoreSounds();
+		if (room) syncDjAnnouncement(room);
 		if (currentPhase === 'SCORE') {
 			void playScoreSounds();
 			return;

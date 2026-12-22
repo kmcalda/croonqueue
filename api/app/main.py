@@ -42,6 +42,7 @@ from .admin import (
     AdminTotals,
 )
 from .ai_dj import (
+    DEVICE_PROVIDER,
     AiDjService,
     TtsSynthesizer,
     default_synthesizers,
@@ -93,6 +94,8 @@ class WsClient:
     role: str
     token: str | None
     guest: Guest | None = None
+    ai_dj_clips: bool = False
+    device_tts: bool = False
 
 
 class Hub:
@@ -127,6 +130,14 @@ class Hub:
     def tv_connected(self, code: str) -> bool:
         clients = self.connections.get(code, set())
         return any(client.role == "tv" for client in clients)
+
+    def tv_supports_ai_dj(self, code: str, *, device_tts: bool = False) -> bool:
+        clients = self.connections.get(code, set())
+        if device_tts:
+            return any(
+                client.role == "tv" and client.device_tts for client in clients
+            )
+        return any(client.role == "tv" and client.ai_dj_clips for client in clients)
 
     def host_connected(self, code: str) -> bool:
         clients = self.connections.get(code, set())
@@ -370,6 +381,14 @@ def create_app(
         synthesizer_map = default_synthesizers()
     ai_dj_service = AiDjService(synthesizer_map)
     service.ai_dj_provider_available = ai_dj_service.provider_available
+
+    def tv_supports_ai_dj(room: Room) -> bool:
+        needs_device_tts = (
+            room.settings.ai_dj_provider or DEVICE_PROVIDER
+        ) == DEVICE_PROVIDER
+        return hub.tv_supports_ai_dj(room.code, device_tts=needs_device_tts)
+
+    service.tv_supports_ai_dj = tv_supports_ai_dj
     prefetch_inflight: set[tuple[str, str]] = set()
 
     def prefetch_relevant(room: Room, video_id: str) -> bool:
@@ -1132,6 +1151,8 @@ def create_app(
         code: str,
         role: str = Query(default="guest"),
         token: str | None = Query(default=None),
+        ai_dj: bool = Query(default=False),
+        device_tts: bool = Query(default=False),
     ) -> None:
         await websocket.accept()
         try:
@@ -1168,7 +1189,14 @@ def create_app(
             await websocket.close(code=4409, reason="Host panel already active")
             return
 
-        client = WsClient(websocket=websocket, role=role, token=token, guest=guest)
+        client = WsClient(
+            websocket=websocket,
+            role=role,
+            token=token,
+            guest=guest,
+            ai_dj_clips=role == "tv" and ai_dj,
+            device_tts=role == "tv" and device_tts,
+        )
         hub.add(room.code, client)
         if not await hub.send_client(client, room):
             hub.remove(room.code, client)
@@ -1195,6 +1223,12 @@ def create_app(
                 message_type = data.get("type")
                 if message_type == "ping":
                     await websocket.send_json({"type": "pong"})
+                    continue
+                if role == "tv" and message_type == "capabilities":
+                    if "ai_dj" in data:
+                        client.ai_dj_clips = bool(data.get("ai_dj"))
+                    if "device_tts" in data:
+                        client.device_tts = bool(data.get("device_tts"))
                     continue
                 if role == "tv":
                     if message_type == "player_state":

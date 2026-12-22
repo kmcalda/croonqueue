@@ -30,11 +30,11 @@ class ServerUrlTest {
     @Test
     fun buildsSecureAndLanWebSocketUrls() {
         assertEquals(
-            "wss://croonqueue.onrender.com/ws/rooms/ABC123?role=tv&token=tv_token-1",
+            "wss://croonqueue.onrender.com/ws/rooms/ABC123?role=tv&token=tv_token-1&ai_dj=1&device_tts=1",
             buildWsUrl("https://croonqueue.onrender.com", "ABC123", "tv_token-1"),
         )
         assertEquals(
-            "ws://192.168.1.20:8000/ws/rooms/ABC123?role=tv&token=tv_token-1",
+            "ws://192.168.1.20:8000/ws/rooms/ABC123?role=tv&token=tv_token-1&ai_dj=1&device_tts=1",
             buildWsUrl("http://192.168.1.20:8000", "ABC123", "tv_token-1"),
         )
     }

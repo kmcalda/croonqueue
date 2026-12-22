@@ -156,6 +156,37 @@ export function pauseTvRoom(code: string, tvToken: string): Promise<void> {
 	);
 }
 
+export async function downloadDjClip(
+	code: string,
+	tvToken: string,
+	clipId: string,
+	audioFormat = 'wav'
+): Promise<Blob> {
+	const format = audioFormat === 'mp3' ? 'mp3' : 'wav';
+	let response: Response;
+	try {
+		response = await fetch(
+			`/api/rooms/${encodeURIComponent(code)}/dj/${encodeURIComponent(clipId)}.${format}`,
+			{ headers: { 'X-TV-Token': tvToken } }
+		);
+	} catch {
+		throw new ApiError('Network error. Check your connection and try again.', 0);
+	}
+	if (!response.ok) {
+		let message = `Request failed (${response.status})`;
+		try {
+			const payload: unknown = await response.json();
+			if (payload && typeof payload === 'object' && 'error' in payload) {
+				message = String((payload as { error: unknown }).error);
+			}
+		} catch {
+			// keep the status-based message
+		}
+		throw new ApiError(message, response.status);
+	}
+	return response.blob();
+}
+
 export function guestSearch(
 	code: string,
 	token: string,
