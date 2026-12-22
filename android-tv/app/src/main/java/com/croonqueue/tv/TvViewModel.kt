@@ -80,6 +80,7 @@ private data class PendingDeviceSpeech(
     val text: String,
     val style: String,
     val gender: String,
+    val language: String,
 )
 
 data class TvUiState(
@@ -1530,6 +1531,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             text = text,
             style = room.settings.ai_dj_style,
             gender = room.settings.ai_dj_gender,
+            language = room.settings.ai_dj_language,
         )
         val tts = deviceTts ?: createDeviceTts()
         if (tts == null) {
@@ -1616,6 +1618,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun speakDeviceNow(tts: TextToSpeech, pending: PendingDeviceSpeech) {
         if (_ui.value.room?.muted == true) return
+        applyDeviceLanguage(tts, pending.language)
         val stylePitch = when (pending.style) {
             "hype" -> 1.14f
             "chill" -> 0.94f
@@ -1645,6 +1648,40 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         }
         _ui.update { it.copy(djSpeaking = true) }
         sendDjState(pending.clipId, "started")
+    }
+
+    private fun applyDeviceLanguage(tts: TextToSpeech, language: String) {
+        val preferred = if (language == "taglish") {
+            Locale.forLanguageTag("fil-PH")
+        } else {
+            Locale.US
+        }
+        val chosen = try {
+            val availability = tts.isLanguageAvailable(preferred)
+            if (availability >= TextToSpeech.LANG_AVAILABLE) preferred else Locale.US
+        } catch (_: Exception) {
+            Locale.US
+        }
+        val result = try {
+            tts.setLanguage(chosen)
+        } catch (_: Exception) {
+            TextToSpeech.LANG_NOT_SUPPORTED
+        }
+        if (result >= TextToSpeech.LANG_AVAILABLE) {
+            Log.i(
+                TAG,
+                "Device TTS language ${chosen.toLanguageTag()} for requested=$language",
+            )
+            return
+        }
+        try {
+            tts.setLanguage(Locale.US)
+        } catch (_: Exception) {
+        }
+        Log.w(
+            TAG,
+            "Device TTS voice unavailable for $language (${chosen.toLanguageTag()}); using en-US",
+        )
     }
 
     private fun finishDeviceSpeech(utteranceId: String?) {

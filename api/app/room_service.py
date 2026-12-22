@@ -1185,10 +1185,7 @@ class RoomService:
             ):
                 raise RoomError("Selected AI DJ provider is not configured", 400)
             room.settings.ai_dj_provider = value
-            if (
-                value in {DEVICE_PROVIDER, "cloudflare"}
-                and room.settings.ai_dj_language != "english"
-            ):
+            if value == "cloudflare" and room.settings.ai_dj_language != "english":
                 room.settings.ai_dj_language = "english"
             self._clear_dj(room)
             room.dirty = True

@@ -580,7 +580,7 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     providers = {provider["id"]: provider for provider in capabilities["providers"]}
     assert list(providers) == ["device", "gemini", "cloudflare"]
     assert providers["device"]["available"] is True
-    assert providers["device"]["languages"] == ["english"]
+    assert providers["device"]["languages"] == ["taglish", "english"]
     assert providers["gemini"]["available"] is True
     assert providers["gemini"]["languages"] == ["taglish", "english"]
     assert providers["cloudflare"]["available"] is False
@@ -633,12 +633,12 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     )
     assert response.status_code == 200
     assert response.json()["settings"]["ai_dj_provider"] == "device"
-    assert response.json()["settings"]["ai_dj_language"] == "english"
+    assert response.json()["settings"]["ai_dj_language"] == "taglish"
     assert (
         _host_command(
             client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "taglish"}
         ).status_code
-        == 400
+        == 200
     )
 
 
@@ -662,7 +662,7 @@ def test_ai_dj_device_provider_is_immediate_and_cloud_free(tmp_path, monkeypatch
             for provider in host["ai_dj_capabilities"]["providers"]
         }
         assert providers["device"]["available"] is True
-        assert providers["device"]["languages"] == ["english"]
+        assert providers["device"]["languages"] == ["taglish", "english"]
         assert providers["gemini"]["available"] is False
         assert providers["cloudflare"]["available"] is False
         settings = host["room"]["settings"]
@@ -693,7 +693,20 @@ def test_ai_dj_device_provider_is_immediate_and_cloud_free(tmp_path, monkeypatch
             _host_command(
                 client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "taglish"}
             ).status_code
-            == 400
+            == 200
+        )
+        taglish_announcement = _wait_for(
+            lambda: (a := _tv_state(client, code, tv_token)["room"]["dj_announcement"])
+            and a["phase"] == "INTRO"
+            and a["audio_format"] == "device"
+            and a["id"] != announcement["id"]
+            and a
+        )
+        assert (
+            taglish_announcement["text"]
+            == build_announcement_text(
+                "INTRO", result["title"], "Alice", None, language="taglish"
+            )
         )
 
 

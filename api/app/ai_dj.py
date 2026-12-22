@@ -44,7 +44,7 @@ PROVIDER_LABELS = {
     "cloudflare": "Cloudflare Aura-2",
 }
 PROVIDER_LANGUAGES = {
-    "device": ("english",),
+    "device": ("taglish", "english"),
     "gemini": ("taglish", "english"),
     "cloudflare": ("english",),
 }
