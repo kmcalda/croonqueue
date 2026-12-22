@@ -24,6 +24,7 @@ CroonQueue is released under the MIT License (see [`LICENSE`](LICENSE)). It uses
 | HTTPX | BSD-3-Clause |
 | python-qrcode (`qrcode`) | BSD-3-Clause |
 | yt-dlp | Unlicense |
+| `edge-tts` | LGPL-3.0-only AND MIT |
 
 ## Backend (test)
 

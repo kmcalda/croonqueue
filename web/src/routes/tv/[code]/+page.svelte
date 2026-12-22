@@ -2316,7 +2316,7 @@
 						<div class="tv-score-badge" class:shown={showScoreBadge}>
 							{scoreBadge(room.score ?? 0)}
 						</div>
-						<div class="tv-score-next small muted">
+						<div class="tv-score-next small muted" class:judging={room.settings.ai_dj_enabled && djSpeaking}>
 							{room.settings.ai_dj_enabled && djSpeaking
 								? 'DJ is judging…'
 								: `Next singer in ${room.countdown_seconds}s`}

@@ -16,6 +16,11 @@ from typing import Any, Protocol
 
 import httpx
 
+try:
+    import edge_tts
+except ImportError:  # pragma: no cover - optional at import time
+    edge_tts = None
+
 from .models import (
     AiDjCapabilities,
     AiDjProviderCapability,
@@ -35,23 +40,26 @@ SYNTH_TIMEOUT_SECONDS = 12.0
 PREWARM_WINDOW_MS = 30_000
 DJ_PHASES = {"INTRO", "NEXT", "SCORE"}
 
-PROVIDERS = ("gemini", "cloudflare")
+PROVIDERS = ("gemini", "cloudflare", "edge")
 DEVICE_PROVIDER = "device"
 ALL_PROVIDERS = (DEVICE_PROVIDER, *PROVIDERS)
 PROVIDER_LABELS = {
     "device": "Device Voice (Offline)",
     "gemini": "Gemini TTS",
     "cloudflare": "Cloudflare Aura-2",
+    "edge": "Edge TTS (Neural)",
 }
 PROVIDER_LANGUAGES = {
     "device": ("taglish", "english"),
     "gemini": ("taglish", "english"),
     "cloudflare": ("english",),
+    "edge": ("taglish", "english"),
 }
 PROVIDER_GENDERS = {
     "device": ("female",),
     "gemini": ("female", "male"),
     "cloudflare": ("female", "male"),
+    "edge": ("female", "male"),
 }
 LANGUAGES = ("taglish", "english")
 STYLES = ("sarcastic", "hype", "chill", "roast")
@@ -87,6 +95,24 @@ CLOUDFLARE_SPEAKERS = {
         "chill": "arcas",
         "roast": "orion",
     },
+}
+
+EDGE_VOICES = {
+    "taglish": {
+        "female": "fil-PH-BlessicaNeural",
+        "male": "fil-PH-AngeloNeural",
+    },
+    "english": {
+        "female": "en-US-AriaNeural",
+        "male": "en-US-GuyNeural",
+    },
+}
+
+EDGE_STYLE_PARAMS = {
+    "sarcastic": ("-2%", "-2Hz"),
+    "hype": ("+16%", "+15Hz"),
+    "chill": ("-10%", "-8Hz"),
+    "roast": ("+6%", "-12Hz"),
 }
 
 PERSONA_STYLES = {
@@ -415,6 +441,11 @@ def _provider_configured(provider: str) -> bool:
             os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
             and os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
         )
+    if provider == "edge":
+        if edge_tts is None:
+            return False
+        disabled = os.environ.get("EDGE_TTS_ENABLED", "").strip().lower()
+        return disabled not in {"0", "false", "no", "off"}
     return False
 
 
@@ -805,6 +836,82 @@ def _seconds_until_utc_midnight() -> float:
     return max(60.0, (tomorrow - now).total_seconds())
 
 
+class EdgeTtsError(RuntimeError):
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class EdgeTtsSynthesizer:
+    """Microsoft Edge online neural voices via the unofficial edge-tts client."""
+
+    def __init__(self, voice: str | None = None):
+        self.voice_override = (
+            voice or os.environ.get("AI_DJ_EDGE_VOICE") or ""
+        ).strip()
+        self.voice = f"edge:{self.voice_override or 'dynamic'}"
+
+    def _voice_name(self, language: str, style: str, gender: str) -> str:
+        if self.voice_override:
+            return self.voice_override
+        voices = EDGE_VOICES.get(language, EDGE_VOICES["english"])
+        return voices.get(gender, voices["male"])
+
+    def cache_identity(
+        self,
+        *,
+        phase: str,
+        language: str,
+        style: str,
+        gender: str,
+    ) -> str:
+        voice = self._voice_name(language, style, gender)
+        return f"edge:{voice}:{language}:{style}:{gender}:{phase}"
+
+    async def synthesize(
+        self,
+        text: str,
+        *,
+        phase: str = "INTRO",
+        language: str = "english",
+        style: str = "sarcastic",
+        gender: str = "male",
+    ) -> bytes:
+        if edge_tts is None:
+            raise EdgeTtsError("edge-tts is not installed")
+        language = language if language in LANGUAGES else "english"
+        style = style if style in STYLES else "sarcastic"
+        gender = gender if gender in GENDERS else "male"
+        voice = self._voice_name(language, style, gender)
+        rate, pitch = EDGE_STYLE_PARAMS.get(style, EDGE_STYLE_PARAMS["sarcastic"])
+        audio = bytearray()
+        try:
+            communicate = edge_tts.Communicate(
+                text, voice, rate=rate, pitch=pitch
+            )
+            async for chunk in communicate.stream():
+                if not isinstance(chunk, dict) or chunk.get("type") != "audio":
+                    continue
+                data = chunk.get("data")
+                if data:
+                    audio.extend(data)
+        except Exception as exc:  # noqa: BLE001
+            message = str(exc)
+            status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
+            if status is None and (
+                "429" in message or "too many requests" in message.lower()
+            ):
+                status = 429
+            raise EdgeTtsError(
+                f"Edge TTS request failed: {exc}",
+                status_code=status,
+            ) from exc
+        payload = bytes(audio)
+        if not payload or detect_audio_format(payload) != "mp3":
+            raise EdgeTtsError("Edge TTS returned no playable audio")
+        return payload
+
+
 def default_synthesizers() -> dict[str, TtsSynthesizer]:
     disabled = os.environ.get("AI_DJ_ENABLED", "").strip().lower()
     if disabled in {"0", "false", "no", "off"}:
@@ -814,6 +921,8 @@ def default_synthesizers() -> dict[str, TtsSynthesizer]:
         synthesizers["gemini"] = GeminiTtsSynthesizer()
     if _provider_configured("cloudflare"):
         synthesizers["cloudflare"] = CloudflareTtsSynthesizer()
+    if _provider_configured("edge"):
+        synthesizers["edge"] = EdgeTtsSynthesizer()
     return synthesizers
 
 
@@ -823,6 +932,8 @@ def default_synthesizer() -> TtsSynthesizer | None:
         return synthesizers["gemini"]
     if "cloudflare" in synthesizers:
         return synthesizers["cloudflare"]
+    if "edge" in synthesizers:
+        return synthesizers["edge"]
     return None
 
 
@@ -925,6 +1036,8 @@ class AiDjService:
             order = ("gemini", "cloudflare") if language == "english" else ("gemini",)
         elif provider == "cloudflare":
             order = ("cloudflare", "gemini")
+        elif provider == "edge":
+            order = ("edge",)
         else:
             return None, None
         for candidate in order:

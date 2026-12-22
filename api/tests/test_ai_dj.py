@@ -6,6 +6,7 @@ import random
 import threading
 import time
 import wave
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -16,6 +17,8 @@ from app.ai_dj import (
     AiDjService,
     CloudflareTtsError,
     CloudflareTtsSynthesizer,
+    EdgeTtsError,
+    EdgeTtsSynthesizer,
     GeminiTtsError,
     GeminiTtsSynthesizer,
     build_announcement_text,
@@ -337,6 +340,7 @@ def test_build_announcement_text_taglish_and_cleanup():
 def test_ai_dj_availability_requires_gemini_key(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("AI_DJ_ENABLED", raising=False)
+    monkeypatch.setenv("EDGE_TTS_ENABLED", "0")
     assert ai_dj.ai_dj_available() is False
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     assert ai_dj.ai_dj_available() is True
@@ -832,7 +836,7 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     ).json()
     capabilities = host["ai_dj_capabilities"]
     providers = {provider["id"]: provider for provider in capabilities["providers"]}
-    assert list(providers) == ["device", "gemini", "cloudflare"]
+    assert list(providers) == ["device", "gemini", "cloudflare", "edge"]
     assert providers["device"]["available"] is True
     assert providers["device"]["languages"] == ["taglish", "english"]
     assert providers["device"]["genders"] == ["female"]
@@ -843,6 +847,9 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     assert providers["cloudflare"]["available"] is False
     assert providers["cloudflare"]["languages"] == ["english"]
     assert providers["cloudflare"]["genders"] == ["female", "male"]
+    assert providers["edge"]["available"] is False
+    assert providers["edge"]["languages"] == ["taglish", "english"]
+    assert providers["edge"]["genders"] == ["female", "male"]
     assert capabilities["languages"] == ["taglish", "english"]
     assert capabilities["styles"] == ["sarcastic", "hype", "chill", "roast"]
     assert capabilities["genders"] == ["female", "male"]
@@ -860,6 +867,7 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
         {"command": "set_ai_dj_provider"},
         {"command": "set_ai_dj_provider", "ai_dj_provider": "wat"},
         {"command": "set_ai_dj_provider", "ai_dj_provider": "cloudflare"},
+        {"command": "set_ai_dj_provider", "ai_dj_provider": "edge"},
         {"command": "set_ai_dj_language", "ai_dj_language": "spanish"},
         {"command": "set_ai_dj_style", "ai_dj_style": "angry"},
         {"command": "set_ai_dj_style"},
@@ -1963,6 +1971,7 @@ def test_cloudflare_tts_provider_decodes_json_audio_and_surfaces_errors(monkeypa
 def test_default_synthesizers_cloudflare_and_partial_service(monkeypatch):
     monkeypatch.delenv("AI_DJ_ENABLED", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("EDGE_TTS_ENABLED", "0")
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acct")
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "tok")
 
@@ -1994,3 +2003,220 @@ def test_default_synthesizers_cloudflare_and_partial_service(monkeypatch):
     provider_id, resolved = service.resolve_synthesizer("auto", "english")
     assert provider_id == "cloudflare"
     assert resolved is cloudflare
+
+
+def test_edge_tts_provider_voices_style_and_caching(monkeypatch):
+    calls = []
+    mp3 = b"\xff\xf3edge-mp3-data"
+
+    class FakeCommunicate:
+        def __init__(self, text, voice, *, rate="+0%", pitch="+0Hz"):
+            calls.append(
+                {
+                    "text": text,
+                    "voice": voice,
+                    "rate": rate,
+                    "pitch": pitch,
+                }
+            )
+
+        async def stream(self):
+            yield {"type": "audio", "data": mp3}
+            yield {"type": "SentenceBoundary", "data": b"{}"}
+
+    monkeypatch.setattr(
+        ai_dj, "edge_tts", SimpleNamespace(Communicate=FakeCommunicate)
+    )
+    synth = EdgeTtsSynthesizer()
+
+    assert (
+        asyncio.run(
+            synth.synthesize(
+                "Hello Taglish",
+                phase="INTRO",
+                language="taglish",
+                style="hype",
+                gender="female",
+            )
+        )
+        == mp3
+    )
+    asyncio.run(
+        synth.synthesize(
+            "Roast",
+            phase="SCORE",
+            language="taglish",
+            style="roast",
+            gender="male",
+        )
+    )
+    asyncio.run(
+        synth.synthesize(
+            "Chill",
+            phase="NEXT",
+            language="english",
+            style="chill",
+            gender="female",
+        )
+    )
+    asyncio.run(
+        synth.synthesize(
+            "Default",
+            phase="INTRO",
+            language="english",
+            style="sarcastic",
+            gender="male",
+        )
+    )
+    assert calls == [
+        {
+            "text": "Hello Taglish",
+            "voice": "fil-PH-BlessicaNeural",
+            "rate": "+16%",
+            "pitch": "+15Hz",
+        },
+        {
+            "text": "Roast",
+            "voice": "fil-PH-AngeloNeural",
+            "rate": "+6%",
+            "pitch": "-12Hz",
+        },
+        {
+            "text": "Chill",
+            "voice": "en-US-AriaNeural",
+            "rate": "-10%",
+            "pitch": "-8Hz",
+        },
+        {
+            "text": "Default",
+            "voice": "en-US-GuyNeural",
+            "rate": "-2%",
+            "pitch": "-2Hz",
+        },
+    ]
+    assert synth.cache_identity(
+        phase="INTRO", language="taglish", style="hype", gender="female"
+    ) == "edge:fil-PH-BlessicaNeural:taglish:hype:female:INTRO"
+    assert synth.cache_identity(
+        phase="INTRO", language="taglish", style="hype", gender="male"
+    ) != synth.cache_identity(
+        phase="INTRO", language="taglish", style="hype", gender="female"
+    )
+
+
+def test_edge_tts_provider_errors_and_availability(monkeypatch):
+    class FailingCommunicate:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def stream(self):
+            raise RuntimeError("429 Too Many Requests")
+            yield {}
+
+    monkeypatch.setattr(
+        ai_dj, "edge_tts", SimpleNamespace(Communicate=FailingCommunicate)
+    )
+    synth = EdgeTtsSynthesizer()
+    with pytest.raises(EdgeTtsError) as exc:
+        asyncio.run(synth.synthesize("Hi", language="english"))
+    assert exc.value.status_code == 429
+
+    class EmptyCommunicate(FailingCommunicate):
+        async def stream(self):
+            if False:
+                yield {}
+
+    monkeypatch.setattr(
+        ai_dj, "edge_tts", SimpleNamespace(Communicate=EmptyCommunicate)
+    )
+    with pytest.raises(EdgeTtsError):
+        asyncio.run(synth.synthesize("Hi", language="english"))
+
+    for key in (
+        "AI_DJ_ENABLED",
+        "GEMINI_API_KEY",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "CLOUDFLARE_API_TOKEN",
+        "EDGE_TTS_ENABLED",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(ai_dj, "edge_tts", SimpleNamespace())
+    assert set(ai_dj.default_synthesizers()) == {"edge"}
+    assert isinstance(ai_dj.default_synthesizer(), EdgeTtsSynthesizer)
+    assert ai_dj.ai_dj_available() is True
+    monkeypatch.setenv("EDGE_TTS_ENABLED", "false")
+    assert ai_dj.default_synthesizers() == {}
+    assert ai_dj.default_synthesizer() is None
+    assert ai_dj.ai_dj_available() is False
+
+
+def test_ai_dj_edge_provider_generates_mp3_clip(tmp_path):
+    mp3 = b"\xff\xf3edge-mp3-data"
+    synth = FakeSynthesizer(mp3)
+    app = create_app(
+        FakeSearchProvider(),
+        static_dir=tmp_path,
+        ai_dj_synthesizers={"edge": synth},
+    )
+    with TestClient(app) as client:
+        code, pin, tv_token, guest_token = _setup_room(client)
+        host = client.get(
+            f"/api/rooms/{code}/host/state", headers={"X-Host-Pin": pin}
+        ).json()
+        providers = {
+            provider["id"]: provider
+            for provider in host["ai_dj_capabilities"]["providers"]
+        }
+        assert providers["edge"]["available"] is True
+        assert providers["edge"]["label"] == "Edge TTS (Neural)"
+        assert (
+            _host_command(
+                client,
+                code,
+                pin,
+                {"command": "set_ai_dj_provider", "ai_dj_provider": "edge"},
+            ).status_code
+            == 200
+        )
+        assert (
+            _host_command(
+                client,
+                code,
+                pin,
+                {"command": "set_ai_dj_language", "ai_dj_language": "taglish"},
+            ).status_code
+            == 200
+        )
+        assert (
+            _host_command(
+                client,
+                code,
+                pin,
+                {"command": "set_ai_dj_gender", "ai_dj_gender": "male"},
+            ).status_code
+            == 200
+        )
+        _set_ai_dj(client, code, pin, True)
+        _add_song(client, code, guest_token)
+        announcement = _wait_for(
+            lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
+        )
+        assert announcement["phase"] == "INTRO"
+        assert announcement["audio_format"] == "mp3"
+        assert synth.calls[-1]["language"] == "taglish"
+        assert synth.calls[-1]["gender"] == "male"
+
+        clip = client.get(
+            f"/api/rooms/{code}/dj/{announcement['id']}.mp3",
+            headers={"X-TV-Token": tv_token},
+        )
+        assert clip.status_code == 200
+        assert clip.headers["content-type"].startswith("audio/mpeg")
+        assert clip.content == mp3
+        assert (
+            client.get(
+                f"/api/rooms/{code}/dj/{announcement['id']}.wav",
+                headers={"X-TV-Token": tv_token},
+            ).status_code
+            == 404
+        )

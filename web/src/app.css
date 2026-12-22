@@ -2557,6 +2557,36 @@ body::before {
 	color: #a79bb8;
 }
 
+.tv-score-next.judging::after {
+	content: '';
+	display: inline-block;
+	width: 0.45em;
+	height: 0.45em;
+	margin-left: 0.55em;
+	border-radius: 999px;
+	background: #ff8ed0;
+	box-shadow: 0 0 10px rgba(255, 95, 176, 0.6);
+	animation: judging-pulse 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes judging-pulse {
+	from {
+		opacity: 0.35;
+		transform: scale(0.75);
+	}
+	to {
+		opacity: 1;
+		transform: scale(1.15);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tv-score-next.judging::after {
+		animation: none;
+		opacity: 1;
+	}
+}
+
 @media (max-width: 700px) {
 	.tv-score-topbar {
 		grid-template-columns: auto 1fr;
