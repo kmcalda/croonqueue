@@ -13,8 +13,6 @@ from fastapi.testclient import TestClient
 
 from app import ai_dj
 from app.ai_dj import (
-    ElevenLabsTtsError,
-    ElevenLabsTtsSynthesizer,
     GeminiTtsError,
     GeminiTtsSynthesizer,
     build_announcement_text,
@@ -284,9 +282,7 @@ def test_build_announcement_text_taglish_and_cleanup():
 
 def test_ai_dj_availability_requires_gemini_key(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
     monkeypatch.delenv("AI_DJ_ENABLED", raising=False)
-    monkeypatch.delenv("AI_DJ_TTS_PROVIDER", raising=False)
     assert ai_dj.ai_dj_available() is False
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     assert ai_dj.ai_dj_available() is True
@@ -294,90 +290,6 @@ def test_ai_dj_availability_requires_gemini_key(monkeypatch):
     monkeypatch.setenv("AI_DJ_ENABLED", "0")
     assert ai_dj.ai_dj_available() is False
     assert ai_dj.default_synthesizer() is None
-
-
-def test_ai_dj_provider_selection_prefers_elevenlabs(monkeypatch):
-    monkeypatch.delenv("AI_DJ_ENABLED", raising=False)
-    monkeypatch.delenv("AI_DJ_TTS_PROVIDER", raising=False)
-    monkeypatch.setenv("GEMINI_API_KEY", "gemini-key")
-    monkeypatch.setenv("ELEVENLABS_API_KEY", "eleven-key")
-    assert ai_dj.configured_provider() == "elevenlabs"
-    assert isinstance(ai_dj.default_synthesizer(), ElevenLabsTtsSynthesizer)
-    monkeypatch.setenv("AI_DJ_TTS_PROVIDER", "gemini")
-    assert ai_dj.configured_provider() == "gemini"
-    assert isinstance(ai_dj.default_synthesizer(), GeminiTtsSynthesizer)
-    monkeypatch.setenv("AI_DJ_TTS_PROVIDER", "missing-provider")
-    assert ai_dj.configured_provider() is None
-    assert ai_dj.default_synthesizer() is None
-
-
-def test_elevenlabs_tts_provider_wraps_pcm_as_wav():
-    pcm = b"\x01\x00\xff\x7f"
-    captured: dict[str, object] = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured["url"] = str(request.url)
-        captured["api_key"] = request.headers.get("xi-api-key")
-        captured["json"] = request.read().decode("utf-8")
-        return httpx.Response(
-            200,
-            content=pcm,
-            headers={"Content-Type": "audio/pcm"},
-        )
-
-    async def run() -> bytes:
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
-            synth = ElevenLabsTtsSynthesizer(
-                api_key="eleven-key",
-                voice_id="voice-123",
-                model="eleven_flash_v2_5",
-                client=client,
-            )
-            return await synth.synthesize(
-                "Oh wow! Si Alex at ang Tyla IS IT!",
-                phase="INTRO",
-            )
-
-    audio = asyncio.run(run())
-    assert audio[:4] == b"RIFF"
-    assert captured["url"] == (
-        "https://api.elevenlabs.io/v1/text-to-speech/voice-123"
-        "?output_format=pcm_24000"
-    )
-    assert captured["api_key"] == "eleven-key"
-    payload = json.loads(str(captured["json"]))
-    assert payload["text"] == "Oh wow! Si Alex at ang Tyla IS IT!"
-    assert payload["model_id"] == "eleven_flash_v2_5"
-    assert payload["language_code"] == "fil"
-    assert payload["voice_settings"]["stability"] == 0.35
-    assert payload["voice_settings"]["style"] == 0.45
-    with wave.open(io.BytesIO(audio), "rb") as reader:
-        assert reader.getnchannels() == 1
-        assert reader.getsampwidth() == 2
-        assert reader.getframerate() == 24000
-        assert reader.getnframes() == 2
-        assert reader.readframes(2) == pcm
-
-
-def test_elevenlabs_tts_provider_surfaces_http_error():
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            402,
-            json={"detail": {"status": "paid_plan_required"}},
-        )
-
-    async def run() -> None:
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(handler)
-        ) as client:
-            synth = ElevenLabsTtsSynthesizer(api_key="eleven-key", client=client)
-            await synth.synthesize("test")
-
-    with pytest.raises(ElevenLabsTtsError) as exc:
-        asyncio.run(run())
-    assert exc.value.status_code == 402
 
 
 def test_gemini_tts_provider_wraps_pcm_as_wav():
