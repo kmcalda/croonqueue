@@ -1835,6 +1835,14 @@ def test_announcement_template_packs_cover_languages_and_styles():
         assert ai_dj.SCORE_LINES["taglish"][style] != ai_dj.SCORE_LINES["english"][style]
 
 
+def test_taglish_countdown_lines_follow_tts_word_limit():
+    for style in ("sarcastic", "hype", "chill", "roast"):
+        for line in ai_dj.COUNTDOWN_LINES["taglish"][style]:
+            rendered = line.format(name="Maya", title="Song")
+            word_count = len(rendered.split())
+            assert 15 <= word_count <= 25, (style, word_count, rendered)
+
+
 def test_taglish_roast_score_lines_follow_tts_word_limit():
     for tier in ("high", "mid", "low"):
         for line in ai_dj.SCORE_LINES["taglish"]["roast"][tier]:
