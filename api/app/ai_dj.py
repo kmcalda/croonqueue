@@ -193,9 +193,9 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
             "Okay lang, huminga muna, {name}. {title} ang susunod na kanta, chill lang at huwag masyadong mag-isip, kanta lang.",
             "Dahan-dahan lang, {name}. {title} ang kakantahin mo, feel mo lang ang kanta at huwag magmadali.",
             "Chill lang tayo, si {name} na ang susunod na kakanta ng {title}. Take your time, walang nagmamadali dito sa inuman.",
-            "Handa na si {name} para sa {title}. Just go with the flow, okay lang 'yan, walang pressure, basta masaya tayo!",
-            "Isang smooth na performance mula kay {name} para sa {title}. Take it easy, relax lang, at huminga bago mag-chorus.",
-            "Oras na para kay {name} at sa {title}. Relax, huminga, at kumanta mula sa puso, dahan-dahan lang sa bawat linya.",
+            "Handa na si {name} para sa kantang {title}. Just go with the flow, okay lang 'yan, walang pressure, basta masaya tayo!",
+            "Isang smooth na performance mula kay {name} para sa kantang {title}. Take it easy, relax lang, at huminga bago mag-chorus.",
+            "Oras na para kay {name} at sa kantang {title}. Relax, huminga, at kumanta mula sa puso, dahan-dahan lang sa bawat linya.",
         ),
         "roast": (
             "Oh, eto na si {name} at ang kantang {title}. Sana pumasok ang nota ngayon... hindi lang ang confidence mo!",
