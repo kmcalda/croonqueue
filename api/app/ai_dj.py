@@ -169,12 +169,12 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
     "taglish": {
         "sarcastic": (
             "Oh wow, si {name} na naman ang susunod na kakanta ng {title}. Sige, taya na tayo kung tatama ang tono ngayon!",
-            "Next up si {name} para sa {title}. Good luck... huwag masyadong kampante, baka pumiyok ka diyan sa unang verse!",
-            "Ayan na si {name} para sa {title}. Handa na ba ang boses mo, o confidence lang ang dala mo ngayong gabi?",
+            "Next up si {name} para sa kantang {title}. Good luck... huwag masyadong kampante, baka pumiyok ka diyan sa unang verse!",
+            "Ayan na si {name} para sa kantang {title}. Handa na ba ang boses mo, o confidence lang ang dala mo ngayong gabi?",
             "Eto na si {name}, at ang {title} naman ang susunod na birit. Sana hindi maputol ang hininga mo sa chorus!",
-            "Pakinggan natin si {name} sa {title}. Sana swak ang tono ngayong gabi, hindi 'yung puro sigaw lang!",
+            "Pakinggan natin si {name} sa kantang {title}. Sana swak ang tono ngayong gabi, hindi 'yung puro sigaw lang!",
             "Susunod na kakanta si {name} ng {title}. Tandaan ang lyrics... hindi lang porma ang kailangan dito sa videokehan!",
-            "Tara, bigyan natin ng spotlight si {name} sa {title}. Ipakita mo kung sino ka, pero huwag kalimutan ang lyrics sa songbook!",
+            "Tara, bigyan natin ng spotlight si {name} sa kantang {title}. Ipakita mo kung sino ka, pero huwag kalimutan ang lyrics sa songbook!",
             "Bantay-bantay lang, si {name} na ang kakanta ng {title}. Moment mo na... huwag lang masyadong kampante, baka makalimutan ang second verse!",
         ),
         "hype": (
