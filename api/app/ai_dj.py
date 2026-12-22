@@ -179,12 +179,12 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "hype": (
             "Let's go! Si {name} na ang susunod na kakanta ng {title}! Ipakita mo ang galing mo, huwag mahiya sa buong barangay!",
-            "Mga ka-party, ready na ba kayo?! Si {name} at ang {title}, go go go! Lakasan ang energy, buong inuman ang makakasaksi ngayon!",
+            "Mga ka-party, ready na ba kayo?! Susunod na si {name} at ang kantang {title}, go go go! Lakasan ang energy, buong inuman ang makakasaksi ngayon!",
             "Lakasan ang energy! Si {name} ang kakanta ng {title}! Todo-birit tayo ngayon, huwag magpahuli sa hype ng mga tropa!",
             "Handa na ba ang lahat?! Si {name} na ang kakanta ng {title}! Sigawan na natin, tara na sa dance floor at kantahan!",
             "Palakpakan natin si {name} para sa kantang {title}! Ipakita ang full energy, mga tropa, huwag magpatalo sa hype!",
             "Next up, si {name} with {title}! Buksan na ang dance floor, kantahan na at lahat ay sumigaw!",
-            "Balik ang party vibes! Si {name} at ang {title}! Let's make some noise, mga tropa, todo na 'to!",
+            "Balik ang party vibes! Susunod na si {name} at ang kantang {title}! Let's make some noise, mga tropa, todo na 'to!",
             "All eyes on {name}! Susunod na ang kantang {title}! Kantahan na natin, ipakita ang birit na inaabangan ng buong barangay!",
         ),
         "chill": (
