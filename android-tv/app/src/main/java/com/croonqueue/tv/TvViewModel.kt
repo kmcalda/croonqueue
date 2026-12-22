@@ -1513,6 +1513,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         if (room.muted) {
             djPlayedId = announcement.id
             stopDjPlayback()
+            sendDjState(announcement.id, "finished")
             return
         }
         if (announcement.id != djPlayedId) {
@@ -1539,6 +1540,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         val tts = deviceTts ?: createDeviceTts()
         if (tts == null) {
             Log.w(TAG, "Device TTS unavailable; skipping DJ announcement")
+            sendDjState(clipId, "finished")
             return
         }
         if (!deviceTtsReady) {
@@ -1567,7 +1569,9 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             deviceTtsReady = status == TextToSpeech.SUCCESS
             val tts = deviceTts
             if (!deviceTtsReady || tts == null) {
+                val pending = pendingDeviceSpeech
                 pendingDeviceSpeech = null
+                pending?.let { sendDjState(it.clipId, "finished") }
                 Log.w(TAG, "Device TTS init failed: $status")
                 return@launch
             }
@@ -1614,13 +1618,18 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                     _ui.value.screen == TvScreen.Room
                 if (stillValid) {
                     speakDeviceNow(tts, pending)
+                } else {
+                    sendDjState(pending.clipId, "finished")
                 }
             }
         }
     }
 
     private fun speakDeviceNow(tts: TextToSpeech, pending: PendingDeviceSpeech) {
-        if (_ui.value.room?.muted == true) return
+        if (_ui.value.room?.muted == true) {
+            sendDjState(pending.clipId, "finished")
+            return
+        }
         applyDeviceLanguage(tts, pending.language)
         val stylePitch = when (pending.style) {
             "hype" -> 1.14f
@@ -1646,6 +1655,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         if (result != TextToSpeech.SUCCESS) {
             djActiveClipId = null
             Log.w(TAG, "Device TTS speak failed: $result")
+            sendDjState(pending.clipId, "finished")
             return
         }
         _ui.update { it.copy(djSpeaking = true) }
@@ -1769,6 +1779,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 if (_ui.value.djSpeaking) {
                     _ui.update { it.copy(djSpeaking = false) }
                 }
+                sendDjState(clipId, "finished")
             }
         }
     }
@@ -1825,6 +1836,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             if (_ui.value.djSpeaking) {
                 _ui.update { it.copy(djSpeaking = false) }
             }
+            sendDjState(clipId, "finished")
         }
     }
 

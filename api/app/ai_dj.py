@@ -921,22 +921,20 @@ class AiDjService:
     ) -> tuple[str | None, TtsSynthesizer | None]:
         if provider == "auto":
             order = ("gemini",) if language == "taglish" else ("cloudflare", "gemini")
-            for candidate in order:
-                if (
-                    candidate in self.synthesizers
-                    and not self._provider_blocked(candidate)
-                    and language in PROVIDER_LANGUAGES[candidate]
-                ):
-                    return candidate, self.synthesizers[candidate]
+        elif provider == "gemini":
+            order = ("gemini", "cloudflare") if language == "english" else ("gemini",)
+        elif provider == "cloudflare":
+            order = ("cloudflare", "gemini")
+        else:
             return None, None
-        if provider not in PROVIDERS:
-            return None, None
-        if language not in PROVIDER_LANGUAGES[provider]:
-            return None, None
-        if self._provider_blocked(provider):
-            return None, None
-        synth = self.synthesizers.get(provider)
-        return (provider, synth) if synth is not None else (None, None)
+        for candidate in order:
+            if (
+                candidate in self.synthesizers
+                and not self._provider_blocked(candidate)
+                and language in PROVIDER_LANGUAGES[candidate]
+            ):
+                return candidate, self.synthesizers[candidate]
+        return None, None
 
     def get_clip(self, clip_id: str) -> StoredClip | None:
         clip = self._clips.get(clip_id)
@@ -1025,6 +1023,20 @@ class AiDjService:
             synth: TtsSynthesizer | None = None
         else:
             provider_id, synth = self.resolve_synthesizer(provider, language)
+        existing = self._tasks.get(room.code)
+        if (
+            provider in {"auto", *PROVIDERS}
+            and provider_id is None
+            and room.settings.ai_dj_enabled
+            and song is not None
+        ):
+            if existing is not None:
+                self._cancel_task(room.code)
+            room.settings.ai_dj_enabled = False
+            room.dj_announcement = None
+            room.dj_key = None
+            room.dirty = True
+            return
         eligible = (
             bool(room.settings.ai_dj_enabled)
             and room.phase in DJ_PHASES
@@ -1033,7 +1045,6 @@ class AiDjService:
             and provider_id is not None
             and (device_mode or synth is not None)
         )
-        existing = self._tasks.get(room.code)
         if not eligible:
             if existing is not None:
                 self._cancel_task(room.code)

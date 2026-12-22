@@ -26,6 +26,7 @@ from app.room_service import (
     AI_DJ_INTRO_SECONDS,
     AI_DJ_NEXT_SECONDS,
     DJ_HOLD_MAX_SECONDS,
+    DJ_WAIT_MAX_SECONDS,
     INTRO_SECONDS,
     NEXT_SECONDS,
     RoomService,
@@ -496,35 +497,44 @@ def test_dj_state_holds_and_resumes_countdown():
     page = asyncio.run(service.guest_search(room, guest, "hold", None))
     service.add_song(room, guest, page.results[0].video_id)
     assert room.phase == "INTRO"
+    # The countdown is pre-held at its full value until the DJ speaks.
+    assert room.dj_waiting is True
+    assert room.countdown_deadline is None
+    assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
     clock.advance(2.0)
     service.tick()
-    remaining_before = room.countdown_deadline - clock.now
-    assert remaining_before == pytest.approx(AI_DJ_INTRO_SECONDS - 2.0)
+    assert room.dj_waiting is True
+    assert room.countdown_deadline is None
+    assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
 
     room.dj_announcement = DjAnnouncement(id="a" * 32, phase="INTRO", text="hello")
     stale = service.on_tv_dj_state(room, "b" * 32, "started")
     assert stale is False
     assert service.on_tv_dj_state(room, "a" * 32, "started") is True
+    assert room.dj_waiting is False
     assert room.dj_holding is True
     assert room.countdown_deadline is None
-    assert room.countdown_remaining == pytest.approx(remaining_before)
+    assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
 
     clock.advance(4.0)
     service.tick()
     assert room.phase == "INTRO"
     assert room.dj_holding is True
-    assert room.countdown_remaining == pytest.approx(remaining_before)
+    assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
 
     assert service.on_tv_dj_state(room, "a" * 32, "finished") is True
     assert room.dj_holding is False
-    assert room.countdown_deadline == pytest.approx(clock.now + remaining_before)
+    assert room.countdown_deadline == pytest.approx(clock.now + AI_DJ_INTRO_SECONDS)
     clock.advance(1.0)
     service.tick()
     assert room.phase == "INTRO"
-    assert room.countdown_remaining == pytest.approx(remaining_before - 1.0)
+    assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS - 1.0)
+    remaining_before = AI_DJ_INTRO_SECONDS - 1.0
 
     # Host pause during a DJ hold keeps the countdown paused after DJ finishes.
     assert service.on_tv_dj_state(room, "a" * 32, "started") is True
+    assert room.countdown_deadline is None
+    assert room.countdown_remaining == pytest.approx(remaining_before)
     service.handle_host_command(
         room, HostCommand(command="pause_countdown", paused=True)
     )
@@ -534,7 +544,7 @@ def test_dj_state_holds_and_resumes_countdown():
     service.handle_host_command(
         room, HostCommand(command="pause_countdown", paused=False)
     )
-    assert room.countdown_deadline is not None
+    assert room.countdown_deadline == pytest.approx(clock.now + remaining_before)
 
     # A stuck TV cannot pause the room forever.
     assert service.on_tv_dj_state(room, "a" * 32, "started") is True
@@ -542,6 +552,73 @@ def test_dj_state_holds_and_resumes_countdown():
     service.tick()
     assert room.dj_holding is False
     assert room.countdown_deadline is not None
+
+
+def test_ai_dj_prehold_releases_on_skip_and_wait_timeout():
+    clock = _FakeClock()
+    service = RoomService(FakeSearchProvider(), clock=clock, rng=random.Random(8))
+    service.tv_supports_ai_dj = lambda _room: True
+
+    def start_room():
+        room = service.create_room()
+        service.handle_host_command(
+            room, HostCommand(command="set_ai_dj", ai_dj_enabled=True)
+        )
+        joined = service.join_guest(room, "Alice")
+        guest = service.require_guest(room, joined.token)
+        page = asyncio.run(service.guest_search(room, guest, "prehold", None))
+        service.add_song(room, guest, page.results[0].video_id)
+        return room, guest
+
+    # TV reports finished without starting (muted/unsupported/skip): start the
+    # full countdown immediately instead of waiting for the timeout.
+    room, _ = start_room()
+    assert room.dj_waiting is True
+    room.dj_announcement = DjAnnouncement(id="c" * 32, phase="INTRO", text="skip")
+    assert service.on_tv_dj_state(room, "c" * 32, "finished") is True
+    assert room.dj_waiting is False
+    assert room.countdown_deadline == pytest.approx(clock.now + AI_DJ_INTRO_SECONDS)
+
+    # If no announcement ever arrives, the bounded wait releases the countdown.
+    room, _ = start_room()
+    assert room.dj_waiting is True
+    clock.advance(DJ_WAIT_MAX_SECONDS + 0.1)
+    service.tick()
+    assert room.dj_waiting is False
+    assert room.countdown_deadline is not None
+    remaining = room.countdown_deadline - clock.now
+    assert remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
+
+    # Host turning AI DJ off (including quota auto-disable) releases the hold.
+    room, _ = start_room()
+    assert room.dj_waiting is True
+    service.handle_host_command(
+        room, HostCommand(command="set_ai_dj", ai_dj_enabled=False)
+    )
+    assert room.dj_waiting is False
+    assert room.countdown_deadline is not None
+
+    # TV disconnect releases a pre-held countdown too.
+    room, _ = start_room()
+    assert room.dj_waiting is True
+    assert service.release_dj_hold(room) is True
+    assert room.dj_waiting is False
+    assert room.countdown_deadline is not None
+
+    # Score phase is pre-held the same way and starts its full timer after DJ.
+    room, _ = start_room()
+    service.handle_host_command(room, HostCommand(command="continue"))
+    assert room.phase == "PLAYBACK"
+    assert room.now_playing is not None
+    service.on_player_ended(room, room.now_playing.video_id)
+    assert room.phase == "SCORE"
+    assert room.dj_waiting is True
+    assert room.countdown_deadline is None
+    assert room.countdown_remaining == pytest.approx(5.0)
+    room.dj_announcement = DjAnnouncement(id="d" * 32, phase="SCORE", text="score")
+    assert service.on_tv_dj_state(room, "d" * 32, "started") is True
+    assert service.on_tv_dj_state(room, "d" * 32, "finished") is True
+    assert room.countdown_deadline == pytest.approx(clock.now + 5.0)
 
 
 def test_ai_dj_shortens_countdown_timers():
@@ -665,6 +742,34 @@ def test_tv_websocket_dj_state_holds_timer(ai_dj_env):
         ws.send_json({"type": "dj_state", "id": announcement["id"], "state": "finished"})
         _wait_for(lambda: not room.dj_holding)
         assert room.countdown_deadline is not None
+
+
+def test_tv_websocket_preholds_countdown_until_dj_finishes(ai_dj_env):
+    client, _synth, app = ai_dj_env
+    code, pin, tv_token, guest_token = _setup_room(client)
+    _set_ai_dj(client, code, pin, True)
+    with client.websocket_connect(
+        f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1&device_tts=1"
+    ) as ws:
+        _add_song(client, code, guest_token)
+        room = app.state.service.rooms[code]
+        assert room.phase == "INTRO"
+        assert room.dj_waiting is True
+        assert room.countdown_deadline is None
+        announcement = _wait_for(lambda: room.dj_announcement)
+        ws.send_json(
+            {"type": "dj_state", "id": announcement.id, "state": "started"}
+        )
+        _wait_for(lambda: room.dj_holding)
+        assert room.dj_waiting is False
+        assert room.countdown_deadline is None
+        assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
+        ws.send_json(
+            {"type": "dj_state", "id": announcement.id, "state": "finished"}
+        )
+        _wait_for(lambda: not room.dj_holding)
+        assert room.countdown_deadline is not None
+        assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
 
 
 def _host_command(client: TestClient, code: str, pin: str, payload: dict):
@@ -869,7 +974,10 @@ def test_ai_dj_quota_error_blocks_provider_and_falls_back():
     assert service.provider_available("gemini") is True
     provider_id, synth = service.resolve_synthesizer("auto", "english")
     assert provider_id == "gemini" and synth is gemini
-    assert service.resolve_synthesizer("cloudflare", "english") == (None, None)
+    assert service.resolve_synthesizer("cloudflare", "english") == (
+        "gemini",
+        gemini,
+    )
     capabilities = {
         provider.id: provider
         for provider in service.capabilities().providers
@@ -879,6 +987,102 @@ def test_ai_dj_quota_error_blocks_provider_and_falls_back():
     assert capabilities["gemini"].available is True
     assert capabilities["gemini"].quota_blocked is False
     assert capabilities["device"].available is False
+
+
+def test_ai_dj_explicit_online_fallback_and_auto_disable_without_device():
+    gemini = FakeSynthesizer(b"RIFFgemini")
+    cloudflare = FakeSynthesizer(b"ID3cf")
+    dj = AiDjService(
+        {"gemini": gemini, "cloudflare": cloudflare}, device_enabled=True
+    )
+    clock = _FakeClock()
+    service = RoomService(FakeSearchProvider(), clock=clock, rng=random.Random(17))
+    room = service.create_room()
+    assert (
+        service.handle_host_command(
+            room,
+            HostCommand(command="set_ai_dj_provider", ai_dj_provider="gemini"),
+        )
+        is None
+    )
+    service.handle_host_command(
+        room, HostCommand(command="set_ai_dj", ai_dj_enabled=True)
+    )
+    joined = service.join_guest(room, "Alice")
+    guest = service.require_guest(room, joined.token)
+    page = asyncio.run(service.guest_search(room, guest, "fallback", None))
+    service.add_song(room, guest, page.results[0].video_id)
+
+    # Gemini hits quota: temporary internal fallback uses Cloudflare while the
+    # room's selected provider stays Gemini.
+    dj._note_provider_error(
+        "gemini", GeminiTtsError("quota exceeded", status_code=429)
+    )
+
+    async def generate_fallback() -> None:
+        dj.ensure_room(room)
+        tasks = list(dj._tasks.values())
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    asyncio.run(generate_fallback())
+    assert room.settings.ai_dj_provider == "gemini"
+    assert room.settings.ai_dj_enabled is True
+    assert room.dj_announcement is not None
+    assert room.dj_announcement.audio_format == "mp3"
+    assert cloudflare.calls and cloudflare.calls[-1]["phase"] == "INTRO"
+    assert gemini.calls == []
+
+    # Both online providers exhausted: stop AI DJ and never use Device as a
+    # fallback even though Device is configured and available.
+    dj._note_provider_error(
+        "cloudflare", CloudflareTtsError("quota exceeded", status_code=429)
+    )
+    dj.ensure_room(room)
+    assert room.settings.ai_dj_enabled is False
+    assert room.settings.ai_dj_provider == "gemini"
+    assert room.dj_announcement is None
+    assert dj.provider_available("device") is True
+    assert dj.resolve_synthesizer("device", "english") == (None, None)
+
+    # Once Gemini's block expires, the unchanged setting resolves Gemini again.
+    dj._provider_blocked_until["gemini"] = time.monotonic() - 1
+    provider_id, synth = dj.resolve_synthesizer("gemini", "english")
+    assert provider_id == "gemini" and synth is gemini
+
+
+def test_ai_dj_taglish_gemini_exhausted_stops_without_cloudflare():
+    gemini = FakeSynthesizer(b"RIFFgemini")
+    cloudflare = FakeSynthesizer(b"ID3cf")
+    dj = AiDjService(
+        {"gemini": gemini, "cloudflare": cloudflare}, device_enabled=True
+    )
+    clock = _FakeClock()
+    service = RoomService(FakeSearchProvider(), clock=clock, rng=random.Random(19))
+    room = service.create_room()
+    service.handle_host_command(
+        room, HostCommand(command="set_ai_dj_provider", ai_dj_provider="gemini")
+    )
+    service.handle_host_command(
+        room, HostCommand(command="set_ai_dj_language", ai_dj_language="taglish")
+    )
+    service.handle_host_command(
+        room, HostCommand(command="set_ai_dj", ai_dj_enabled=True)
+    )
+    joined = service.join_guest(room, "Alice")
+    guest = service.require_guest(room, joined.token)
+    page = asyncio.run(service.guest_search(room, guest, "taglish", None))
+    service.add_song(room, guest, page.results[0].video_id)
+
+    dj._note_provider_error(
+        "gemini", GeminiTtsError("quota exceeded", status_code=429)
+    )
+    dj.ensure_room(room)
+    assert room.settings.ai_dj_enabled is False
+    assert room.settings.ai_dj_provider == "gemini"
+    assert room.dj_announcement is None
+    assert cloudflare.calls == []
+    assert gemini.calls == []
 
 
 def test_ai_dj_quota_state_exposed_in_host_capabilities(ai_dj_env):
@@ -1738,7 +1942,10 @@ def test_default_synthesizers_cloudflare_and_partial_service(monkeypatch):
     assert by_id["cloudflare"].available is True
     assert by_id["device"].available is False
     assert service.resolve_synthesizer("auto", "taglish") == (None, None)
-    assert service.resolve_synthesizer("gemini", "english") == (None, None)
+    assert service.resolve_synthesizer("gemini", "english") == (
+        "cloudflare",
+        cloudflare,
+    )
     assert service.resolve_synthesizer("cloudflare", "taglish") == (None, None)
     provider_id, resolved = service.resolve_synthesizer("auto", "english")
     assert provider_id == "cloudflare"

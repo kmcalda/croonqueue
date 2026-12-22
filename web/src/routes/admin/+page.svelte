@@ -113,6 +113,25 @@
 		const selected = caps.providers.find((provider) => provider.id === aiDjProvider);
 		return selected?.quota_blocked ? selected : null;
 	});
+	const quotaFallbackProvider = $derived.by(() => {
+		const caps = aiDjCapabilities;
+		const blocked = quotaBlockedProvider;
+		if (!caps || !blocked) return null;
+		const fallbackId =
+			blocked.id === 'gemini'
+				? aiDjLanguage === 'english'
+					? 'cloudflare'
+					: null
+				: blocked.id === 'cloudflare'
+					? 'gemini'
+					: null;
+		if (!fallbackId) return null;
+		return (
+			caps.providers.find(
+				(provider) => provider.id === fallbackId && provider.available
+			) ?? null
+		);
+	});
 	const roomProgressPercent = $derived(
 		activeDetail && activeDetail.room.playback_duration_ms > 0
 			? Math.min(
@@ -1018,7 +1037,13 @@
 						</div>
 						{#if quotaBlockedProvider}
 							<div class="ai-dj-notice" role="status">
-								{quotaBlockedProvider.label} quota reached — switch Provider to Device Voice.
+								{#if quotaFallbackProvider}
+									{quotaBlockedProvider.label} quota reached — temporarily using {quotaFallbackProvider.label} until reset.
+								{:else if activeDetail.room.settings.ai_dj_enabled}
+									{quotaBlockedProvider.label} quota reached — AI DJ unavailable until quota resets.
+								{:else}
+									{quotaBlockedProvider.label} quota reached — AI DJ stopped until quota resets.
+								{/if}
 							</div>
 						{/if}
 						{#if aiDjCapabilities && activeDetail.ai_dj_available !== false && activeDetail.room.settings.ai_dj_enabled}

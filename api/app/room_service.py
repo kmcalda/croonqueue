@@ -63,6 +63,7 @@ AI_DJ_INTRO_SECONDS = 5
 AI_DJ_NEXT_SECONDS = 3
 SCORE_SECONDS = 5
 DJ_HOLD_MAX_SECONDS = 10.0
+DJ_WAIT_MAX_SECONDS = 6.0
 CURSOR_TTL_SECONDS = 600
 SEARCH_WINDOW_SECONDS = 60.0
 GUEST_SEARCH_LIMIT = 10
@@ -166,6 +167,8 @@ class Room:
     created_at: float = field(default_factory=time.time)
     dj_announcement: DjAnnouncement | None = None
     dj_key: str | None = None
+    dj_waiting: bool = False
+    dj_wait_started_at: float | None = None
     dj_holding: bool = False
     dj_hold_started_at: float | None = None
     dj_hold_clip_id: str | None = None
@@ -846,9 +849,32 @@ class RoomService:
     def _clear_dj(room: Room) -> None:
         room.dj_announcement = None
         room.dj_key = None
+        room.dj_waiting = False
+        room.dj_wait_started_at = None
         room.dj_holding = False
         room.dj_hold_started_at = None
         room.dj_hold_clip_id = None
+
+    def _resume_countdown_after_dj(self, room: Room, now: float) -> bool:
+        if (
+            room.phase in COUNTDOWN_PHASES
+            and not room.countdown_paused
+            and room.countdown_deadline is None
+        ):
+            room.countdown_deadline = now + max(0.05, room.countdown_remaining)
+            room.dirty = True
+            return True
+        return False
+
+    def _release_dj_wait(self, room: Room, now: float | None = None) -> bool:
+        if not room.dj_waiting:
+            return False
+        now = self._clock() if now is None else now
+        room.dj_waiting = False
+        room.dj_wait_started_at = None
+        room.dirty = True
+        self._resume_countdown_after_dj(room, now)
+        return True
 
     def _release_dj_hold(
         self,
@@ -865,17 +891,23 @@ class RoomService:
         room.dj_holding = False
         room.dj_hold_started_at = None
         room.dj_hold_clip_id = None
-        if (
-            room.phase in COUNTDOWN_PHASES
-            and not room.countdown_paused
-            and room.countdown_deadline is None
-        ):
-            room.countdown_deadline = now + max(0.05, room.countdown_remaining)
         room.dirty = True
+        self._resume_countdown_after_dj(room, now)
         return True
 
     def release_dj_hold(self, room: Room, now: float | None = None) -> bool:
-        return self._release_dj_hold(room, now)
+        now = self._clock() if now is None else now
+        released = self._release_dj_hold(room, now)
+        if self._release_dj_wait(room, now):
+            released = True
+        return released
+
+    def _clear_dj_and_resume(self, room: Room, now: float) -> None:
+        was_held = room.dj_waiting or room.dj_holding
+        self._clear_dj(room)
+        if was_held:
+            self._resume_countdown_after_dj(room, now)
+        room.dirty = True
 
     def on_tv_dj_state(
         self,
@@ -896,6 +928,9 @@ class RoomService:
         if normalized == "started":
             if room.dj_holding:
                 return False
+            if room.dj_waiting:
+                room.dj_waiting = False
+                room.dj_wait_started_at = None
             if room.countdown_deadline is not None:
                 room.countdown_remaining = max(0.0, room.countdown_deadline - now)
                 room.countdown_deadline = None
@@ -905,8 +940,26 @@ class RoomService:
             room.dirty = True
             return True
         if normalized == "finished":
-            return self._release_dj_hold(room, now, clip_id=clip_id)
+            if room.dj_holding:
+                return self._release_dj_hold(room, now, clip_id=clip_id)
+            return self._release_dj_wait(room, now)
         return False
+
+    def _should_wait_for_dj(self, room: Room, phase: str) -> bool:
+        if not room.settings.ai_dj_enabled or room.muted:
+            return False
+        mode = room.settings.ai_dj_phases or "both"
+        allowed = (
+            mode in {"both", "score"}
+            if phase == "SCORE"
+            else mode in {"both", "countdown"}
+        )
+        if not allowed:
+            return False
+        return (
+            self.tv_supports_ai_dj is not None
+            and self.tv_supports_ai_dj(room)
+        )
 
     def _countdown_seconds(self, room: Room, phase: str) -> int:
         if phase == "NEXT":
@@ -942,9 +995,16 @@ class RoomService:
         countdown = self._countdown_seconds(room, phase)
         room.countdown_total = countdown
         room.countdown_remaining = float(countdown)
-        room.countdown_deadline = now + countdown
         room.countdown_paused = False
         room.last_countdown_display = countdown
+        if self._should_wait_for_dj(room, phase):
+            room.countdown_deadline = None
+            room.dj_waiting = True
+            room.dj_wait_started_at = now
+        else:
+            room.countdown_deadline = now + countdown
+            room.dj_waiting = False
+            room.dj_wait_started_at = None
         room.outbox.append({"type": "command", "command": "stop"})
         room.dirty = True
 
@@ -991,9 +1051,16 @@ class RoomService:
         room.score_stars = 3 if score >= 85 else 2 if score >= 55 else 1
         room.countdown_total = SCORE_SECONDS
         room.countdown_remaining = float(SCORE_SECONDS)
-        room.countdown_deadline = now + SCORE_SECONDS
         room.countdown_paused = False
         room.last_countdown_display = SCORE_SECONDS
+        if self._should_wait_for_dj(room, "SCORE"):
+            room.countdown_deadline = None
+            room.dj_waiting = True
+            room.dj_wait_started_at = now
+        else:
+            room.countdown_deadline = now + SCORE_SECONDS
+            room.dj_waiting = False
+            room.dj_wait_started_at = None
         room.playback_error = None
         self._record_history(room, room.now_playing, "completed", score)
         room.outbox.append({"type": "command", "command": "stop"})
@@ -1060,7 +1127,7 @@ class RoomService:
             room.countdown_paused = True
         else:
             room.countdown_paused = False
-            if not room.dj_holding:
+            if not room.dj_holding and not room.dj_waiting:
                 room.countdown_deadline = now + max(0.05, room.countdown_remaining)
         room.dirty = True
 
@@ -1187,12 +1254,15 @@ class RoomService:
             if command.muted is None:
                 raise RoomError("Missing mute value", 400)
             room.muted = command.muted
+            if room.muted:
+                self._release_dj_wait(room, now)
+                self._release_dj_hold(room, now)
             room.dirty = True
         elif name == "set_ai_dj":
             if command.ai_dj_enabled is None:
                 raise RoomError("Missing AI DJ value", 400)
             room.settings.ai_dj_enabled = command.ai_dj_enabled
-            self._clear_dj(room)
+            self._clear_dj_and_resume(room, now)
             room.dirty = True
         elif name == "set_ai_dj_provider":
             value = (command.ai_dj_provider or "").strip().lower()
@@ -1212,7 +1282,7 @@ class RoomService:
                 and room.settings.ai_dj_gender not in PROVIDER_GENDERS[value]
             ):
                 room.settings.ai_dj_gender = PROVIDER_GENDERS[value][0]
-            self._clear_dj(room)
+            self._clear_dj_and_resume(room, now)
             room.dirty = True
         elif name == "set_ai_dj_language":
             value = (command.ai_dj_language or "").strip().lower()
@@ -1227,14 +1297,14 @@ class RoomService:
                     "Selected AI DJ provider does not support this language", 400
                 )
             room.settings.ai_dj_language = value
-            self._clear_dj(room)
+            self._clear_dj_and_resume(room, now)
             room.dirty = True
         elif name == "set_ai_dj_style":
             value = (command.ai_dj_style or "").strip().lower()
             if value not in STYLES:
                 raise RoomError("Unknown AI DJ style", 400)
             room.settings.ai_dj_style = value
-            self._clear_dj(room)
+            self._clear_dj_and_resume(room, now)
             room.dirty = True
         elif name == "set_ai_dj_gender":
             value = (command.ai_dj_gender or "").strip().lower()
@@ -1246,14 +1316,14 @@ class RoomService:
                     "Selected AI DJ provider does not support this DJ voice", 400
                 )
             room.settings.ai_dj_gender = value
-            self._clear_dj(room)
+            self._clear_dj_and_resume(room, now)
             room.dirty = True
         elif name == "set_ai_dj_phases":
             value = (command.ai_dj_phases or "").strip().lower()
             if value not in PHASE_MODES:
                 raise RoomError("Unknown AI DJ phases", 400)
             room.settings.ai_dj_phases = value
-            self._clear_dj(room)
+            self._clear_dj_and_resume(room, now)
             room.dirty = True
         elif name == "clear_guests":
             self.host_clear_guests(room)
@@ -1348,6 +1418,14 @@ class RoomService:
     def _tick_room(self, room: Room, now: float) -> None:
         if room.phase not in COUNTDOWN_PHASES:
             return
+        if not room.settings.ai_dj_enabled:
+            self._release_dj_wait(room, now)
+            self._release_dj_hold(room, now)
+        if room.dj_waiting:
+            started = room.dj_wait_started_at
+            if started is not None and now - started < DJ_WAIT_MAX_SECONDS:
+                return
+            self._release_dj_wait(room, now)
         if room.dj_holding:
             started = room.dj_hold_started_at
             if started is not None and now - started < DJ_HOLD_MAX_SECONDS:

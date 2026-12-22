@@ -1344,15 +1344,27 @@
 		if (next.muted) {
 			djPlayedId = announcement.id;
 			stopDjPlayback();
+			sendDjState(announcement.id, 'finished');
 			return;
 		}
 		if (announcement.id === djPlayedId) return;
-		if (!soundUnlocked || status !== 'open') return;
+		if (status !== 'open') return;
 		const deviceVoice = announcement.audio_format === 'device';
-		if (deviceVoice && !browserTtsAvailable) return;
+		if (!soundUnlocked) {
+			djPlayedId = announcement.id;
+			sendDjState(announcement.id, 'finished');
+			return;
+		}
+		if (deviceVoice && !browserTtsAvailable) {
+			djPlayedId = announcement.id;
+			sendDjState(announcement.id, 'finished');
+			return;
+		}
 		djPlayedId = announcement.id;
 		if (deviceVoice) {
-			startDjSpeechAnnouncement(announcement, next);
+			if (!startDjSpeechAnnouncement(announcement, next)) {
+				sendDjState(announcement.id, 'finished');
+			}
 		} else {
 			startDjClipAnnouncement(announcement, next);
 		}
@@ -1361,10 +1373,10 @@
 	function startDjSpeechAnnouncement(
 		announcement: NonNullable<RoomSnapshot['dj_announcement']>,
 		next: RoomSnapshot
-	) {
+	): boolean {
 		const clipId = announcement.id;
 		const text = announcement.text.trim();
-		if (!text) return;
+		if (!text) return false;
 		stopDjPlayback();
 		let control: AiDjSpeechControl | null = null;
 		const entry = {
@@ -1374,6 +1386,8 @@
 				control?.stop();
 			}
 		};
+		// Register before speak(): some browsers can fire onstart synchronously.
+		djPlayback = entry;
 		control = speakAiDjAnnouncement(
 			text,
 			{
@@ -1389,14 +1403,16 @@
 				},
 				onFinish: () => {
 					if (djPlayback !== entry) return;
-					const wasStarted = entry.started;
 					djPlayback = null;
-					if (wasStarted) sendDjState(clipId, 'finished');
+					sendDjState(clipId, 'finished');
 				}
 			}
 		);
-		if (!control) return;
-		djPlayback = entry;
+		if (!control) {
+			if (djPlayback === entry) djPlayback = null;
+			return false;
+		}
+		return true;
 	}
 
 	function startDjClipAnnouncement(
@@ -1415,13 +1431,14 @@
 				const current = room;
 				if (
 					!current ||
-					status !== 'open' ||
-					!soundUnlocked ||
-					current.muted ||
 					!current.settings.ai_dj_enabled ||
 					current.phase !== phase ||
 					current.dj_announcement?.id !== clipId
 				) {
+					return;
+				}
+				if (!soundUnlocked || current.muted || status !== 'open') {
+					sendDjState(clipId, 'finished');
 					return;
 				}
 				const url = URL.createObjectURL(blob);
@@ -1456,10 +1473,9 @@
 						cleanup();
 						return;
 					}
-					const wasStarted = entry.started;
 					djPlayback = null;
 					cleanup();
-					if (wasStarted) sendDjState(clipId, 'finished');
+					sendDjState(clipId, 'finished');
 				};
 				audio.onplaying = () => {
 					if (djPlayback !== entry || entry.started) return;
@@ -1473,16 +1489,15 @@
 					await audio.play();
 				} catch {
 					if (djPlayback === entry) {
-						const wasStarted = entry.started;
 						djPlayback = null;
 						cleanup();
-						if (wasStarted) sendDjState(clipId, 'finished');
+						sendDjState(clipId, 'finished');
 					} else {
 						cleanup();
 					}
 				}
 			} catch {
-				// Clip unavailable or room changed; skip without holding the countdown.
+				if (token === djPlayToken) sendDjState(clipId, 'finished');
 			}
 		})();
 	}
