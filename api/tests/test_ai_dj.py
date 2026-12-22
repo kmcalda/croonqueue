@@ -1843,11 +1843,12 @@ def test_taglish_countdown_lines_follow_tts_word_limit():
             assert 15 <= word_count <= 25, (style, word_count, rendered)
 
 
-def test_taglish_roast_score_lines_follow_tts_word_limit():
-    for tier in ("high", "mid", "low"):
-        for line in ai_dj.SCORE_LINES["taglish"]["roast"][tier]:
-            word_count = len(line.split())
-            assert 15 <= word_count <= 25, (word_count, line)
+def test_taglish_score_lines_follow_tts_word_limit():
+    for style in ("sarcastic", "hype", "chill", "roast"):
+        for tier in ("high", "mid", "low"):
+            for line in ai_dj.SCORE_LINES["taglish"][style][tier]:
+                word_count = len(line.split())
+                assert 15 <= word_count <= 25, (style, tier, word_count, line)
 
 
 def test_announcement_text_normalizes_nonstandard_pause_punctuation():
