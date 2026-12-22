@@ -2083,13 +2083,13 @@ def test_edge_tts_provider_voices_style_and_caching(monkeypatch):
         },
         {
             "text": "Chill",
-            "voice": "en-US-AriaNeural",
+            "voice": "en-US-AvaMultilingualNeural",
             "rate": "-10%",
             "pitch": "-8Hz",
         },
         {
             "text": "Default",
-            "voice": "en-US-GuyNeural",
+            "voice": "en-US-AndrewMultilingualNeural",
             "rate": "-2%",
             "pitch": "-2Hz",
         },
@@ -2097,6 +2097,13 @@ def test_edge_tts_provider_voices_style_and_caching(monkeypatch):
     assert synth.cache_identity(
         phase="INTRO", language="taglish", style="hype", gender="female"
     ) == "edge:fil-PH-BlessicaNeural:taglish:hype:female:INTRO"
+    assert synth.cache_identity(
+        phase="INTRO", language="english", style="sarcastic", gender="female"
+    ) == "edge:en-US-AvaMultilingualNeural:english:sarcastic:female:INTRO"
+    assert synth.cache_identity(
+        phase="INTRO", language="english", style="sarcastic", gender="male"
+    ) == "edge:en-US-AndrewMultilingualNeural:english:sarcastic:male:INTRO"
+    assert ai_dj.EDGE_TTS_OUTPUT_FORMAT == "audio-24khz-96kbitrate-mono-mp3"
     assert synth.cache_identity(
         phase="INTRO", language="taglish", style="hype", gender="male"
     ) != synth.cache_identity(

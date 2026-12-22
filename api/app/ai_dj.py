@@ -17,9 +17,32 @@ from typing import Any, Protocol
 import httpx
 
 try:
+    import aiohttp
     import edge_tts
+    from edge_tts.communicate import check_response
+    from edge_tts.constants import SEC_MS_GEC_VERSION, WSS_HEADERS, WSS_URL
+    from edge_tts.drm import DRM
+    from edge_tts.exceptions import (
+        ConnectionClosedBeforeAudio,
+        NoAudioReceived,
+        UnexpectedResponse,
+        UnknownResponse,
+        WebSocketError,
+    )
+    from edge_tts.network import SSL_CTX, ws_receive_timeout
+    from edge_tts.protocol import (
+        connect_id,
+        date_to_string,
+        get_headers_and_data,
+        mkssml,
+        ssml_headers_plus_data,
+    )
+
+    _EDGE_TTS_IMPORTS_OK = True
 except ImportError:  # pragma: no cover - optional at import time
+    aiohttp = None
     edge_tts = None
+    _EDGE_TTS_IMPORTS_OK = False
 
 from .models import (
     AiDjCapabilities,
@@ -103,8 +126,8 @@ EDGE_VOICES = {
         "male": "fil-PH-AngeloNeural",
     },
     "english": {
-        "female": "en-US-AriaNeural",
-        "male": "en-US-GuyNeural",
+        "female": "en-US-AvaMultilingualNeural",
+        "male": "en-US-AndrewMultilingualNeural",
     },
 }
 
@@ -114,6 +137,9 @@ EDGE_STYLE_PARAMS = {
     "chill": ("-10%", "-8Hz"),
     "roast": ("+6%", "-12Hz"),
 }
+
+EDGE_TTS_OUTPUT_FORMAT = "audio-24khz-96kbitrate-mono-mp3"
+_EDGE_TTS_MODULE = edge_tts
 
 PERSONA_STYLES = {
     "sarcastic": "witty, sarcastic Pinoy videoke DJ and judge; playful barkada roast",
@@ -842,6 +868,143 @@ class EdgeTtsError(RuntimeError):
         self.status_code = status_code
 
 
+if _EDGE_TTS_IMPORTS_OK and edge_tts is not None:
+
+    class _HighQualityEdgeCommunicate(edge_tts.Communicate):
+        """Edge Read Aloud communicator requesting the 96 kbps MP3 stream."""
+
+        async def _Communicate__stream(self):  # type: ignore[no-untyped-def]
+            async def send_command_request() -> None:
+                await websocket.send_str(
+                    f"X-Timestamp:{date_to_string()}\r\n"
+                    "Content-Type:application/json; charset=utf-8\r\n"
+                    "Path:speech.config\r\n\r\n"
+                    '{"context":{"synthesis":{"audio":{"metadataoptions":{'
+                    '"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"'
+                    "},"
+                    f'"outputFormat":"{EDGE_TTS_OUTPUT_FORMAT}"'
+                    "}}}}\r\n"
+                )
+
+            async def send_ssml_request() -> None:
+                await websocket.send_str(
+                    ssml_headers_plus_data(
+                        connect_id(),
+                        date_to_string(),
+                        mkssml(
+                            self.tts_config,
+                            self.state["partial_text"],
+                        ),
+                    )
+                )
+
+            audio_was_received = False
+            turn_ended = False
+            received_paths: list[str] = []
+            async with (
+                aiohttp.ClientSession(
+                    connector=self.connector,
+                    connector_owner=self.connector is None,
+                    trust_env=True,
+                    timeout=self.session_timeout,
+                ) as session,
+                session.ws_connect(
+                    f"{WSS_URL}&ConnectionId={connect_id()}"
+                    f"&Sec-MS-GEC={DRM.generate_sec_ms_gec()}"
+                    f"&Sec-MS-GEC-Version={SEC_MS_GEC_VERSION}",
+                    compress=15,
+                    proxy=self.proxy,
+                    headers=DRM.headers_with_muid(WSS_HEADERS),
+                    ssl=SSL_CTX,
+                    **ws_receive_timeout(self.receive_timeout),
+                ) as websocket,
+            ):
+                await send_command_request()
+                await send_ssml_request()
+                async for received in websocket:
+                    if received.type == aiohttp.WSMsgType.TEXT:
+                        encoded_data: bytes = received.data.encode("utf-8")
+                        parameters, _data = get_headers_and_data(
+                            encoded_data, encoded_data.find(b"\r\n\r\n")
+                        )
+                        path = parameters.get(b"Path", None)
+                        if path is not None:
+                            received_paths.append(
+                                path.decode("utf-8", "replace")
+                            )
+                        if path == b"audio.metadata":
+                            continue
+                        if path == b"turn.end":
+                            turn_ended = True
+                            break
+                        if path not in (b"response", b"turn.start"):
+                            raise UnknownResponse("Unknown path received")
+                    elif received.type == aiohttp.WSMsgType.BINARY:
+                        if len(received.data) < 2:
+                            raise UnexpectedResponse(
+                                "We received a binary message, but it is missing the header length."
+                            )
+                        header_length = int.from_bytes(
+                            received.data[:2], "big"
+                        )
+                        if header_length > len(received.data):
+                            raise UnexpectedResponse(
+                                "The header length is greater than the length of the data."
+                            )
+                        parameters, data = get_headers_and_data(
+                            received.data, header_length
+                        )
+                        if parameters.get(b"Path") != b"audio":
+                            raise UnexpectedResponse(
+                                "Received binary message, but the path is not audio."
+                            )
+                        content_type = parameters.get(b"Content-Type", None)
+                        if content_type not in (b"audio/mpeg", None):
+                            raise UnexpectedResponse(
+                                "Received binary message, but with an unexpected Content-Type."
+                            )
+                        if content_type is None:
+                            if len(data) == 0:
+                                continue
+                            raise UnexpectedResponse(
+                                "Received binary message with no Content-Type, but with data."
+                            )
+                        if len(data) == 0:
+                            raise UnexpectedResponse(
+                                "Received binary message, but it is missing the audio data."
+                            )
+                        audio_was_received = True
+                        yield {"type": "audio", "data": data}
+                    elif received.type == aiohttp.WSMsgType.ERROR:
+                        raise WebSocketError(
+                            received.data
+                            if received.data
+                            else "Unknown error"
+                        )
+                check_response(
+                    tuple(received_paths),
+                    turn_ended=turn_ended,
+                    audio_was_received=audio_was_received,
+                    close_code=websocket.close_code,
+                )
+
+else:  # pragma: no cover - edge-tts not installed
+    _HighQualityEdgeCommunicate = None
+
+
+def _create_edge_communicate(
+    text: str, voice: str, rate: str, pitch: str
+):
+    if edge_tts is None:
+        raise EdgeTtsError("edge-tts is not installed")
+    if (
+        edge_tts is not _EDGE_TTS_MODULE
+        or _HighQualityEdgeCommunicate is None
+    ):
+        return edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
+    return _HighQualityEdgeCommunicate(text, voice, rate=rate, pitch=pitch)
+
+
 class EdgeTtsSynthesizer:
     """Microsoft Edge online neural voices via the unofficial edge-tts client."""
 
@@ -884,17 +1047,42 @@ class EdgeTtsSynthesizer:
         gender = gender if gender in GENDERS else "male"
         voice = self._voice_name(language, style, gender)
         rate, pitch = EDGE_STYLE_PARAMS.get(style, EDGE_STYLE_PARAMS["sarcastic"])
-        audio = bytearray()
-        try:
-            communicate = edge_tts.Communicate(
-                text, voice, rate=rate, pitch=pitch
-            )
+
+        async def collect(communicate: Any) -> bytes:
+            audio = bytearray()
             async for chunk in communicate.stream():
                 if not isinstance(chunk, dict) or chunk.get("type") != "audio":
                     continue
                 data = chunk.get("data")
                 if data:
                     audio.extend(data)
+            return bytes(audio)
+
+        communicate: Any = None
+        try:
+            try:
+                communicate = _create_edge_communicate(text, voice, rate, pitch)
+                payload = await collect(communicate)
+            except Exception as high_exc:  # noqa: BLE001
+                fallback_types: tuple[type[BaseException], ...] = ()
+                if _EDGE_TTS_IMPORTS_OK:
+                    fallback_types = (
+                        ConnectionClosedBeforeAudio,
+                        NoAudioReceived,
+                        UnexpectedResponse,
+                    )
+                if (
+                    fallback_types
+                    and isinstance(high_exc, fallback_types)
+                    and isinstance(communicate, _HighQualityEdgeCommunicate)
+                    and edge_tts is _EDGE_TTS_MODULE
+                ):
+                    communicate = edge_tts.Communicate(
+                        text, voice, rate=rate, pitch=pitch
+                    )
+                    payload = await collect(communicate)
+                else:
+                    raise
         except Exception as exc:  # noqa: BLE001
             message = str(exc)
             status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
@@ -906,7 +1094,6 @@ class EdgeTtsSynthesizer:
                 f"Edge TTS request failed: {exc}",
                 status_code=status,
             ) from exc
-        payload = bytes(audio)
         if not payload or detect_audio_format(payload) != "mp3":
             raise EdgeTtsError("Edge TTS returned no playable audio")
         return payload

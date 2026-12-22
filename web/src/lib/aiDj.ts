@@ -33,6 +33,9 @@ const FEMALE_VOICE_HINTS = [
 	'michelle',
 	'sonia',
 	'ava',
+	'blessica',
+	'emma',
+	'ana',
 	'allison',
 	'susan',
 	'hazel',
@@ -53,6 +56,15 @@ const MALE_VOICE_HINTS = [
 	'rishi',
 	'thomas',
 	'oliver',
+	'andrew',
+	'angelo',
+	'brian',
+	'christopher',
+	'eric',
+	'james',
+	'roger',
+	'steffan',
+	'tony',
 	'google uk english male'
 ];
 
