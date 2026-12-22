@@ -153,8 +153,8 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         const val RESOLUTION_CACHE_TTL_MS = 5 * 60 * 1000L
         const val MAX_RESOLUTION_CACHE_ENTRIES = 6
-        const val PRELOAD_RELAY_DELAY_MS = 1200L
-        const val PUBLIC_FALLBACK_DELAY_MS = 1000L
+        const val PRELOAD_RELAY_DELAY_MS = 300L
+        const val PUBLIC_FALLBACK_DELAY_MS = 600L
         const val MAX_ACTIVITY_TOASTS = 3
         const val ACTIVITY_TOAST_MS = 4000L
     }
@@ -919,10 +919,10 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Resolve while racing local extraction against the relay. Local gets a
-     * short head start; if YouTube blocks local extraction (which can take many
-     * seconds), the relay can finish before countdown ends so the stream is
-     * still attached and pre-buffered in time.
+     * Resolve while racing local extraction against the relay and public
+     * fallback. Local gets only a short head start so blocked/slow local
+     * extraction doesn't delay stream startup; losers are cancelled on the
+     * first success. Video bytes are never fetched here—only stream metadata.
      */
     private suspend fun resolveWithRelayRace(videoId: String, maxHeight: Int): ResolvedMedia {
         cachedMedia(videoId)?.let { return it }
