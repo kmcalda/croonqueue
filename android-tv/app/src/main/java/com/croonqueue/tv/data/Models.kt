@@ -14,7 +14,7 @@ data class RoomSettings(
     val ai_dj_enabled: Boolean = false,
     val ai_dj_provider: String = "device",
     val ai_dj_language: String = "english",
-    val ai_dj_style: String = "sarcastic",
+    val ai_dj_style: String = "random",
     val ai_dj_gender: String = "female",
     val ai_dj_phases: String = "both",
 )

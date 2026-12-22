@@ -12,7 +12,7 @@ class RoomSettings(BaseModel):
     ai_dj_enabled: bool = False
     ai_dj_provider: str = "device"
     ai_dj_language: str = "english"
-    ai_dj_style: str = "sarcastic"
+    ai_dj_style: str = "random"
     ai_dj_gender: str = "female"
     ai_dj_phases: str = "both"
 

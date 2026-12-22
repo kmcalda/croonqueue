@@ -86,6 +86,7 @@ PROVIDER_GENDERS = {
 }
 LANGUAGES = ("taglish", "english")
 STYLES = ("sarcastic", "hype", "chill", "roast")
+STYLE_OPTIONS = ("random", *STYLES)
 GENDERS = ("female", "male")
 PHASE_MODES = ("both", "countdown", "score")
 COUNTDOWN_PHASES = frozenset({"INTRO", "NEXT"})
@@ -516,6 +517,29 @@ def _normalize_spoken_punctuation(text: str) -> str:
     return normalized
 
 
+def _pick_concrete_style(seed: str) -> str:
+    digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()
+    return STYLES[int(digest[:8], 16) % len(STYLES)]
+
+
+def resolve_ai_dj_style(
+    room: Any,
+    phase: str,
+    song: Any,
+    style: str | None = None,
+) -> str:
+    raw = style
+    if raw is None:
+        settings = getattr(room, "settings", None)
+        raw = getattr(settings, "ai_dj_style", "") if settings is not None else ""
+    requested = str(raw or "").strip().lower()
+    if requested in STYLES:
+        return requested
+    room_code = str(getattr(room, "code", "") or "")
+    song_id = str(getattr(song, "id", "") or "")
+    return _pick_concrete_style(f"style:{room_code}:{phase}:{song_id}")
+
+
 def build_announcement_text(
     phase: str,
     title: str,
@@ -527,7 +551,13 @@ def build_announcement_text(
     sequence: int = 0,
 ) -> str:
     language = language if language in LANGUAGES else "english"
-    style = style if style in STYLES else "sarcastic"
+    style = str(style or "").strip().lower()
+    if style == "random":
+        style = _pick_concrete_style(
+            f"build:{phase}:{sequence}:{language}:{title}:{queued_by}"
+        )
+    elif style not in STYLES:
+        style = "sarcastic"
     name = _clean_spoken_name(queued_by)
     spoken_title = _clean_spoken_title(title)
     if phase == "SCORE":
@@ -1276,7 +1306,7 @@ class AiDjService:
                 for provider in ALL_PROVIDERS
             ],
             languages=list(LANGUAGES),
-            styles=list(STYLES),
+            styles=list(STYLE_OPTIONS),
             genders=list(GENDERS),
             phases=list(PHASE_MODES),
         )
@@ -1362,7 +1392,11 @@ class AiDjService:
             if settings.ai_dj_language in LANGUAGES
             else "english"
         )
-        style = settings.ai_dj_style if settings.ai_dj_style in STYLES else "sarcastic"
+        style = resolve_ai_dj_style(
+            room,
+            getattr(room, "phase", ""),
+            getattr(room, "now_playing", None),
+        )
         gender = settings.ai_dj_gender if settings.ai_dj_gender in GENDERS else "male"
         provider = settings.ai_dj_provider or DEVICE_PROVIDER
         return provider, language, style, gender
@@ -1497,13 +1531,14 @@ class AiDjService:
         if self._phase_allowed(room, "NEXT") and room.queue:
             upcoming = room.queue[0]
             if upcoming is not room.now_playing:
+                next_style = resolve_ai_dj_style(room, "NEXT", upcoming)
                 next_text = build_announcement_text(
                     "NEXT",
                     upcoming.title,
                     upcoming.added_by,
                     None,
                     language=language,
-                    style=style,
+                    style=next_style,
                     sequence=upcoming.added_order,
                 )
                 self._ensure_prewarm(
@@ -1512,18 +1547,19 @@ class AiDjService:
                     provider_id=provider_id,
                     synth=synth,
                     language=language,
-                    style=style,
+                    style=next_style,
                     gender=gender,
                 )
         # Pre-synthesize the current song's score reaction near the end.
         if self._phase_allowed(room, "SCORE") and room.planned_score is not None:
+            score_style = resolve_ai_dj_style(room, "SCORE", song)
             score_text = build_announcement_text(
                 "SCORE",
                 song.title,
                 song.added_by,
                 room.planned_score,
                 language=language,
-                style=style,
+                style=score_style,
                 sequence=song.added_order,
             )
             self._ensure_prewarm(
@@ -1532,7 +1568,7 @@ class AiDjService:
                 provider_id=provider_id,
                 synth=synth,
                 language=language,
-                style=style,
+                style=score_style,
                 gender=gender,
             )
 
@@ -1663,7 +1699,10 @@ class AiDjService:
                 or getattr(room, "dj_wait_expired", False)
                 or room.now_playing is None
                 or settings.ai_dj_language != language
-                or settings.ai_dj_style != style
+                or resolve_ai_dj_style(
+                    room, room.phase, room.now_playing, settings.ai_dj_style
+                )
+                != style
                 or settings.ai_dj_gender != gender
             ):
                 return

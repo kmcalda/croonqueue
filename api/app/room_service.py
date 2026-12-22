@@ -18,7 +18,7 @@ from .ai_dj import (
     PHASE_MODES,
     PROVIDER_GENDERS,
     PROVIDER_LANGUAGES,
-    STYLES,
+    STYLE_OPTIONS,
 )
 from .errors import RoomError
 from .models import (
@@ -1328,7 +1328,7 @@ class RoomService:
             room.dirty = True
         elif name == "set_ai_dj_style":
             value = (command.ai_dj_style or "").strip().lower()
-            if value not in STYLES:
+            if value not in STYLE_OPTIONS:
                 raise RoomError("Unknown AI DJ style", 400)
             room.settings.ai_dj_style = value
             self._clear_dj_and_resume(room, now)

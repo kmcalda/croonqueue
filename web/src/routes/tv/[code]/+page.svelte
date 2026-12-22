@@ -1410,7 +1410,7 @@
 			text,
 			{
 				language: next.settings.ai_dj_language || 'english',
-				style: next.settings.ai_dj_style || 'sarcastic',
+				style: next.settings.ai_dj_style || 'random',
 				gender: next.settings.ai_dj_gender || 'female'
 			},
 			{

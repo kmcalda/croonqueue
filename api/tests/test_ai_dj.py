@@ -23,6 +23,7 @@ from app.ai_dj import (
     GeminiTtsError,
     GeminiTtsSynthesizer,
     build_announcement_text,
+    resolve_ai_dj_style,
 )
 from app.main import create_app
 from app.models import DjAnnouncement, HostCommand
@@ -189,6 +190,10 @@ def test_ai_dj_defaults_off_and_generates_countdown_announcement(ai_dj_env):
     assert "Alice" in announcement["text"]
     assert result["title"].replace(" #1", "") in announcement["text"] or "hello" in announcement["text"]
     assert synth.texts == [announcement["text"]]
+    room = _app.state.service.rooms[code]
+    resolved_style = resolve_ai_dj_style(room, "INTRO", room.now_playing)
+    assert resolved_style in ai_dj.STYLES
+    assert synth.calls[-1]["style"] == resolved_style
     assert len(announcement["id"]) == 32
 
     guest_snapshot = client.get(
@@ -436,6 +441,89 @@ def test_build_announcement_text_taglish_and_cleanup():
     assert build_announcement_text("NEXT", "Song", "Maya", None) == (
         build_announcement_text("NEXT", "Song", "Maya", None)
     )
+
+
+def test_resolve_ai_dj_style_random_is_deterministic_and_varied():
+    room = SimpleNamespace(
+        code="ROOM1",
+        settings=SimpleNamespace(ai_dj_style="random"),
+    )
+    song = SimpleNamespace(id="song-a")
+    resolved = resolve_ai_dj_style(room, "INTRO", song)
+    assert resolved in ai_dj.STYLES
+    assert resolve_ai_dj_style(room, "INTRO", song) == resolved
+    assert resolve_ai_dj_style(room, "INTRO", song, "random") == resolved
+    assert resolve_ai_dj_style(room, "INTRO", song, "roast") == "roast"
+    assert resolve_ai_dj_style(room, "SCORE", song, "chill") == "chill"
+
+    song_styles = {
+        resolve_ai_dj_style(room, "INTRO", SimpleNamespace(id=f"song-{index}"))
+        for index in range(24)
+    }
+    assert len(song_styles) > 1
+    assert song_styles <= set(ai_dj.STYLES)
+
+    phase_styles = {
+        resolve_ai_dj_style(room, phase, song)
+        for phase in ("INTRO", "NEXT", "SCORE")
+    }
+    assert len(phase_styles) > 1
+
+    base_triplet = tuple(
+        resolve_ai_dj_style(room, phase, song)
+        for phase in ("INTRO", "NEXT", "SCORE")
+    )
+    other_triplets = {
+        tuple(
+            resolve_ai_dj_style(
+                SimpleNamespace(
+                    code=f"ROOM{index}",
+                    settings=SimpleNamespace(ai_dj_style="random"),
+                ),
+                phase,
+                song,
+            )
+            for phase in ("INTRO", "NEXT", "SCORE")
+        )
+        for index in range(2, 10)
+    }
+    assert any(triplet != base_triplet for triplet in other_triplets)
+
+
+def test_build_announcement_text_random_resolves_before_templates():
+    for language in ("english", "taglish"):
+        for phase, score in (("INTRO", None), ("NEXT", None), ("SCORE", 80)):
+            concrete = {
+                build_announcement_text(
+                    phase,
+                    "Same Song",
+                    "Alex",
+                    score,
+                    language=language,
+                    style=style,
+                    sequence=3,
+                )
+                for style in ai_dj.STYLES
+            }
+            rendered = build_announcement_text(
+                phase,
+                "Same Song",
+                "Alex",
+                score,
+                language=language,
+                style="random",
+                sequence=3,
+            )
+            assert rendered in concrete
+            assert rendered == build_announcement_text(
+                phase,
+                "Same Song",
+                "Alex",
+                score,
+                language=language,
+                style="random",
+                sequence=3,
+            )
 
 
 def test_ai_dj_availability_requires_gemini_key(monkeypatch):
@@ -992,7 +1080,7 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     assert providers["edge"]["languages"] == ["taglish", "english"]
     assert providers["edge"]["genders"] == ["female", "male"]
     assert capabilities["languages"] == ["taglish", "english"]
-    assert capabilities["styles"] == ["sarcastic", "hype", "chill", "roast"]
+    assert capabilities["styles"] == ["random", "sarcastic", "hype", "chill", "roast"]
     assert capabilities["genders"] == ["female", "male"]
     assert capabilities["phases"] == ["both", "countdown", "score"]
 
@@ -1000,7 +1088,7 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     assert settings["ai_dj_enabled"] is False
     assert settings["ai_dj_provider"] == "device"
     assert settings["ai_dj_language"] == "english"
-    assert settings["ai_dj_style"] == "sarcastic"
+    assert settings["ai_dj_style"] == "random"
     assert settings["ai_dj_gender"] == "female"
     assert settings["ai_dj_phases"] == "both"
 
@@ -1035,6 +1123,10 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
         client, code, pin, {"command": "set_ai_dj_style", "ai_dj_style": "roast"}
     )
     assert response.json()["settings"]["ai_dj_style"] == "roast"
+    response = _host_command(
+        client, code, pin, {"command": "set_ai_dj_style", "ai_dj_style": "random"}
+    )
+    assert response.json()["settings"]["ai_dj_style"] == "random"
     response = _host_command(
         client, code, pin, {"command": "set_ai_dj_gender", "ai_dj_gender": "male"}
     )
@@ -1143,10 +1235,17 @@ def test_ai_dj_device_provider_is_immediate_and_cloud_free(tmp_path, monkeypatch
             and a["id"] != announcement["id"]
             and a
         )
+        room = app.state.service.rooms[code]
+        expected_style = resolve_ai_dj_style(room, "INTRO", room.now_playing)
         assert (
             taglish_announcement["text"]
             == build_announcement_text(
-                "INTRO", result["title"], "Alice", None, language="taglish"
+                "INTRO",
+                result["title"],
+                "Alice",
+                None,
+                language="taglish",
+                style=expected_style,
             )
         )
 
@@ -1442,6 +1541,12 @@ def test_ai_dj_cloudflare_routing_language_rules_and_mp3(tmp_path):
         assert settings["ai_dj_gender"] == "female"
         assert (
             _host_command(
+                client, code, pin, {"command": "set_ai_dj_style", "ai_dj_style": "sarcastic"}
+            ).status_code
+            == 200
+        )
+        assert (
+            _host_command(
                 client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "auto"}
             ).status_code
             == 200
@@ -1545,8 +1650,15 @@ def test_ai_dj_cloudflare_routing_language_rules_and_mp3(tmp_path):
             ).status_code
             == 200
         )
+        room = app.state.service.rooms[code]
+        taglish_style = resolve_ai_dj_style(room, "INTRO", room.now_playing)
         expected_taglish = build_announcement_text(
-            "INTRO", result["title"], "Alice", None, language="taglish"
+            "INTRO",
+            result["title"],
+            "Alice",
+            None,
+            language="taglish",
+            style=taglish_style,
         )
         taglish_announcement = _wait_for(
             lambda: (a := _tv_state(client, code, tv_token)["room"]["dj_announcement"])
@@ -1699,12 +1811,14 @@ def test_ai_dj_score_preassigned_hidden_and_prewarmed(tmp_path):
         assert [call for call in synth.calls if call["phase"] == "SCORE"] == []
         room.playback_position_ms = max(0, room.playback_duration_ms - 20_000)
 
+        score_style = resolve_ai_dj_style(room, "SCORE", room.now_playing)
         expected_score_text = build_announcement_text(
             "SCORE",
             result["title"],
             "Alice",
             planned,
             language="english",
+            style=score_style,
         )
         provider_id, synth_obj = app.state.ai_dj.resolve_synthesizer("auto", "english")
         assert provider_id == "gemini" and synth_obj is synth
@@ -1714,12 +1828,14 @@ def test_ai_dj_score_preassigned_hidden_and_prewarmed(tmp_path):
             provider_id,
             synth_obj,
             "english",
-            "sarcastic",
+            score_style,
             "female",
         )
         _wait_for(lambda: app.state.ai_dj.get_clip(score_clip_id) is not None)
         assert any(
-            call["phase"] == "SCORE" and call["text"] == expected_score_text
+            call["phase"] == "SCORE"
+            and call["style"] == score_style
+            and call["text"] == expected_score_text
             for call in synth.calls
         )
 
@@ -1736,6 +1852,89 @@ def test_ai_dj_score_preassigned_hidden_and_prewarmed(tmp_path):
         assert score_announcement["id"] == score_clip_id
         assert score_announcement["text"] == expected_score_text
         assert len(synth.calls) == calls_before_end
+
+
+def test_ai_dj_next_prewarm_uses_same_random_style_as_announcement(tmp_path):
+    synth = FakeSynthesizer()
+    app = create_app(
+        FakeSearchProvider(),
+        static_dir=tmp_path,
+        ai_dj_synthesizers={"gemini": synth},
+    )
+    with TestClient(app) as client:
+        code, pin, tv_token, guest_token = _setup_room(client)
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"}
+            ).status_code
+            == 200
+        )
+        _set_ai_dj(client, code, pin, True)
+        _add_song(client, code, guest_token)
+        first = _wait_for(
+            lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
+        )
+        assert first["phase"] == "INTRO"
+
+        second_search = client.get(
+            f"/api/rooms/{code}/host/search?q=second&mode=karaoke",
+            headers={"X-Host-Pin": pin},
+        ).json()
+        assert (
+            client.post(
+                f"/api/rooms/{code}/host/queue",
+                json={"video_id": second_search["results"][0]["video_id"]},
+                headers={"X-Host-Pin": pin},
+            ).status_code
+            == 200
+        )
+        assert (
+            _host_command(client, code, pin, {"command": "continue"}).status_code == 200
+        )
+        room = app.state.service.rooms[code]
+        upcoming = room.queue[0]
+        next_style = resolve_ai_dj_style(room, "NEXT", upcoming)
+        next_text = build_announcement_text(
+            "NEXT",
+            upcoming.title,
+            upcoming.added_by,
+            None,
+            language="english",
+            style=next_style,
+            sequence=upcoming.added_order,
+        )
+        provider_id, synth_obj = app.state.ai_dj.resolve_synthesizer("gemini", "english")
+        assert provider_id == "gemini" and synth_obj is synth
+        next_clip_id = app.state.ai_dj._clip_id(
+            next_text,
+            "NEXT",
+            provider_id,
+            synth_obj,
+            "english",
+            next_style,
+            "female",
+        )
+        room.playback_position_ms = max(0, room.playback_duration_ms - 20_000)
+        _wait_for(lambda: app.state.ai_dj.get_clip(next_clip_id) is not None)
+        assert sum(1 for call in synth.calls if call["phase"] == "NEXT") == 1
+        assert any(
+            call["phase"] == "NEXT"
+            and call["style"] == next_style
+            and call["text"] == next_text
+            for call in synth.calls
+        )
+
+        app.state.service._advance(room, app.state.service._clock(), "NEXT")
+        assert room.phase == "NEXT"
+        assert room.now_playing is not None and room.now_playing.id == upcoming.id
+        announcement = _wait_for(
+            lambda: (a := _tv_state(client, code, tv_token)["room"]["dj_announcement"])
+            and a["phase"] == "NEXT"
+            and a
+        )
+        assert announcement["id"] == next_clip_id
+        assert announcement["text"] == next_text
+        assert sum(1 for call in synth.calls if call["phase"] == "NEXT") == 1
 
 
 def test_ai_dj_planned_score_resets_on_skip_and_stop():
@@ -1930,13 +2129,14 @@ def test_ai_dj_service_uses_song_added_order_sequence():
     assert room.now_playing is not None and room.now_playing.id == second.id
     dj.ensure_room(room)
     assert room.dj_announcement is not None
+    resolved_style = resolve_ai_dj_style(room, room.phase, second)
     expected = build_announcement_text(
         "INTRO",
         second.title,
         second.added_by,
         None,
         language=room.settings.ai_dj_language,
-        style=room.settings.ai_dj_style,
+        style=resolved_style,
         sequence=second.added_order,
     )
     without_sequence = build_announcement_text(
@@ -1945,7 +2145,7 @@ def test_ai_dj_service_uses_song_added_order_sequence():
         second.added_by,
         None,
         language=room.settings.ai_dj_language,
-        style=room.settings.ai_dj_style,
+        style=resolved_style,
     )
     assert expected != without_sequence
     assert room.dj_announcement.text == expected
