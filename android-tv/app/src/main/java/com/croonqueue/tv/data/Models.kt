@@ -12,6 +12,10 @@ data class RoomSettings(
     val songs_per_turn: Int = 2,
     val first_come_first_served: Boolean = false,
     val ai_dj_enabled: Boolean = false,
+    val ai_dj_provider: String = "auto",
+    val ai_dj_language: String = "taglish",
+    val ai_dj_style: String = "sarcastic",
+    val ai_dj_gender: String = "female",
 )
 
 @Serializable
@@ -19,6 +23,7 @@ data class DjAnnouncement(
     val id: String = "",
     val phase: String = "",
     val text: String = "",
+    val audio_format: String = "wav",
 )
 
 @Serializable

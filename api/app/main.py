@@ -41,7 +41,11 @@ from .admin import (
     AdminRoomSummary,
     AdminTotals,
 )
-from .ai_dj import AiDjService, TtsSynthesizer, default_synthesizer
+from .ai_dj import (
+    AiDjService,
+    TtsSynthesizer,
+    default_synthesizers,
+)
 from .embeddable import EmbeddableChecker
 from .errors import RoomError
 from .models import (
@@ -344,6 +348,7 @@ def create_app(
     public_resolver: PublicResolver | None = None,
     embeddable_checker: EmbeddableChecker | None = None,
     ai_dj_synthesizer: TtsSynthesizer | None = None,
+    ai_dj_synthesizers: dict[str, TtsSynthesizer] | None = None,
 ) -> FastAPI:
     provider = search_provider or InnerTubeSearchProvider()
     service = RoomService(provider)
@@ -357,9 +362,14 @@ def create_app(
     resolver = PlaybackResolver()
     relay_resolver = public_resolver or PublicResolver()
     embeddable = embeddable_checker or EmbeddableChecker()
-    ai_dj_service = AiDjService(
-        ai_dj_synthesizer if ai_dj_synthesizer is not None else default_synthesizer()
-    )
+    if ai_dj_synthesizers is not None:
+        synthesizer_map = dict(ai_dj_synthesizers)
+    elif ai_dj_synthesizer is not None:
+        synthesizer_map = {"gemini": ai_dj_synthesizer}
+    else:
+        synthesizer_map = default_synthesizers()
+    ai_dj_service = AiDjService(synthesizer_map)
+    service.ai_dj_provider_available = lambda provider: provider in ai_dj_service.synthesizers
     prefetch_inflight: set[tuple[str, str]] = set()
 
     def prefetch_relevant(room: Room, video_id: str) -> bool:
@@ -608,6 +618,7 @@ def create_app(
             public_relay=public_relay_enabled(),
             iframe_first=iframe_first_enabled(),
             ai_dj_available=ai_dj_service.available,
+            ai_dj_capabilities=ai_dj_service.capabilities(),
         )
 
     @app.get("/api/rooms/{code}/host/search", response_model=SearchPageResponse)
@@ -722,6 +733,7 @@ def create_app(
             public_relay=public_relay_enabled(),
             iframe_first=iframe_first_enabled(),
             ai_dj_available=ai_dj_service.available,
+            ai_dj_capabilities=ai_dj_service.capabilities(),
         )
 
     @app.post("/api/rooms/{code}/tv/pause", status_code=204)
@@ -732,18 +744,19 @@ def create_app(
             await hub.broadcast_room(room.code)
         return Response(status_code=204)
 
-    @app.get("/api/rooms/{code}/dj/{clip_id}.wav")
-    async def dj_audio(code: str, clip_id: str, request: Request) -> Response:
+    @app.get("/api/rooms/{code}/dj/{clip_id}.{ext}")
+    async def dj_audio(code: str, clip_id: str, ext: str, request: Request) -> Response:
         room = service.require_room(code)
         service.require_tv(room, _tv_token(request))
-        if not DJ_CLIP_ID_RE.fullmatch(clip_id):
+        if not DJ_CLIP_ID_RE.fullmatch(clip_id) or ext not in {"wav", "mp3"}:
             raise RoomError("Announcement not found", 404)
-        data = ai_dj_service.get_clip(clip_id)
-        if data is None:
+        clip = ai_dj_service.get_clip(clip_id)
+        if clip is None or clip.format != ext:
             raise RoomError("Announcement not found", 404)
+        media_type = "audio/wav" if clip.format == "wav" else "audio/mpeg"
         return Response(
-            content=data,
-            media_type="audio/wav",
+            content=clip.data,
+            media_type=media_type,
             headers={"Cache-Control": "private, max-age=300"},
         )
 
@@ -906,6 +919,7 @@ def create_app(
             guests=guests,
             room=service.snapshot_for(room, host=True),
             ai_dj_available=ai_dj_service.available,
+            ai_dj_capabilities=ai_dj_service.capabilities(),
         )
 
     @app.get("/api/admin/me", response_model=AdminMe)

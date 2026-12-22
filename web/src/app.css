@@ -4627,3 +4627,26 @@ select.input option {
 		display: none;
 	}
 }
+
+/* AI DJ per-room configuration rows (Host panel + Admin room tab) */
+.ai-dj-options {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+	margin-top: 0.35rem;
+}
+
+.ai-dj-option {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+
+.ai-dj-select {
+	width: min(11rem, 55%);
+	min-width: 0;
+	min-height: 2.35rem;
+	padding: 0.42rem 0.6rem;
+	flex: 0 0 auto;
+}

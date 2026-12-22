@@ -10,12 +10,31 @@ class RoomSettings(BaseModel):
     songs_per_turn: int = 2
     first_come_first_served: bool = False
     ai_dj_enabled: bool = False
+    ai_dj_provider: str = "auto"
+    ai_dj_language: str = "taglish"
+    ai_dj_style: str = "sarcastic"
+    ai_dj_gender: str = "female"
 
 
 class DjAnnouncement(BaseModel):
     id: str
     phase: str
     text: str
+    audio_format: str = "wav"
+
+
+class AiDjProviderCapability(BaseModel):
+    id: str
+    label: str
+    available: bool = False
+    languages: list[str] = Field(default_factory=list)
+
+
+class AiDjCapabilities(BaseModel):
+    providers: list[AiDjProviderCapability] = Field(default_factory=list)
+    languages: list[str] = Field(default_factory=list)
+    styles: list[str] = Field(default_factory=list)
+    genders: list[str] = Field(default_factory=list)
 
 
 class GuestInfo(BaseModel):
@@ -164,6 +183,10 @@ class HostCommand(BaseModel):
     strict_join: bool | None = None
     muted: bool | None = None
     ai_dj_enabled: bool | None = None
+    ai_dj_provider: str | None = None
+    ai_dj_language: str | None = None
+    ai_dj_style: str | None = None
+    ai_dj_gender: str | None = None
 
 
 class HostState(BaseModel):
@@ -177,6 +200,7 @@ class HostState(BaseModel):
     public_relay: bool = True
     iframe_first: bool = False
     ai_dj_available: bool = False
+    ai_dj_capabilities: AiDjCapabilities | None = None
 
 
 class DirectMedia(BaseModel):

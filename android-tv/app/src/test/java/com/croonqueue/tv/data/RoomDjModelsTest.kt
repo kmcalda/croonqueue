@@ -32,7 +32,8 @@ class RoomDjModelsTest {
               "dj_announcement": {
                 "id": "0123456789abcdef0123456789abcdef",
                 "phase": "INTRO",
-                "text": "Oh wow! Si Alex ang nag-queue ng Tyla - IS IT. Tara, kanta na!"
+                "text": "Oh wow! Si Alex ang nag-queue ng Tyla - IS IT. Tara, kanta na!",
+                "audio_format": "mp3"
               }
             }
             """.trimIndent(),
@@ -41,6 +42,7 @@ class RoomDjModelsTest {
         val announcement = snapshot.dj_announcement
         assertEquals("0123456789abcdef0123456789abcdef", announcement?.id)
         assertEquals("INTRO", announcement?.phase)
+        assertEquals("mp3", announcement?.audio_format)
         assertTrue(announcement?.text?.contains("Alex") == true)
     }
 }

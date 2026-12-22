@@ -26,6 +26,7 @@
 	} from '#lib/session';
 	import type {
 		ActivityEvent,
+		AiDjCapabilities,
 		GuestInfo,
 		HostCommand,
 		RoomSnapshot,
@@ -55,6 +56,7 @@
 	let directPlaybackEnabled = $state(true);
 	let browserResolverEnabled = $state(true);
 	let aiDjAvailable = $state(false);
+	let aiDjCapabilities = $state<AiDjCapabilities | null>(null);
 	let tab = $state<'home' | 'search' | 'guests'>('home');
 	let showAllQueue = $state(false);
 	let confirmOpen = $state(false);
@@ -76,6 +78,41 @@
 	);
 
 	const guests = $derived(room?.guests ?? []);
+	const aiDjProvider = $derived(room?.settings.ai_dj_provider ?? 'auto');
+	const aiDjLanguage = $derived(room?.settings.ai_dj_language ?? 'taglish');
+	const aiDjStyle = $derived(room?.settings.ai_dj_style ?? 'sarcastic');
+	const aiDjGender = $derived(room?.settings.ai_dj_gender ?? 'female');
+	const aiDjLanguageLabels: Record<string, string> = {
+		taglish: 'Tagalog / Taglish',
+		english: 'English'
+	};
+	const aiDjStyleLabels: Record<string, string> = {
+		sarcastic: 'Sarcastic',
+		hype: 'Hype',
+		chill: 'Chill',
+		roast: 'Roast'
+	};
+	const aiDjGenderLabels: Record<string, string> = {
+		female: 'Female',
+		male: 'Male'
+	};
+	const aiDjLanguageOptions = $derived.by(() => {
+		const caps = aiDjCapabilities;
+		if (!caps) return [];
+		if (aiDjProvider === 'auto') {
+			const supported = new Set<string>();
+			for (const provider of caps.providers) {
+				if (provider.available) {
+					for (const language of provider.languages) supported.add(language);
+				}
+			}
+			return caps.languages.filter((language) => supported.has(language));
+		}
+		const selected = caps.providers.find((provider) => provider.id === aiDjProvider);
+		return selected
+			? caps.languages.filter((language) => selected.languages.includes(language))
+			: [];
+	});
 
 	const isCountdown = $derived(
 		!!room && (room.phase === 'INTRO' || room.phase === 'NEXT' || room.phase === 'SCORE')
@@ -175,6 +212,7 @@
 		joinUrl = '';
 		tvConnected = false;
 		aiDjAvailable = false;
+		aiDjCapabilities = null;
 		status = 'connecting';
 		error = '';
 		tab = 'home';
@@ -205,6 +243,7 @@
 			directPlaybackEnabled = state.direct_playback !== false;
 			browserResolverEnabled = state.browser_resolver !== false;
 			aiDjAvailable = state.ai_dj_available === true;
+			aiDjCapabilities = state.ai_dj_capabilities ?? null;
 			room = state.room;
 			authed = true;
 			setHostPin(targetCode, candidate);
@@ -369,6 +408,30 @@
 	async function toggleAiDj() {
 		if (!room) return;
 		await runCommand({ command: 'set_ai_dj', ai_dj_enabled: !room.settings.ai_dj_enabled });
+	}
+
+	async function onAiDjProviderChange(event: Event) {
+		const select = event.currentTarget as HTMLSelectElement;
+		await runCommand({ command: 'set_ai_dj_provider', ai_dj_provider: select.value });
+		select.value = room?.settings.ai_dj_provider ?? 'auto';
+	}
+
+	async function onAiDjLanguageChange(event: Event) {
+		const select = event.currentTarget as HTMLSelectElement;
+		await runCommand({ command: 'set_ai_dj_language', ai_dj_language: select.value });
+		select.value = room?.settings.ai_dj_language ?? 'taglish';
+	}
+
+	async function onAiDjStyleChange(event: Event) {
+		const select = event.currentTarget as HTMLSelectElement;
+		await runCommand({ command: 'set_ai_dj_style', ai_dj_style: select.value });
+		select.value = room?.settings.ai_dj_style ?? 'sarcastic';
+	}
+
+	async function onAiDjGenderChange(event: Event) {
+		const select = event.currentTarget as HTMLSelectElement;
+		await runCommand({ command: 'set_ai_dj_gender', ai_dj_gender: select.value });
+		select.value = room?.settings.ai_dj_gender ?? 'female';
 	}
 
 	async function toggleMute() {
@@ -1008,10 +1071,10 @@
 						</div>
 						<div class="toggle-row">
 							<div>
-								<div class="strong small">Tagalog AI DJ</div>
+								<div class="strong small">AI DJ</div>
 								<div class="tiny muted">
 									{#if aiDjAvailable}
-										Sarcastic hype voice for queued songs and scores on Android TV
+										Tagalog/English hype host for countdowns and scores on Android TV
 									{:else}
 										Voice service unavailable on this server
 									{/if}
@@ -1020,12 +1083,75 @@
 							<button
 								class="switch"
 								class:on={room?.settings.ai_dj_enabled}
-								aria-label="Toggle Tagalog AI DJ"
+								aria-label="Toggle AI DJ"
 								aria-pressed={!!room?.settings.ai_dj_enabled}
 								onclick={toggleAiDj}
 								disabled={busy || !aiDjAvailable}
 							></button>
 						</div>
+						{#if aiDjCapabilities && aiDjAvailable}
+							<div class="ai-dj-options">
+								<div class="ai-dj-option">
+									<label class="strong tiny" for="host-ai-dj-provider">Provider</label>
+									<select
+										id="host-ai-dj-provider"
+										class="input ai-dj-select"
+										value={aiDjProvider}
+										onchange={onAiDjProviderChange}
+										disabled={busy}
+									>
+										<option value="auto">Auto</option>
+										{#each aiDjCapabilities.providers as provider (provider.id)}
+											<option value={provider.id} disabled={!provider.available}>
+												{provider.label}{provider.available ? '' : ' (not configured)'}
+											</option>
+										{/each}
+									</select>
+								</div>
+								<div class="ai-dj-option">
+									<label class="strong tiny" for="host-ai-dj-language">Language</label>
+									<select
+										id="host-ai-dj-language"
+										class="input ai-dj-select"
+										value={aiDjLanguage}
+										onchange={onAiDjLanguageChange}
+										disabled={busy || aiDjLanguageOptions.length === 0}
+									>
+										{#each aiDjLanguageOptions as language (language)}
+											<option value={language}>{aiDjLanguageLabels[language] ?? language}</option>
+										{/each}
+									</select>
+								</div>
+								<div class="ai-dj-option">
+									<label class="strong tiny" for="host-ai-dj-style">DJ style</label>
+									<select
+										id="host-ai-dj-style"
+										class="input ai-dj-select"
+										value={aiDjStyle}
+										onchange={onAiDjStyleChange}
+										disabled={busy}
+									>
+										{#each aiDjCapabilities.styles as style (style)}
+											<option value={style}>{aiDjStyleLabels[style] ?? style}</option>
+										{/each}
+									</select>
+								</div>
+								<div class="ai-dj-option">
+									<label class="strong tiny" for="host-ai-dj-gender">DJ voice</label>
+									<select
+										id="host-ai-dj-gender"
+										class="input ai-dj-select"
+										value={aiDjGender}
+										onchange={onAiDjGenderChange}
+										disabled={busy}
+									>
+										{#each aiDjCapabilities.genders as gender (gender)}
+											<option value={gender}>{aiDjGenderLabels[gender] ?? gender}</option>
+										{/each}
+									</select>
+								</div>
+							</div>
+						{/if}
 						<button class="btn btn-danger btn-small icon-label" onclick={endRoom} disabled={busy}>
 							<Icon name="stop" size={14} /> End room
 						</button>

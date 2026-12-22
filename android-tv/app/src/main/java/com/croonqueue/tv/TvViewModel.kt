@@ -1488,24 +1488,25 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (announcement.id != djPlayedId) {
             djPlayedId = announcement.id
-            playDjAnnouncement(announcement.id)
+            playDjAnnouncement(announcement.id, announcement.audio_format)
         }
     }
 
-    private fun playDjAnnouncement(clipId: String) {
+    private fun playDjAnnouncement(clipId: String, audioFormat: String) {
         stopDjPlayback()
         val server = activeServer
         val code = activeCode
         val token = activeToken
         if (server.isBlank() || code.isBlank() || token.isBlank() || clipId.isBlank()) return
+        val format = if (audioFormat == "mp3") "mp3" else "wav"
         val app = getApplication<Application>()
         djLoadJob = viewModelScope.launch {
             try {
                 val file = withContext(Dispatchers.IO) {
                     val safeId = clipId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }
-                    val out = File(app.cacheDir, "dj_$safeId.wav")
+                    val out = File(app.cacheDir, "dj_$safeId.$format")
                     if (!out.exists() || out.length() < 44L) {
-                        val bytes = api.downloadDjClip(server, code, token, clipId)
+                        val bytes = api.downloadDjClip(server, code, token, clipId, format)
                         val tmp = File(app.cacheDir, "dj_$safeId.tmp")
                         tmp.writeBytes(bytes)
                         if (!tmp.renameTo(out)) {
@@ -1516,10 +1517,12 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                     out
                 }
                 val latest = _ui.value.room
+                val latestAnnouncement = latest?.dj_announcement
                 val stillValid = latest != null &&
                     latest.settings.ai_dj_enabled &&
                     (latest.phase == "INTRO" || latest.phase == "NEXT" || latest.phase == "SCORE") &&
-                    latest.dj_announcement?.id == clipId &&
+                    latestAnnouncement?.id == clipId &&
+                    latestAnnouncement.audio_format == format &&
                     !latest.muted &&
                     _ui.value.screen == TvScreen.Room
                 if (!stillValid) return@launch

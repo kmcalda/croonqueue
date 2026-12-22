@@ -8,8 +8,9 @@ import time
 import uuid
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
+from .ai_dj import GENDERS, LANGUAGES, PROVIDERS, PROVIDER_LANGUAGES, STYLES
 from .errors import RoomError
 from .models import (
     DjAnnouncement,
@@ -157,6 +158,7 @@ class Room:
     dj_holding: bool = False
     dj_hold_started_at: float | None = None
     dj_hold_clip_id: str | None = None
+    planned_score: int | None = None
 
 
 class RoomService:
@@ -175,6 +177,7 @@ class RoomService:
         self._search_cache: dict[str, tuple[float, SearchPage]] = {}
         self._suggest_cache: dict[str, tuple[float, list[str]]] = {}
         self._rate_hits: dict[str, deque[float]] = defaultdict(deque)
+        self.ai_dj_provider_available: Callable[[str], bool] | None = None
 
     # ------------------------------------------------------------------ rooms
     def create_room(self) -> Room:
@@ -900,6 +903,7 @@ class RoomService:
         song = room.queue.pop(0)
         room.now_playing = song
         room.phase = phase
+        room.planned_score = self._generate_score()
         self._clear_dj(room)
         room.playback = "IDLE"
         room.playback_position_ms = 0
@@ -946,7 +950,12 @@ class RoomService:
         if room.now_playing is None:
             self._stop_to_idle(room)
             return
-        score = self._generate_score()
+        score = (
+            room.planned_score
+            if room.planned_score is not None
+            else self._generate_score()
+        )
+        room.planned_score = None
         room.phase = "SCORE"
         room.playback = "ENDED"
         self._clear_dj(room)
@@ -985,6 +994,7 @@ class RoomService:
             self._record_history(room, room.now_playing, "stopped")
         room.now_playing = None
         room.phase = "IDLE"
+        room.planned_score = None
         self._clear_dj(room)
         room.playback = "IDLE"
         room.playback_position_ms = 0
@@ -1155,6 +1165,50 @@ class RoomService:
             if command.ai_dj_enabled is None:
                 raise RoomError("Missing AI DJ value", 400)
             room.settings.ai_dj_enabled = command.ai_dj_enabled
+            self._clear_dj(room)
+            room.dirty = True
+        elif name == "set_ai_dj_provider":
+            value = (command.ai_dj_provider or "").strip().lower()
+            if value not in {"auto", *PROVIDERS}:
+                raise RoomError("Unknown AI DJ provider", 400)
+            if (
+                value != "auto"
+                and self.ai_dj_provider_available is not None
+                and not self.ai_dj_provider_available(value)
+            ):
+                raise RoomError("Selected AI DJ provider is not configured", 400)
+            room.settings.ai_dj_provider = value
+            if value == "cloudflare" and room.settings.ai_dj_language != "english":
+                room.settings.ai_dj_language = "english"
+            self._clear_dj(room)
+            room.dirty = True
+        elif name == "set_ai_dj_language":
+            value = (command.ai_dj_language or "").strip().lower()
+            if value not in LANGUAGES:
+                raise RoomError("Unknown AI DJ language", 400)
+            provider = room.settings.ai_dj_provider
+            if (
+                provider in PROVIDER_LANGUAGES
+                and value not in PROVIDER_LANGUAGES[provider]
+            ):
+                raise RoomError(
+                    "Selected AI DJ provider does not support this language", 400
+                )
+            room.settings.ai_dj_language = value
+            self._clear_dj(room)
+            room.dirty = True
+        elif name == "set_ai_dj_style":
+            value = (command.ai_dj_style or "").strip().lower()
+            if value not in STYLES:
+                raise RoomError("Unknown AI DJ style", 400)
+            room.settings.ai_dj_style = value
+            self._clear_dj(room)
+            room.dirty = True
+        elif name == "set_ai_dj_gender":
+            value = (command.ai_dj_gender or "").strip().lower()
+            if value not in GENDERS:
+                raise RoomError("Unknown AI DJ gender", 400)
+            room.settings.ai_dj_gender = value
             self._clear_dj(room)
             room.dirty = True
         elif name == "clear_guests":

@@ -7,6 +7,24 @@ export interface RoomSettings {
 	songs_per_turn?: number;
 	first_come_first_served?: boolean;
 	ai_dj_enabled?: boolean;
+	ai_dj_provider?: string;
+	ai_dj_language?: string;
+	ai_dj_style?: string;
+	ai_dj_gender?: string;
+}
+
+export interface AiDjProviderCapability {
+	id: string;
+	label: string;
+	available: boolean;
+	languages: string[];
+}
+
+export interface AiDjCapabilities {
+	providers: AiDjProviderCapability[];
+	languages: string[];
+	styles: string[];
+	genders: string[];
 }
 
 export interface JoinRequestInfo {
@@ -99,6 +117,7 @@ export interface RoomSnapshot {
 		id: string;
 		phase: string;
 		text: string;
+		audio_format?: string;
 	} | null;
 }
 
@@ -185,6 +204,7 @@ export interface HostState {
 	public_relay: boolean;
 	iframe_first?: boolean;
 	ai_dj_available?: boolean;
+	ai_dj_capabilities?: AiDjCapabilities | null;
 }
 
 export type HostCommandName =
@@ -205,6 +225,10 @@ export type HostCommandName =
 	| 'set_strict_join'
 	| 'set_muted'
 	| 'set_ai_dj'
+	| 'set_ai_dj_provider'
+	| 'set_ai_dj_language'
+	| 'set_ai_dj_style'
+	| 'set_ai_dj_gender'
 	| 'clear_guests'
 	| 'pause_countdown';
 
@@ -222,6 +246,10 @@ export interface HostCommand {
 	strict_join?: boolean | null;
 	muted?: boolean | null;
 	ai_dj_enabled?: boolean | null;
+	ai_dj_provider?: string | null;
+	ai_dj_language?: string | null;
+	ai_dj_style?: string | null;
+	ai_dj_gender?: string | null;
 }
 
 export interface AdminMe {
@@ -291,6 +319,7 @@ export interface AdminRoomDetail {
 	guests: AdminGuest[];
 	room: RoomSnapshot;
 	ai_dj_available?: boolean;
+	ai_dj_capabilities?: AiDjCapabilities | null;
 }
 
 export interface ActivityEvent {

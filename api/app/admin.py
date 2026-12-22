@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 import httpx
 from pydantic import BaseModel, Field
 
-from .models import RoomSettings, RoomSnapshot
+from .models import AiDjCapabilities, RoomSettings, RoomSnapshot
 
 ADMIN_COOKIE = "croonqueue_admin"
 STATE_COOKIE = "croonqueue_admin_state"
@@ -251,3 +251,4 @@ class AdminRoomDetail(BaseModel):
     guests: list[AdminGuest] = Field(default_factory=list)
     room: RoomSnapshot
     ai_dj_available: bool = False
+    ai_dj_capabilities: AiDjCapabilities | None = None
