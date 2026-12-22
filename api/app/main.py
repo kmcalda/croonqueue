@@ -96,6 +96,7 @@ class WsClient:
     guest: Guest | None = None
     ai_dj_clips: bool = False
     device_tts: bool = False
+    device_tts_taglish: bool = False
 
 
 class Hub:
@@ -131,9 +132,20 @@ class Hub:
         clients = self.connections.get(code, set())
         return any(client.role == "tv" for client in clients)
 
-    def tv_supports_ai_dj(self, code: str, *, device_tts: bool = False) -> bool:
+    def tv_supports_ai_dj(
+        self,
+        code: str,
+        *,
+        device_tts: bool = False,
+        taglish: bool = False,
+    ) -> bool:
         clients = self.connections.get(code, set())
         if device_tts:
+            if taglish:
+                return any(
+                    client.role == "tv" and client.device_tts_taglish
+                    for client in clients
+                )
             return any(
                 client.role == "tv" and client.device_tts for client in clients
             )
@@ -386,7 +398,13 @@ def create_app(
         needs_device_tts = (
             room.settings.ai_dj_provider or DEVICE_PROVIDER
         ) == DEVICE_PROVIDER
-        return hub.tv_supports_ai_dj(room.code, device_tts=needs_device_tts)
+        if not needs_device_tts:
+            return hub.tv_supports_ai_dj(room.code)
+        return hub.tv_supports_ai_dj(
+            room.code,
+            device_tts=True,
+            taglish=room.settings.ai_dj_language == "taglish",
+        )
 
     service.tv_supports_ai_dj = tv_supports_ai_dj
     prefetch_inflight: set[tuple[str, str]] = set()
@@ -1153,6 +1171,7 @@ def create_app(
         token: str | None = Query(default=None),
         ai_dj: bool = Query(default=False),
         device_tts: bool = Query(default=False),
+        device_tts_taglish: bool = Query(default=False),
     ) -> None:
         await websocket.accept()
         try:
@@ -1196,6 +1215,7 @@ def create_app(
             guest=guest,
             ai_dj_clips=role == "tv" and ai_dj,
             device_tts=role == "tv" and device_tts,
+            device_tts_taglish=role == "tv" and device_tts_taglish,
         )
         hub.add(room.code, client)
         if not await hub.send_client(client, room):
@@ -1229,6 +1249,10 @@ def create_app(
                         client.ai_dj_clips = bool(data.get("ai_dj"))
                     if "device_tts" in data:
                         client.device_tts = bool(data.get("device_tts"))
+                    if "device_tts_taglish" in data:
+                        client.device_tts_taglish = bool(
+                            data.get("device_tts_taglish")
+                        )
                     continue
                 if role == "tv":
                     if message_type == "player_state":

@@ -123,6 +123,7 @@
 	let displayClockTimer: ReturnType<typeof setInterval> | null = null;
 	const PREFETCH_TTL_MS = 180_000;
 	const PREFETCH_DEBOUNCE_MS = 750;
+	const AI_DJ_SCORE_VOLUME_SCALE = 0.7;
 	const embeddableByVideo = new Map<string, boolean>();
 	const pendingEmbeddable = new Set<string>();
 	const prefetchedAt = new Map<string, number>();
@@ -159,11 +160,13 @@
 	let countdownPlayTimer: ReturnType<typeof setTimeout> | null = null;
 	let heldCountdownLabel = $state<'First singer' | 'Next singer'>('First singer');
 	let browserTtsAvailable = false;
+	let browserTtsTaglish = false;
 	let stopSpeechWatch: (() => void) | null = null;
 	let djContextKey = '';
 	let djPlayedId: string | null = null;
 	let djPlayback: { clipId: string; started: boolean; stop: () => void } | null = null;
 	let djPlayToken = 0;
+	let djSpeaking = $state(false);
 
 	const joinLink = $derived(
 		joinUrl || (typeof window !== 'undefined' ? `${window.location.origin}/join/${code}` : '')
@@ -260,7 +263,12 @@
 			return;
 		}
 		startScoreEffects(finalScore, songKey);
-		if (untrack(() => soundUnlocked)) void playScoreSounds();
+		if (untrack(() => soundUnlocked)) {
+			const scale = untrack(() =>
+				room?.settings.ai_dj_enabled ? AI_DJ_SCORE_VOLUME_SCALE : 1
+			);
+			void playScoreSounds(scale);
+		}
 		return () => {
 			clearScoreEffects();
 			stopScoreSounds();
@@ -303,12 +311,16 @@
 		}
 		tvToken = token;
 		let cancelled = false;
-		stopSpeechWatch = watchSpeechSynthesis((available) => {
-			browserTtsAvailable = available;
-			if (available) {
-				socket?.send({ type: 'capabilities', ai_dj: true, device_tts: true });
-				if (room) syncDjAnnouncement(room);
-			}
+		stopSpeechWatch = watchSpeechSynthesis((support) => {
+			browserTtsAvailable = support.english;
+			browserTtsTaglish = support.taglish;
+			socket?.send({
+				type: 'capabilities',
+				ai_dj: true,
+				device_tts: support.english,
+				device_tts_taglish: support.taglish
+			});
+			if (room) syncDjAnnouncement(room);
 		});
 		api
 			.getTvState(code, token)
@@ -342,6 +354,7 @@
 
 		const wsParams = new URLSearchParams({ role: 'tv', token, ai_dj: '1' });
 		if (browserTtsAvailable) wsParams.set('device_tts', '1');
+		if (browserTtsTaglish) wsParams.set('device_tts_taglish', '1');
 		socket = new RoomSocket(
 			api.wsUrl(`/ws/rooms/${encodeURIComponent(code)}?${wsParams.toString()}`),
 			{
@@ -352,7 +365,8 @@
 						socket?.send({
 							type: 'capabilities',
 							ai_dj: true,
-							device_tts: browserTtsAvailable
+							device_tts: browserTtsAvailable,
+							device_tts_taglish: browserTtsTaglish
 						});
 					}
 				},
@@ -1307,6 +1321,7 @@
 		djPlayToken += 1;
 		const active = djPlayback;
 		djPlayback = null;
+		if (djSpeaking) djSpeaking = false;
 		if (!active) return;
 		try {
 			active.stop();
@@ -1349,13 +1364,16 @@
 		}
 		if (announcement.id === djPlayedId) return;
 		if (status !== 'open') return;
+		const language = next.settings.ai_dj_language || 'english';
 		const deviceVoice = announcement.audio_format === 'device';
+		const deviceLanguageSupported =
+			language === 'taglish' ? browserTtsTaglish : browserTtsAvailable;
 		if (!soundUnlocked) {
 			djPlayedId = announcement.id;
 			sendDjState(announcement.id, 'finished');
 			return;
 		}
-		if (deviceVoice && !browserTtsAvailable) {
+		if (deviceVoice && !deviceLanguageSupported) {
 			djPlayedId = announcement.id;
 			sendDjState(announcement.id, 'finished');
 			return;
@@ -1399,17 +1417,22 @@
 				onStart: () => {
 					if (djPlayback !== entry) return;
 					entry.started = true;
+					djSpeaking = true;
 					sendDjState(clipId, 'started');
 				},
 				onFinish: () => {
 					if (djPlayback !== entry) return;
 					djPlayback = null;
+					djSpeaking = false;
 					sendDjState(clipId, 'finished');
 				}
 			}
 		);
 		if (!control) {
-			if (djPlayback === entry) djPlayback = null;
+			if (djPlayback === entry) {
+				djPlayback = null;
+				djSpeaking = false;
+			}
 			return false;
 		}
 		return true;
@@ -1474,12 +1497,14 @@
 						return;
 					}
 					djPlayback = null;
+					djSpeaking = false;
 					cleanup();
 					sendDjState(clipId, 'finished');
 				};
 				audio.onplaying = () => {
 					if (djPlayback !== entry || entry.started) return;
 					entry.started = true;
+					djSpeaking = true;
 					sendDjState(clipId, 'started');
 				};
 				audio.onended = finish;
@@ -1490,6 +1515,7 @@
 				} catch {
 					if (djPlayback === entry) {
 						djPlayback = null;
+						djSpeaking = false;
 						cleanup();
 						sendDjState(clipId, 'finished');
 					} else {
@@ -2088,7 +2114,9 @@
 		preloadScoreSounds();
 		if (room) syncDjAnnouncement(room);
 		if (currentPhase === 'SCORE') {
-			void playScoreSounds();
+			void playScoreSounds(
+				room?.settings.ai_dj_enabled ? AI_DJ_SCORE_VOLUME_SCALE : 1
+			);
 			return;
 		}
 		if (currentPhase !== 'PLAYBACK') return;
@@ -2288,7 +2316,11 @@
 						<div class="tv-score-badge" class:shown={showScoreBadge}>
 							{scoreBadge(room.score ?? 0)}
 						</div>
-						<div class="tv-score-next small muted">Next singer in {room.countdown_seconds}s</div>
+						<div class="tv-score-next small muted">
+							{room.settings.ai_dj_enabled && djSpeaking
+								? 'DJ is judging…'
+								: `Next singer in ${room.countdown_seconds}s`}
+						</div>
 					</div>
 				</div>
 				<ConfettiBurst />

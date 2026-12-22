@@ -127,7 +127,7 @@ export function stopScoreSounds(): void {
 	stopSource(chime, null, context, 0.12);
 }
 
-export async function playScoreSounds(): Promise<void> {
+export async function playScoreSounds(volumeScale = 1): Promise<void> {
 	const context = getContext();
 	if (!context) return;
 	try {
@@ -140,12 +140,13 @@ export async function playScoreSounds(): Promise<void> {
 
 	stopScoreSounds();
 	const startAt = context.currentTime;
+	const scale = Math.max(0, Math.min(1, Number.isFinite(volumeScale) ? volumeScale : 1));
 
 	if (applauseBuffer) {
 		const source = context.createBufferSource();
 		source.buffer = applauseBuffer;
 		const gain = context.createGain();
-		gain.gain.value = APPLAUSE_VOLUME;
+		gain.gain.value = APPLAUSE_VOLUME * scale;
 		source.connect(gain).connect(context.destination);
 		source.onended = () => {
 			if (activeApplause === source) {
@@ -162,7 +163,7 @@ export async function playScoreSounds(): Promise<void> {
 		const source = context.createBufferSource();
 		source.buffer = chimeBuffer;
 		const gain = context.createGain();
-		gain.gain.value = CHIME_VOLUME;
+		gain.gain.value = CHIME_VOLUME * scale;
 		source.connect(gain).connect(context.destination);
 		source.onended = () => {
 			if (activeChime === source) activeChime = null;

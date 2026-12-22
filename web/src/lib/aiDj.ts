@@ -13,6 +13,11 @@ export interface AiDjSpeechControl {
 	stop: () => void;
 }
 
+export interface SpeechSynthesisSupport {
+	english: boolean;
+	taglish: boolean;
+}
+
 const FEMALE_VOICE_HINTS = [
 	'female',
 	'woman',
@@ -68,24 +73,39 @@ function getSpeechVoices(): SpeechSynthesisVoice[] {
 	}
 }
 
+function speechSupportFor(voices: SpeechSynthesisVoice[]): SpeechSynthesisSupport {
+	return {
+		english: voices.some((voice) => languageRank(voice.lang || '', 'english') !== null),
+		taglish: voices.some((voice) => languageRank(voice.lang || '', 'taglish') !== null)
+	};
+}
+
+export function getSpeechSynthesisSupport(): SpeechSynthesisSupport {
+	return speechSupportFor(getSpeechVoices());
+}
+
 /**
- * Report browser TTS availability and keep watching until voices load (the
- * Web Speech voice list is asynchronous in Chromium-based browsers).
+ * Report browser TTS language support and keep watching until voices load
+ * (the Web Speech voice list is asynchronous in Chromium-based browsers).
  */
-export function watchSpeechSynthesis(onChange: (available: boolean) => void): () => void {
+export function watchSpeechSynthesis(
+	onChange: (support: SpeechSynthesisSupport) => void
+): () => void {
 	if (!speechSynthesisSupported()) {
-		onChange(false);
+		onChange({ english: false, taglish: false });
 		return () => {};
 	}
 	const synth = window.speechSynthesis;
-	let last: boolean | null = null;
+	let lastEnglish: boolean | null = null;
+	let lastTaglish: boolean | null = null;
 	let stopped = false;
 	const check = () => {
 		if (stopped) return;
-		const available = getSpeechVoices().length > 0;
-		if (available === last) return;
-		last = available;
-		onChange(available);
+		const support = speechSupportFor(getSpeechVoices());
+		if (support.english === lastEnglish && support.taglish === lastTaglish) return;
+		lastEnglish = support.english;
+		lastTaglish = support.taglish;
+		onChange(support);
 	};
 	const listener = () => check();
 	let usingEventListener = false;
@@ -121,7 +141,7 @@ export function watchSpeechSynthesis(onChange: (available: boolean) => void): ()
 
 function languageOrder(language: string): string[] {
 	return language === 'taglish'
-		? ['fil-ph', 'fil', 'tl-ph', 'tl', 'en-ph', 'en-us', 'en-gb', 'en']
+		? ['fil-ph', 'fil', 'tl-ph', 'tl', 'en-ph']
 		: ['en-us', 'en-gb', 'en-au', 'en-ca', 'en-in', 'en-ph', 'en'];
 }
 
@@ -137,9 +157,9 @@ function languageRank(voiceLang: string, language: string): number | null {
 	return null;
 }
 
-function voiceChoice(voice: SpeechSynthesisVoice, language: string, gender: string): number {
+function voiceChoice(voice: SpeechSynthesisVoice, language: string, gender: string): number | null {
 	const rank = languageRank(voice.lang || '', language);
-	if (rank === null) return 0;
+	if (rank === null) return null;
 	let score = 1000 - rank * 20;
 	const name = (voice.name || '').toLowerCase();
 	const prefersFemale = gender !== 'male';
@@ -161,6 +181,7 @@ function pickVoice(
 	let bestScore = -1;
 	for (const voice of voices) {
 		const score = voiceChoice(voice, language, gender);
+		if (score === null) continue;
 		if (score > bestScore) {
 			bestScore = score;
 			best = voice;
@@ -219,12 +240,9 @@ export function speakAiDjAnnouncement(
 	const synth = window.speechSynthesis;
 	const utterance = new SpeechSynthesisUtterance(text);
 	const voice = pickVoice(voices, options.language, options.gender);
-	if (voice) {
-		utterance.voice = voice;
-		utterance.lang = voice.lang || defaultLanguageTag(options.language);
-	} else {
-		utterance.lang = defaultLanguageTag(options.language);
-	}
+	if (!voice) return null;
+	utterance.voice = voice;
+	utterance.lang = voice.lang || defaultLanguageTag(options.language);
 	utterance.rate = styleRate(options.style);
 	utterance.pitch = stylePitch(options.style);
 	utterance.volume = 1;

@@ -718,6 +718,50 @@ def test_ai_dj_countdown_gating_uses_tv_capabilities(ai_dj_env):
         assert room.countdown_total == AI_DJ_INTRO_SECONDS
 
 
+def test_ai_dj_taglish_device_tts_requires_tv_taglish_capability(ai_dj_env):
+    client, _synth, app = ai_dj_env
+
+    # English-capable browser without a Filipino/Tagalog voice keeps standard
+    # timers for Taglish Device Voice (and does not pre-hold the countdown).
+    code, pin, tv_token, guest_token = _setup_room(client)
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "taglish"}
+        ).status_code
+        == 200
+    )
+    _set_ai_dj(client, code, pin, True)
+    with client.websocket_connect(
+        f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1&device_tts=1"
+    ):
+        _add_song(client, code, guest_token)
+        room = app.state.service.rooms[code]
+        assert room.phase == "INTRO"
+        assert room.countdown_total == INTRO_SECONDS
+        assert room.dj_waiting is False
+        assert room.countdown_deadline is not None
+
+    # A TV with a Filipino/Tagalog/Philippine voice enables short pre-held
+    # Taglish announcements.
+    code, pin, tv_token, guest_token = _setup_room(client)
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "taglish"}
+        ).status_code
+        == 200
+    )
+    _set_ai_dj(client, code, pin, True)
+    with client.websocket_connect(
+        f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1&device_tts=1&device_tts_taglish=1"
+    ):
+        _add_song(client, code, guest_token)
+        room = app.state.service.rooms[code]
+        assert room.phase == "INTRO"
+        assert room.countdown_total == AI_DJ_INTRO_SECONDS
+        assert room.dj_waiting is True
+        assert room.countdown_deadline is None
+
+
 def test_tv_websocket_dj_state_holds_timer(ai_dj_env):
     client, synth, app = ai_dj_env
     code, pin, tv_token, guest_token = _setup_room(client)

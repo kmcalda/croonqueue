@@ -42,6 +42,7 @@ fun buildWsUrl(serverUrl: String, roomCode: String, tvToken: String): String {
         .addQueryParameter("token", tvToken)
         .addQueryParameter("ai_dj", "1")
         .addQueryParameter("device_tts", "1")
+        .addQueryParameter("device_tts_taglish", "1")
         .build()
         .toString()
     return if (base.isHttps) {
