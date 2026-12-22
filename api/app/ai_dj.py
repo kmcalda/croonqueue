@@ -171,7 +171,7 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
             "Oh wow, si {name} na naman ang susunod na kakanta ng {title}. Sige, taya na tayo kung tatama ang tono ngayon!",
             "Next up si {name} para sa kantang {title}. Good luck... huwag masyadong kampante, baka pumiyok ka diyan sa unang verse!",
             "Ayan na si {name} para sa kantang {title}. Handa na ba ang boses mo, o confidence lang ang dala mo ngayong gabi?",
-            "Eto na si {name}, at ang {title} naman ang susunod na birit. Sana hindi maputol ang hininga mo sa chorus!",
+            "Eto na si {name}, at ang {title} naman ang susunod na birit. Sana hindi maputol ang hininga mo sa koro!",
             "Pakinggan natin si {name} sa kantang {title}. Sana swak ang tono ngayong gabi, hindi 'yung puro sigaw lang!",
             "Susunod na kakanta si {name} ng kantang {title}. Tandaan ang lyrics... hindi lang porma ang kailangan dito sa videokehan!",
             "Tara, bigyan natin ng spotlight si {name} sa kantang {title}. Ipakita mo kung sino ka, pero huwag kalimutan ang lyrics sa songbook!",
@@ -194,7 +194,7 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
             "Dahan-dahan lang, {name}. {title} ang kakantahin mo, feel mo lang ang kanta at huwag magmadali.",
             "Chill lang tayo, si {name} na ang susunod na kakanta ng {title}. Take your time, walang nagmamadali dito sa inuman.",
             "Handa na si {name} para sa kantang {title}. Just go with the flow, okay lang 'yan, walang pressure, basta masaya tayo!",
-            "Isang smooth na performance mula kay {name} para sa kantang {title}. Take it easy, relax lang, at huminga bago mag-chorus.",
+            "Isang smooth na performance mula kay {name} para sa kantang {title}. Take it easy, relax lang, at huminga bago umabot sa koro.",
             "Oras na para kay {name} at sa kantang {title}. Relax, huminga, at kumanta mula sa puso, dahan-dahan lang sa bawat linya.",
         ),
         "roast": (
@@ -202,10 +202,10 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
             "Aba, si {name} ang susubok sa kantang {title}. Good luck... kailangan mo talaga 'yan, lalo na't may pulutan sa handaan!",
             "Narito na si {name} para sa kantang {title}. Sana ready ang tonsils mo... hindi lang ang confidence at kapal ng mukha!",
             "Si {name} ang susunod na kakanta ng {title}. Baka naman ngayon tumama na ang tono... o pumiyok na naman?",
-            "Next up, si {name} at ang kantang {title}. Microphone, ikaw na ang bahala diyan... baka kailangan mo ng milagro ngayong gabi!",
+            "Next up, si {name} at ang kantang {title}. Mikropono, ikaw na ang bahala diyan... baka kailangan mo ng milagro ngayong gabi!",
             "Handa na ba kayo? Si {name} na ang kakanta ng {title}. Sana maganda ang ending... baka maputol ang hininga sa birit!",
-            "Eto na ang moment ni {name} sa kantang {title}. Pikit-mata na lang tayo at makinig... baka sakaling may himala sa chorus!",
-            "Si {name} ang susubok sa kantang {title}. Ang lakas ng loob... sana kasing lakas din ng boses mo, lalo na sa huling chorus!",
+            "Eto na ang moment ni {name} sa kantang {title}. Pikit-mata na lang tayo at makinig... baka sakaling may himala sa koro!",
+            "Si {name} ang susubok sa kantang {title}. Ang lakas ng loob... sana kasing lakas din ng boses mo, lalo na sa huling koro!",
         ),
     },
     "english": {
@@ -289,7 +289,7 @@ SCORE_LINES: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
                 "Nice one! Palakasin pa natin sa susunod! Konting polish pa at todo-birit, papunta ka na sa top ng videokehan!",
                 "Good job! Malapit na sa perfect! Konting practice pa at lakasan ang boses, baka makuha mo na ang perfect sa susunod!",
                 "Great energy! Konting polish pa, perfect na! Buong tropa sumisigaw, kaya ituloy lang ang hype hanggang dulo!",
-                "Nice work! Papunta ka na sa top! Lakasan ang boses sa chorus at ipakita sa buong inuman kung sino ka!",
+                "Nice work! Papunta ka na sa top! Lakasan ang boses sa koro at ipakita sa buong inuman kung sino ka!",
                 "Solid effort! Ituloy lang ang hype! Konting birit pa at sigaw ng tropa, malapit ka nang maging champion ng gabi!",
             ),
             "low": (
@@ -326,10 +326,10 @@ SCORE_LINES: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
         "roast": {
             "high": (
                 "Huy, grabe naman! Ang galing mo pala talaga... pero huwag kang masyadong mayabang, baka maubos ang swerte mo sa susunod na videokehan.",
-                "Uy, ang lakas ng dating! Parang hindi ka na nangangapa sa mic, ah... pero aminin mo, may tulong ba ang pulutan diyan?",
+                "Uy, ang lakas ng dating! Parang hindi ka na nangangapa sa mikropono, ah... pero aminin mo, may tulong ba ang pulutan diyan?",
                 "Hala, sige! May ibubuga ka pala... pero huwag ka lang masyadong magyabang, baka mapansin ng kapitbahay na nagpapraktis ka sa banyo.",
                 "Aba, ayos ah! Hindi ka na sintunado ngayon... baka naman kasi malaki ang dala mong pulutan kaya gumanda ang boses mo.",
-                "O, di ba? Kaya mo pala kapag hindi ka masyadong nag-iinarte sa mic... pero huwag kang masanay, baka maubos ang chamba mo sa barangay.",
+                "O, di ba? Kaya mo pala kapag hindi ka masyadong nag-iinarte sa mikropono... pero huwag kang masanay, baka maubos ang chamba mo sa barangay.",
             ),
             "mid": (
                 "Hmm, pwede na, 'no? Hindi masyadong masakit sa tenga... pero huwag kang mag-alala, lasing na rin naman tayong lahat dito sa inuman.",
@@ -339,7 +339,7 @@ SCORE_LINES: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
                 "O, pwede na 'yan sa songbook... basta huwag ka lang masyadong magyabang, baka maalala ng buong barangay ang huling piyok mo.",
             ),
             "low": (
-                "Ay, ano 'yun?! Parang pumiyok ang mic... kumain ka muna ng pulutan at ibigay mo na ang songbook sa mga may boses.",
+                "Ay, ano 'yun?! Parang pumiyok ang mikropono... kumain ka muna ng pulutan at ibigay mo na ang songbook sa mga may boses.",
                 "Huy, ang lakas ng loob, eh... pero sa susunod, piliin mo ang kantang kaya ng lalamunan mo, hindi lang ng puso mo.",
                 "Grabe, kanya-kanya naman tayo ng laban... pero sa ngayon, talo muna tayo, kaya kanta na lang tayo nang sabay-sabay sa susunod.",
                 "Well, at least may natutunan tayong lahat... lalo na kaming nakinig, kaya next time, magbaon ka ng maraming tubig at konting kahihiyan.",
