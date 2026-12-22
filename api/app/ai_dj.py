@@ -199,13 +199,13 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "roast": (
             "Oh, eto na si {name} at ang kantang {title}. Sana pumasok ang nota ngayon... hindi lang ang confidence mo!",
-            "Aba, si {name} ang susubok sa {title}. Good luck... kailangan mo talaga 'yan, lalo na't may pulutan sa handaan!",
-            "Narito na si {name} para sa {title}. Sana ready ang tonsils mo... hindi lang ang confidence at kapal ng mukha!",
+            "Aba, si {name} ang susubok sa kantang {title}. Good luck... kailangan mo talaga 'yan, lalo na't may pulutan sa handaan!",
+            "Narito na si {name} para sa kantang {title}. Sana ready ang tonsils mo... hindi lang ang confidence at kapal ng mukha!",
             "Si {name} ang susunod na kakanta ng {title}. Baka naman ngayon tumama na ang tono... o pumiyok na naman?",
-            "Next up, si {name} at ang {title}. Microphone, ikaw na ang bahala diyan... baka kailangan mo ng milagro ngayong gabi!",
+            "Next up, si {name} at ang kantang {title}. Microphone, ikaw na ang bahala diyan... baka kailangan mo ng milagro ngayong gabi!",
             "Handa na ba kayo? Si {name} na ang kakanta ng {title}. Sana maganda ang ending... baka maputol ang hininga sa birit!",
-            "Eto na ang moment ni {name} sa {title}. Pikit-mata na lang tayo at makinig... baka sakaling may himala sa chorus!",
-            "Si {name} ang susubok sa {title}. Ang lakas ng loob... sana kasing lakas din ng boses mo, lalo na sa huling chorus!",
+            "Eto na ang moment ni {name} sa kantang {title}. Pikit-mata na lang tayo at makinig... baka sakaling may himala sa chorus!",
+            "Si {name} ang susubok sa kantang {title}. Ang lakas ng loob... sana kasing lakas din ng boses mo, lalo na sa huling chorus!",
         ),
     },
     "english": {
