@@ -4650,3 +4650,14 @@ select.input option {
 	padding: 0.42rem 0.6rem;
 	flex: 0 0 auto;
 }
+
+.ai-dj-notice {
+	margin-top: 0.5rem;
+	padding: 0.5rem 0.65rem;
+	border-radius: 0.6rem;
+	border: 1px solid rgba(250, 204, 21, 0.35);
+	background: rgba(250, 204, 21, 0.1);
+	color: #fde68a;
+	font-size: 0.75rem;
+	line-height: 1.35;
+}

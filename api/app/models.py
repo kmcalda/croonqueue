@@ -13,7 +13,7 @@ class RoomSettings(BaseModel):
     ai_dj_provider: str = "device"
     ai_dj_language: str = "english"
     ai_dj_style: str = "sarcastic"
-    ai_dj_gender: str = "male"
+    ai_dj_gender: str = "female"
     ai_dj_phases: str = "both"
 
 
@@ -29,6 +29,8 @@ class AiDjProviderCapability(BaseModel):
     label: str
     available: bool = False
     languages: list[str] = Field(default_factory=list)
+    genders: list[str] = Field(default_factory=list)
+    quota_blocked: bool = False
 
 
 class AiDjCapabilities(BaseModel):

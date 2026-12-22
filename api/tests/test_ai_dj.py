@@ -581,10 +581,14 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     assert list(providers) == ["device", "gemini", "cloudflare"]
     assert providers["device"]["available"] is True
     assert providers["device"]["languages"] == ["taglish", "english"]
+    assert providers["device"]["genders"] == ["female"]
+    assert providers["device"]["quota_blocked"] is False
     assert providers["gemini"]["available"] is True
     assert providers["gemini"]["languages"] == ["taglish", "english"]
+    assert providers["gemini"]["genders"] == ["female", "male"]
     assert providers["cloudflare"]["available"] is False
     assert providers["cloudflare"]["languages"] == ["english"]
+    assert providers["cloudflare"]["genders"] == ["female", "male"]
     assert capabilities["languages"] == ["taglish", "english"]
     assert capabilities["styles"] == ["sarcastic", "hype", "chill", "roast"]
     assert capabilities["genders"] == ["female", "male"]
@@ -595,7 +599,7 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     assert settings["ai_dj_provider"] == "device"
     assert settings["ai_dj_language"] == "english"
     assert settings["ai_dj_style"] == "sarcastic"
-    assert settings["ai_dj_gender"] == "male"
+    assert settings["ai_dj_gender"] == "female"
     assert settings["ai_dj_phases"] == "both"
 
     invalid_commands = (
@@ -607,6 +611,7 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
         {"command": "set_ai_dj_style"},
         {"command": "set_ai_dj_gender", "ai_dj_gender": "robot"},
         {"command": "set_ai_dj_gender"},
+        {"command": "set_ai_dj_gender", "ai_dj_gender": "male"},
         {"command": "set_ai_dj_phases"},
         {"command": "set_ai_dj_phases", "ai_dj_phases": "sometimes"},
     )
@@ -628,9 +633,17 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     )
     assert response.json()["settings"]["ai_dj_style"] == "roast"
     response = _host_command(
+        client, code, pin, {"command": "set_ai_dj_gender", "ai_dj_gender": "male"}
+    )
+    assert response.json()["settings"]["ai_dj_gender"] == "male"
+    response = _host_command(
         client, code, pin, {"command": "set_ai_dj_gender", "ai_dj_gender": "female"}
     )
     assert response.json()["settings"]["ai_dj_gender"] == "female"
+    response = _host_command(
+        client, code, pin, {"command": "set_ai_dj_gender", "ai_dj_gender": "male"}
+    )
+    assert response.json()["settings"]["ai_dj_gender"] == "male"
     response = _host_command(
         client, code, pin, {"command": "set_ai_dj_phases", "ai_dj_phases": "countdown"}
     )
@@ -650,11 +663,18 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     assert response.status_code == 200
     assert response.json()["settings"]["ai_dj_provider"] == "device"
     assert response.json()["settings"]["ai_dj_language"] == "taglish"
+    assert response.json()["settings"]["ai_dj_gender"] == "female"
     assert (
         _host_command(
             client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "taglish"}
         ).status_code
         == 200
+    )
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_gender", "ai_dj_gender": "male"}
+        ).status_code
+        == 400
     )
 
 
@@ -678,12 +698,14 @@ def test_ai_dj_device_provider_is_immediate_and_cloud_free(tmp_path, monkeypatch
             for provider in host["ai_dj_capabilities"]["providers"]
         }
         assert providers["device"]["available"] is True
+        assert providers["device"]["genders"] == ["female"]
         assert providers["device"]["languages"] == ["taglish", "english"]
         assert providers["gemini"]["available"] is False
         assert providers["cloudflare"]["available"] is False
         settings = host["room"]["settings"]
         assert settings["ai_dj_provider"] == "device"
         assert settings["ai_dj_language"] == "english"
+        assert settings["ai_dj_gender"] == "female"
 
         _set_ai_dj(client, code, pin, True)
         result = _add_song(client, code, guest_token)
@@ -744,11 +766,35 @@ def test_ai_dj_quota_error_blocks_provider_and_falls_back():
     assert provider_id == "gemini" and synth is gemini
     assert service.resolve_synthesizer("cloudflare", "english") == (None, None)
     capabilities = {
-        provider.id: provider.available
+        provider.id: provider
         for provider in service.capabilities().providers
     }
-    assert capabilities["cloudflare"] is False
-    assert capabilities["device"] is False
+    assert capabilities["cloudflare"].available is False
+    assert capabilities["cloudflare"].quota_blocked is True
+    assert capabilities["gemini"].available is True
+    assert capabilities["gemini"].quota_blocked is False
+    assert capabilities["device"].available is False
+
+
+def test_ai_dj_quota_state_exposed_in_host_capabilities(ai_dj_env):
+    client, _synth, app = ai_dj_env
+    code, pin, _tv_token, _guest_token = _setup_room(client)
+    app.state.ai_dj._note_provider_error(
+        "gemini", CloudflareTtsError("quota exceeded", status_code=429)
+    )
+    host = client.get(
+        f"/api/rooms/{code}/host/state", headers={"X-Host-Pin": pin}
+    ).json()
+    providers = {
+        provider["id"]: provider
+        for provider in host["ai_dj_capabilities"]["providers"]
+    }
+    assert providers["gemini"]["available"] is False
+    assert providers["gemini"]["quota_blocked"] is True
+    assert providers["device"]["available"] is True
+    assert providers["device"]["quota_blocked"] is False
+    assert host["ai_dj_available"] is True
+    assert providers["device"]["genders"] == ["female"]
 
 
 def test_ai_dj_phase_modes_device_announcements(ai_dj_env):
@@ -891,7 +937,7 @@ def test_ai_dj_cloudflare_routing_language_rules_and_mp3(tmp_path):
         settings = host["room"]["settings"]
         assert settings["ai_dj_provider"] == "device"
         assert settings["ai_dj_language"] == "english"
-        assert settings["ai_dj_gender"] == "male"
+        assert settings["ai_dj_gender"] == "female"
         assert (
             _host_command(
                 client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "auto"}
@@ -901,7 +947,7 @@ def test_ai_dj_cloudflare_routing_language_rules_and_mp3(tmp_path):
         _set_ai_dj(client, code, pin, True)
         result = _add_song(client, code, guest_token)
 
-        # Auto + English + male -> Cloudflare MP3.
+        # Auto + English + female -> Cloudflare MP3.
         first = _wait_for(
             lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
         )
@@ -913,7 +959,7 @@ def test_ai_dj_cloudflare_routing_language_rules_and_mp3(tmp_path):
         assert len(intro_cloudflare) == 1
         assert intro_cloudflare[0]["language"] == "english"
         assert intro_cloudflare[0]["style"] == "sarcastic"
-        assert intro_cloudflare[0]["gender"] == "male"
+        assert intro_cloudflare[0]["gender"] == "female"
         assert first["text"] == intro_cloudflare[0]["text"]
         assert "Alice" in first["text"]
         assert gemini.calls == []
@@ -939,6 +985,15 @@ def test_ai_dj_cloudflare_routing_language_rules_and_mp3(tmp_path):
                 code,
                 pin,
                 {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"},
+            ).status_code
+            == 200
+        )
+        assert (
+            _host_command(
+                client,
+                code,
+                pin,
+                {"command": "set_ai_dj_gender", "ai_dj_gender": "male"},
             ).status_code
             == 200
         )
@@ -1158,7 +1213,7 @@ def test_ai_dj_score_preassigned_hidden_and_prewarmed(tmp_path):
             synth_obj,
             "english",
             "sarcastic",
-            "male",
+            "female",
         )
         _wait_for(lambda: app.state.ai_dj.get_clip(score_clip_id) is not None)
         assert any(

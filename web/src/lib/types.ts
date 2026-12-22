@@ -19,6 +19,8 @@ export interface AiDjProviderCapability {
 	label: string;
 	available: boolean;
 	languages: string[];
+	genders: string[];
+	quota_blocked?: boolean;
 }
 
 export interface AiDjCapabilities {

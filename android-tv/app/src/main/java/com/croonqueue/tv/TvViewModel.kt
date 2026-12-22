@@ -79,7 +79,6 @@ private data class PendingDeviceSpeech(
     val clipId: String,
     val text: String,
     val style: String,
-    val gender: String,
     val language: String,
 )
 
@@ -1530,7 +1529,6 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             clipId = clipId,
             text = text,
             style = room.settings.ai_dj_style,
-            gender = room.settings.ai_dj_gender,
             language = room.settings.ai_dj_language,
         )
         val tts = deviceTts ?: createDeviceTts()
@@ -1618,15 +1616,14 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun speakDeviceNow(tts: TextToSpeech, pending: PendingDeviceSpeech) {
         if (_ui.value.room?.muted == true) return
-        applyDeviceLanguage(tts, pending.language, pending.gender)
+        applyDeviceLanguage(tts, pending.language)
         val stylePitch = when (pending.style) {
             "hype" -> 1.14f
             "chill" -> 0.94f
             "roast" -> 0.92f
             else -> 1.0f
         }
-        val basePitch = if (pending.gender == "male") 0.85f else 1.1f
-        val pitch = (basePitch * stylePitch).coerceIn(0.6f, 1.5f)
+        val pitch = (1.1f * stylePitch).coerceIn(0.6f, 1.5f)
         val rate = when (pending.style) {
             "hype" -> 1.16f
             "chill" -> 0.92f
@@ -1650,7 +1647,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         sendDjState(pending.clipId, "started")
     }
 
-    private fun applyDeviceLanguage(tts: TextToSpeech, language: String, gender: String) {
+    private fun applyDeviceLanguage(tts: TextToSpeech, language: String) {
         val preferred = if (language == "taglish") {
             Locale.forLanguageTag("fil-PH")
         } else {
@@ -1668,7 +1665,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             TextToSpeech.LANG_NOT_SUPPORTED
         }
         if (result >= TextToSpeech.LANG_AVAILABLE) {
-            val voice = selectDeviceVoice(tts, language, gender)
+            val voice = selectDeviceVoice(tts, language)
             Log.i(
                 TAG,
                 "Device TTS language ${chosen.toLanguageTag()} for requested=$language" +
@@ -1680,7 +1677,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             tts.setLanguage(Locale.US)
         } catch (_: Exception) {
         }
-        val fallbackVoice = selectDeviceVoice(tts, "english", gender)
+        val fallbackVoice = selectDeviceVoice(tts, "english")
         Log.w(
             TAG,
             "Device TTS voice unavailable for $language (${chosen.toLanguageTag()}); using en-US" +
@@ -1689,37 +1686,23 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Android's Voice class has no gender field. For English, pick a local
-     * installed Google TTS voice whose variant is known to match the requested
-     * gender, falling back to the engine default. Tagalog uses the default
-     * fil-PH voice because its variants are not gender-labelled.
+     * Android's Voice class has no gender field. Device Voice is female-only:
+     * for English, prefer a local installed Google TTS female voice variant,
+     * falling back to the engine default. Tagalog keeps the default fil-PH voice.
      */
-    private fun selectDeviceVoice(
-        tts: TextToSpeech,
-        language: String,
-        gender: String,
-    ): String? {
+    private fun selectDeviceVoice(tts: TextToSpeech, language: String): String? {
         if (language == "taglish") return null
         val voices = runCatching { tts.voices?.toList() }.getOrNull() ?: return null
         val candidates = voices.filter { voice ->
             voice.locale.toLanguageTag().equals("en-US", ignoreCase = true) &&
                 !voice.isNetworkConnectionRequired
         }
-        val preferredNames = if (gender == "male") {
-            listOf(
-                "en-us-x-iob-local",
-                "en-us-x-iom-local",
-                "en-us-x-iol-local",
-                "en-us-x-tpd-local",
-            )
-        } else {
-            listOf(
-                "en-us-x-tpf-local",
-                "en-us-x-sfg-local",
-                "en-us-x-tpc-local",
-                "en-us-x-iog-local",
-            )
-        }
+        val preferredNames = listOf(
+            "en-us-x-tpf-local",
+            "en-us-x-sfg-local",
+            "en-us-x-tpc-local",
+            "en-us-x-iog-local",
+        )
         val chosen = preferredNames.firstNotNullOfOrNull { name ->
             candidates.firstOrNull { it.name.equals(name, ignoreCase = true) }
         } ?: return null

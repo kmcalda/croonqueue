@@ -55,7 +55,7 @@
 	const aiDjProvider = $derived(activeDetail?.room.settings.ai_dj_provider ?? 'device');
 	const aiDjLanguage = $derived(activeDetail?.room.settings.ai_dj_language ?? 'english');
 	const aiDjStyle = $derived(activeDetail?.room.settings.ai_dj_style ?? 'sarcastic');
-	const aiDjGender = $derived(activeDetail?.room.settings.ai_dj_gender ?? 'male');
+	const aiDjGender = $derived(activeDetail?.room.settings.ai_dj_gender ?? 'female');
 	const aiDjPhases = $derived(activeDetail?.room.settings.ai_dj_phases ?? 'both');
 	const aiDjLanguageLabels: Record<string, string> = {
 		taglish: 'Tagalog / Taglish',
@@ -89,6 +89,29 @@
 		return selected
 			? caps.languages.filter((language) => selected.languages.includes(language))
 			: [];
+	});
+	const aiDjGenderOptions = $derived.by(() => {
+		const caps = aiDjCapabilities;
+		if (!caps) return [];
+		if (aiDjProvider === 'auto') {
+			const supported = new Set<string>();
+			for (const provider of caps.providers) {
+				if (provider.available) {
+					for (const gender of provider.genders ?? []) supported.add(gender);
+				}
+			}
+			return caps.genders.filter((gender) => supported.has(gender));
+		}
+		const selected = caps.providers.find((provider) => provider.id === aiDjProvider);
+		return selected
+			? caps.genders.filter((gender) => (selected.genders ?? caps.genders).includes(gender))
+			: [];
+	});
+	const quotaBlockedProvider = $derived.by(() => {
+		const caps = aiDjCapabilities;
+		if (!caps) return null;
+		const selected = caps.providers.find((provider) => provider.id === aiDjProvider);
+		return selected?.quota_blocked ? selected : null;
 	});
 	const roomProgressPercent = $derived(
 		activeDetail && activeDetail.room.playback_duration_ms > 0
@@ -358,7 +381,7 @@
 	async function onAiDjGenderChange(event: Event) {
 		const select = event.currentTarget as HTMLSelectElement;
 		await runCommand({ command: 'set_ai_dj_gender', ai_dj_gender: select.value });
-		select.value = activeDetail?.room.settings.ai_dj_gender ?? 'male';
+		select.value = activeDetail?.room.settings.ai_dj_gender ?? 'female';
 	}
 
 	async function onAiDjPhasesChange(event: Event) {
@@ -993,6 +1016,11 @@
 								disabled={busy || activeDetail.ai_dj_available === false}
 							></button>
 						</div>
+						{#if quotaBlockedProvider}
+							<div class="ai-dj-notice" role="status">
+								{quotaBlockedProvider.label} quota reached — switch Provider to Device Voice.
+							</div>
+						{/if}
 						{#if aiDjCapabilities && activeDetail.ai_dj_available !== false && activeDetail.room.settings.ai_dj_enabled}
 							<div class="ai-dj-options">
 								<div class="ai-dj-option">
@@ -1007,7 +1035,11 @@
 										<option value="auto">Auto</option>
 										{#each aiDjCapabilities.providers as provider (provider.id)}
 											<option value={provider.id} disabled={!provider.available}>
-												{provider.label}{provider.available ? '' : ' (not configured)'}
+												{provider.label}{provider.available
+													? ''
+													: provider.quota_blocked
+														? ' (quota reached)'
+														: ' (not configured)'}
 											</option>
 										{/each}
 									</select>
@@ -1061,9 +1093,9 @@
 										class="input ai-dj-select"
 										value={aiDjGender}
 										onchange={onAiDjGenderChange}
-										disabled={busy}
+										disabled={busy || aiDjGenderOptions.length === 0}
 									>
-										{#each aiDjCapabilities.genders as gender (gender)}
+										{#each aiDjGenderOptions as gender (gender)}
 											<option value={gender}>{aiDjGenderLabels[gender] ?? gender}</option>
 										{/each}
 									</select>

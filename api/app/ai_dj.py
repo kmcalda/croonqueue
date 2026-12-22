@@ -48,6 +48,11 @@ PROVIDER_LANGUAGES = {
     "gemini": ("taglish", "english"),
     "cloudflare": ("english",),
 }
+PROVIDER_GENDERS = {
+    "device": ("female",),
+    "gemini": ("female", "male"),
+    "cloudflare": ("female", "male"),
+}
 LANGUAGES = ("taglish", "english")
 STYLES = ("sarcastic", "hype", "chill", "roast")
 GENDERS = ("female", "male")
@@ -880,6 +885,9 @@ class AiDjService:
             return self.device_enabled
         return provider in self.synthesizers and not self._provider_blocked(provider)
 
+    def provider_quota_blocked(self, provider: str) -> bool:
+        return provider in PROVIDERS and self._provider_blocked(provider)
+
     def capabilities(self) -> AiDjCapabilities:
         return AiDjCapabilities(
             providers=[
@@ -888,6 +896,8 @@ class AiDjService:
                     label=PROVIDER_LABELS[provider],
                     available=self.provider_available(provider),
                     languages=list(PROVIDER_LANGUAGES[provider]),
+                    genders=list(PROVIDER_GENDERS[provider]),
+                    quota_blocked=self.provider_quota_blocked(provider),
                 )
                 for provider in ALL_PROVIDERS
             ],

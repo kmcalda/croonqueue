@@ -81,7 +81,7 @@
 	const aiDjProvider = $derived(room?.settings.ai_dj_provider ?? 'device');
 	const aiDjLanguage = $derived(room?.settings.ai_dj_language ?? 'english');
 	const aiDjStyle = $derived(room?.settings.ai_dj_style ?? 'sarcastic');
-	const aiDjGender = $derived(room?.settings.ai_dj_gender ?? 'male');
+	const aiDjGender = $derived(room?.settings.ai_dj_gender ?? 'female');
 	const aiDjPhases = $derived(room?.settings.ai_dj_phases ?? 'both');
 	const aiDjLanguageLabels: Record<string, string> = {
 		taglish: 'Tagalog / Taglish',
@@ -118,6 +118,29 @@
 		return selected
 			? caps.languages.filter((language) => selected.languages.includes(language))
 			: [];
+	});
+	const aiDjGenderOptions = $derived.by(() => {
+		const caps = aiDjCapabilities;
+		if (!caps) return [];
+		if (aiDjProvider === 'auto') {
+			const supported = new Set<string>();
+			for (const provider of caps.providers) {
+				if (provider.available) {
+					for (const gender of provider.genders ?? []) supported.add(gender);
+				}
+			}
+			return caps.genders.filter((gender) => supported.has(gender));
+		}
+		const selected = caps.providers.find((provider) => provider.id === aiDjProvider);
+		return selected
+			? caps.genders.filter((gender) => (selected.genders ?? caps.genders).includes(gender))
+			: [];
+	});
+	const quotaBlockedProvider = $derived.by(() => {
+		const caps = aiDjCapabilities;
+		if (!caps) return null;
+		const selected = caps.providers.find((provider) => provider.id === aiDjProvider);
+		return selected?.quota_blocked ? selected : null;
 	});
 
 	const isCountdown = $derived(
@@ -198,7 +221,25 @@
 	}
 
 	onMount(() => {
+		let refreshingCapabilities = false;
+		const refreshId = window.setInterval(async () => {
+			if (!authed || !pin || refreshingCapabilities) return;
+			const currentCode = code;
+			const currentPin = pin;
+			refreshingCapabilities = true;
+			try {
+				const state = await api.getHostState(currentCode, currentPin);
+				if (currentCode !== code || currentPin !== pin) return;
+				aiDjAvailable = state.ai_dj_available === true;
+				aiDjCapabilities = state.ai_dj_capabilities ?? null;
+			} catch {
+				// Ignore transient refresh failures; the socket keeps room state live.
+			} finally {
+				refreshingCapabilities = false;
+			}
+		}, 3000);
 		return () => {
+			window.clearInterval(refreshId);
 			if (toastTimer) clearTimeout(toastTimer);
 		};
 	});
@@ -437,7 +478,7 @@
 	async function onAiDjGenderChange(event: Event) {
 		const select = event.currentTarget as HTMLSelectElement;
 		await runCommand({ command: 'set_ai_dj_gender', ai_dj_gender: select.value });
-		select.value = room?.settings.ai_dj_gender ?? 'male';
+		select.value = room?.settings.ai_dj_gender ?? 'female';
 	}
 
 	async function onAiDjPhasesChange(event: Event) {
@@ -1101,6 +1142,11 @@
 								disabled={busy || !aiDjAvailable}
 							></button>
 						</div>
+						{#if quotaBlockedProvider}
+							<div class="ai-dj-notice" role="status">
+								{quotaBlockedProvider.label} quota reached — switch Provider to Device Voice.
+							</div>
+						{/if}
 						{#if aiDjCapabilities && aiDjAvailable && room?.settings.ai_dj_enabled}
 							<div class="ai-dj-options">
 								<div class="ai-dj-option">
@@ -1115,7 +1161,11 @@
 										<option value="auto">Auto</option>
 										{#each aiDjCapabilities.providers as provider (provider.id)}
 											<option value={provider.id} disabled={!provider.available}>
-												{provider.label}{provider.available ? '' : ' (not configured)'}
+												{provider.label}{provider.available
+													? ''
+													: provider.quota_blocked
+														? ' (quota reached)'
+														: ' (not configured)'}
 											</option>
 										{/each}
 									</select>
@@ -1169,9 +1219,9 @@
 										class="input ai-dj-select"
 										value={aiDjGender}
 										onchange={onAiDjGenderChange}
-										disabled={busy}
+										disabled={busy || aiDjGenderOptions.length === 0}
 									>
-										{#each aiDjCapabilities.genders as gender (gender)}
+										{#each aiDjGenderOptions as gender (gender)}
 											<option value={gender}>{aiDjGenderLabels[gender] ?? gender}</option>
 										{/each}
 									</select>

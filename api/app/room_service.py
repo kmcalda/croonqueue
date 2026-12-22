@@ -16,6 +16,7 @@ from .ai_dj import (
     GENDERS,
     LANGUAGES,
     PHASE_MODES,
+    PROVIDER_GENDERS,
     PROVIDER_LANGUAGES,
     STYLES,
 )
@@ -1188,6 +1189,11 @@ class RoomService:
             room.settings.ai_dj_provider = value
             if value == "cloudflare" and room.settings.ai_dj_language != "english":
                 room.settings.ai_dj_language = "english"
+            if (
+                value in PROVIDER_GENDERS
+                and room.settings.ai_dj_gender not in PROVIDER_GENDERS[value]
+            ):
+                room.settings.ai_dj_gender = PROVIDER_GENDERS[value][0]
             self._clear_dj(room)
             room.dirty = True
         elif name == "set_ai_dj_language":
@@ -1216,6 +1222,11 @@ class RoomService:
             value = (command.ai_dj_gender or "").strip().lower()
             if value not in GENDERS:
                 raise RoomError("Unknown AI DJ gender", 400)
+            provider = room.settings.ai_dj_provider
+            if provider in PROVIDER_GENDERS and value not in PROVIDER_GENDERS[provider]:
+                raise RoomError(
+                    "Selected AI DJ provider does not support this DJ voice", 400
+                )
             room.settings.ai_dj_gender = value
             self._clear_dj(room)
             room.dirty = True
