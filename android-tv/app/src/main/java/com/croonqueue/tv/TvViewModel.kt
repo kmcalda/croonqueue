@@ -1618,7 +1618,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun speakDeviceNow(tts: TextToSpeech, pending: PendingDeviceSpeech) {
         if (_ui.value.room?.muted == true) return
-        applyDeviceLanguage(tts, pending.language)
+        applyDeviceLanguage(tts, pending.language, pending.gender)
         val stylePitch = when (pending.style) {
             "hype" -> 1.14f
             "chill" -> 0.94f
@@ -1650,7 +1650,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         sendDjState(pending.clipId, "started")
     }
 
-    private fun applyDeviceLanguage(tts: TextToSpeech, language: String) {
+    private fun applyDeviceLanguage(tts: TextToSpeech, language: String, gender: String) {
         val preferred = if (language == "taglish") {
             Locale.forLanguageTag("fil-PH")
         } else {
@@ -1668,9 +1668,11 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             TextToSpeech.LANG_NOT_SUPPORTED
         }
         if (result >= TextToSpeech.LANG_AVAILABLE) {
+            val voice = selectDeviceVoice(tts, language, gender)
             Log.i(
                 TAG,
-                "Device TTS language ${chosen.toLanguageTag()} for requested=$language",
+                "Device TTS language ${chosen.toLanguageTag()} for requested=$language" +
+                    (voice?.let { " voice=$it" } ?: ""),
             )
             return
         }
@@ -1678,10 +1680,54 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             tts.setLanguage(Locale.US)
         } catch (_: Exception) {
         }
+        val fallbackVoice = selectDeviceVoice(tts, "english", gender)
         Log.w(
             TAG,
-            "Device TTS voice unavailable for $language (${chosen.toLanguageTag()}); using en-US",
+            "Device TTS voice unavailable for $language (${chosen.toLanguageTag()}); using en-US" +
+                (fallbackVoice?.let { " voice=$it" } ?: ""),
         )
+    }
+
+    /**
+     * Android's Voice class has no gender field. For English, pick a local
+     * installed Google TTS voice whose variant is known to match the requested
+     * gender, falling back to the engine default. Tagalog uses the default
+     * fil-PH voice because its variants are not gender-labelled.
+     */
+    private fun selectDeviceVoice(
+        tts: TextToSpeech,
+        language: String,
+        gender: String,
+    ): String? {
+        if (language == "taglish") return null
+        val voices = runCatching { tts.voices?.toList() }.getOrNull() ?: return null
+        val candidates = voices.filter { voice ->
+            voice.locale.toLanguageTag().equals("en-US", ignoreCase = true) &&
+                !voice.isNetworkConnectionRequired
+        }
+        val preferredNames = if (gender == "male") {
+            listOf(
+                "en-us-x-iob-local",
+                "en-us-x-iom-local",
+                "en-us-x-iol-local",
+                "en-us-x-tpd-local",
+            )
+        } else {
+            listOf(
+                "en-us-x-tpf-local",
+                "en-us-x-sfg-local",
+                "en-us-x-tpc-local",
+                "en-us-x-iog-local",
+            )
+        }
+        val chosen = preferredNames.firstNotNullOfOrNull { name ->
+            candidates.firstOrNull { it.name.equals(name, ignoreCase = true) }
+        } ?: return null
+        return try {
+            if (tts.setVoice(chosen) == TextToSpeech.SUCCESS) chosen.name else null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun finishDeviceSpeech(utteranceId: String?) {

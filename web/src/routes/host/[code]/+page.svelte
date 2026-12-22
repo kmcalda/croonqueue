@@ -82,6 +82,7 @@
 	const aiDjLanguage = $derived(room?.settings.ai_dj_language ?? 'english');
 	const aiDjStyle = $derived(room?.settings.ai_dj_style ?? 'sarcastic');
 	const aiDjGender = $derived(room?.settings.ai_dj_gender ?? 'male');
+	const aiDjPhases = $derived(room?.settings.ai_dj_phases ?? 'both');
 	const aiDjLanguageLabels: Record<string, string> = {
 		taglish: 'Tagalog / Taglish',
 		english: 'English'
@@ -95,6 +96,11 @@
 	const aiDjGenderLabels: Record<string, string> = {
 		female: 'Female',
 		male: 'Male'
+	};
+	const aiDjPhaseLabels: Record<string, string> = {
+		both: 'Countdown + Score',
+		countdown: 'Countdown only',
+		score: 'Score only'
 	};
 	const aiDjLanguageOptions = $derived.by(() => {
 		const caps = aiDjCapabilities;
@@ -432,6 +438,12 @@
 		const select = event.currentTarget as HTMLSelectElement;
 		await runCommand({ command: 'set_ai_dj_gender', ai_dj_gender: select.value });
 		select.value = room?.settings.ai_dj_gender ?? 'male';
+	}
+
+	async function onAiDjPhasesChange(event: Event) {
+		const select = event.currentTarget as HTMLSelectElement;
+		await runCommand({ command: 'set_ai_dj_phases', ai_dj_phases: select.value });
+		select.value = room?.settings.ai_dj_phases ?? 'both';
 	}
 
 	async function toggleMute() {
@@ -1119,6 +1131,20 @@
 									>
 										{#each aiDjLanguageOptions as language (language)}
 											<option value={language}>{aiDjLanguageLabels[language] ?? language}</option>
+										{/each}
+									</select>
+								</div>
+								<div class="ai-dj-option">
+									<label class="strong tiny" for="host-ai-dj-phases">DJ speaks on</label>
+									<select
+										id="host-ai-dj-phases"
+										class="input ai-dj-select"
+										value={aiDjPhases}
+										onchange={onAiDjPhasesChange}
+										disabled={busy}
+									>
+										{#each aiDjCapabilities.phases as phase (phase)}
+											<option value={phase}>{aiDjPhaseLabels[phase] ?? phase}</option>
 										{/each}
 									</select>
 								</div>

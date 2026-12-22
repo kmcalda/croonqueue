@@ -56,6 +56,7 @@
 	const aiDjLanguage = $derived(activeDetail?.room.settings.ai_dj_language ?? 'english');
 	const aiDjStyle = $derived(activeDetail?.room.settings.ai_dj_style ?? 'sarcastic');
 	const aiDjGender = $derived(activeDetail?.room.settings.ai_dj_gender ?? 'male');
+	const aiDjPhases = $derived(activeDetail?.room.settings.ai_dj_phases ?? 'both');
 	const aiDjLanguageLabels: Record<string, string> = {
 		taglish: 'Tagalog / Taglish',
 		english: 'English'
@@ -67,6 +68,11 @@
 		roast: 'Roast'
 	};
 	const aiDjGenderLabels: Record<string, string> = { female: 'Female', male: 'Male' };
+	const aiDjPhaseLabels: Record<string, string> = {
+		both: 'Countdown + Score',
+		countdown: 'Countdown only',
+		score: 'Score only'
+	};
 	const aiDjLanguageOptions = $derived.by(() => {
 		const caps = aiDjCapabilities;
 		if (!caps) return [];
@@ -355,6 +361,12 @@
 		select.value = activeDetail?.room.settings.ai_dj_gender ?? 'male';
 	}
 
+	async function onAiDjPhasesChange(event: Event) {
+		const select = event.currentTarget as HTMLSelectElement;
+		await runCommand({ command: 'set_ai_dj_phases', ai_dj_phases: select.value });
+		select.value = activeDetail?.room.settings.ai_dj_phases ?? 'both';
+	}
+
 	async function approveJoin(requestId: string, name: string) {
 		if (!selectedCode || busy) return;
 		busy = true;
@@ -486,6 +498,8 @@
 				return `AI DJ style: ${command.ai_dj_style ?? ''}`;
 			case 'set_ai_dj_gender':
 				return `AI DJ voice: ${command.ai_dj_gender ?? ''}`;
+			case 'set_ai_dj_phases':
+				return `AI DJ speaks on: ${command.ai_dj_phases ?? 'both'}`;
 			case 'clear_queue':
 				return 'Queue cleared';
 			default:
@@ -1009,6 +1023,20 @@
 									>
 										{#each aiDjLanguageOptions as language (language)}
 											<option value={language}>{aiDjLanguageLabels[language] ?? language}</option>
+										{/each}
+									</select>
+								</div>
+								<div class="ai-dj-option">
+									<label class="strong tiny" for="admin-ai-dj-phases">DJ speaks on</label>
+									<select
+										id="admin-ai-dj-phases"
+										class="input ai-dj-select"
+										value={aiDjPhases}
+										onchange={onAiDjPhasesChange}
+										disabled={busy}
+									>
+										{#each aiDjCapabilities.phases as phase (phase)}
+											<option value={phase}>{aiDjPhaseLabels[phase] ?? phase}</option>
 										{/each}
 									</select>
 								</div>

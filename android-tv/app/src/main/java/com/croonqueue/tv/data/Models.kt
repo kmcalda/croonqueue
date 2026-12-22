@@ -16,6 +16,7 @@ data class RoomSettings(
     val ai_dj_language: String = "english",
     val ai_dj_style: String = "sarcastic",
     val ai_dj_gender: String = "male",
+    val ai_dj_phases: String = "both",
 )
 
 @Serializable

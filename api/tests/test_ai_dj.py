@@ -588,6 +588,7 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     assert capabilities["languages"] == ["taglish", "english"]
     assert capabilities["styles"] == ["sarcastic", "hype", "chill", "roast"]
     assert capabilities["genders"] == ["female", "male"]
+    assert capabilities["phases"] == ["both", "countdown", "score"]
 
     settings = host["room"]["settings"]
     assert settings["ai_dj_enabled"] is False
@@ -595,6 +596,7 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     assert settings["ai_dj_language"] == "english"
     assert settings["ai_dj_style"] == "sarcastic"
     assert settings["ai_dj_gender"] == "male"
+    assert settings["ai_dj_phases"] == "both"
 
     invalid_commands = (
         {"command": "set_ai_dj_provider"},
@@ -605,6 +607,8 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
         {"command": "set_ai_dj_style"},
         {"command": "set_ai_dj_gender", "ai_dj_gender": "robot"},
         {"command": "set_ai_dj_gender"},
+        {"command": "set_ai_dj_phases"},
+        {"command": "set_ai_dj_phases", "ai_dj_phases": "sometimes"},
     )
     for payload in invalid_commands:
         response = _host_command(client, code, pin, payload)
@@ -627,6 +631,18 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
         client, code, pin, {"command": "set_ai_dj_gender", "ai_dj_gender": "female"}
     )
     assert response.json()["settings"]["ai_dj_gender"] == "female"
+    response = _host_command(
+        client, code, pin, {"command": "set_ai_dj_phases", "ai_dj_phases": "countdown"}
+    )
+    assert response.json()["settings"]["ai_dj_phases"] == "countdown"
+    response = _host_command(
+        client, code, pin, {"command": "set_ai_dj_phases", "ai_dj_phases": "score"}
+    )
+    assert response.json()["settings"]["ai_dj_phases"] == "score"
+    response = _host_command(
+        client, code, pin, {"command": "set_ai_dj_phases", "ai_dj_phases": "both"}
+    )
+    assert response.json()["settings"]["ai_dj_phases"] == "both"
 
     response = _host_command(
         client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "device"}
@@ -733,6 +749,102 @@ def test_ai_dj_quota_error_blocks_provider_and_falls_back():
     }
     assert capabilities["cloudflare"] is False
     assert capabilities["device"] is False
+
+
+def test_ai_dj_phase_modes_device_announcements(ai_dj_env):
+    client, _synth, app = ai_dj_env
+    code, pin, tv_token, guest_token = _setup_room(client)
+    _set_ai_dj(client, code, pin, True)
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_phases", "ai_dj_phases": "countdown"}
+        ).status_code
+        == 200
+    )
+    result = _add_song(client, code, guest_token)
+    intro = _wait_for(
+        lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
+    )
+    assert intro["phase"] == "INTRO"
+    assert intro["audio_format"] == "device"
+
+    assert (
+        _host_command(client, code, pin, {"command": "continue"}).status_code == 200
+    )
+    room = app.state.service.rooms[code]
+    app.state.service.on_player_ended(room, result["video_id"])
+    assert room.phase == "SCORE"
+    time.sleep(0.4)
+    assert _tv_state(client, code, tv_token)["room"]["dj_announcement"] is None
+
+    # Enabling score announcements while already in SCORE produces one.
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_phases", "ai_dj_phases": "score"}
+        ).status_code
+        == 200
+    )
+    score = _wait_for(
+        lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
+    )
+    assert score["phase"] == "SCORE"
+    assert score["audio_format"] == "device"
+
+
+def test_ai_dj_score_only_skips_countdown_announcement_and_prewarm(tmp_path):
+    synth = FakeSynthesizer()
+    app = create_app(
+        FakeSearchProvider(),
+        static_dir=tmp_path,
+        ai_dj_synthesizers={"gemini": synth},
+    )
+    with TestClient(app) as client:
+        code, pin, tv_token, guest_token = _setup_room(client)
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"}
+            ).status_code
+            == 200
+        )
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_phases", "ai_dj_phases": "score"}
+            ).status_code
+            == 200
+        )
+        _set_ai_dj(client, code, pin, True)
+        _add_song(client, code, guest_token)
+
+        # Add a second song so countdown prewarm would normally be eligible.
+        second_search = client.get(
+            f"/api/rooms/{code}/host/search?q=second&mode=karaoke",
+            headers={"X-Host-Pin": pin},
+        ).json()
+        assert (
+            client.post(
+                f"/api/rooms/{code}/host/queue",
+                json={"video_id": second_search["results"][0]["video_id"]},
+                headers={"X-Host-Pin": pin},
+            ).status_code
+            == 200
+        )
+
+        time.sleep(0.4)
+        assert _tv_state(client, code, tv_token)["room"]["dj_announcement"] is None
+        assert synth.calls == []
+
+        assert (
+            _host_command(client, code, pin, {"command": "continue"}).status_code == 200
+        )
+        room = app.state.service.rooms[code]
+        room.playback_position_ms = max(0, room.playback_duration_ms - 20_000)
+
+        score_call = _wait_for(
+            lambda: next((call for call in synth.calls if call["phase"] == "SCORE"), None)
+        )
+        assert score_call["phase"] == "SCORE"
+        assert all(call["phase"] != "NEXT" for call in synth.calls)
+        assert _tv_state(client, code, tv_token)["room"]["dj_announcement"] is None
 
 
 def test_ai_dj_auto_english_falls_back_to_gemini(ai_dj_env):

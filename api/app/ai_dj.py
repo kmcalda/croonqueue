@@ -51,6 +51,8 @@ PROVIDER_LANGUAGES = {
 LANGUAGES = ("taglish", "english")
 STYLES = ("sarcastic", "hype", "chill", "roast")
 GENDERS = ("female", "male")
+PHASE_MODES = ("both", "countdown", "score")
+COUNTDOWN_PHASES = frozenset({"INTRO", "NEXT"})
 
 GEMINI_VOICES = {
     "female": {
@@ -892,6 +894,7 @@ class AiDjService:
             languages=list(LANGUAGES),
             styles=list(STYLES),
             genders=list(GENDERS),
+            phases=list(PHASE_MODES),
         )
 
     def resolve_synthesizer(
@@ -980,6 +983,16 @@ class AiDjService:
         provider = settings.ai_dj_provider or DEVICE_PROVIDER
         return provider, language, style, gender
 
+    @staticmethod
+    def _phase_allowed(room: Any, phase: str | None = None) -> bool:
+        mode = getattr(room.settings, "ai_dj_phases", "both") or "both"
+        target = phase or room.phase
+        if mode == "countdown":
+            return target in COUNTDOWN_PHASES
+        if mode == "score":
+            return target == "SCORE"
+        return True
+
     def ensure_room(self, room: Any) -> None:
         if not self.available:
             return
@@ -998,6 +1011,7 @@ class AiDjService:
         eligible = (
             bool(room.settings.ai_dj_enabled)
             and room.phase in DJ_PHASES
+            and self._phase_allowed(room)
             and song is not None
             and provider_id is not None
             and (device_mode or synth is not None)
@@ -1068,7 +1082,7 @@ class AiDjService:
             return
         # Pre-synthesize the upcoming song's countdown clip near the end of the
         # current song so the NEXT countdown can play immediately.
-        if room.queue:
+        if self._phase_allowed(room, "NEXT") and room.queue:
             upcoming = room.queue[0]
             if upcoming is not room.now_playing:
                 next_text = build_announcement_text(
@@ -1089,7 +1103,7 @@ class AiDjService:
                     gender=gender,
                 )
         # Pre-synthesize the current song's score reaction near the end.
-        if room.planned_score is not None:
+        if self._phase_allowed(room, "SCORE") and room.planned_score is not None:
             score_text = build_announcement_text(
                 "SCORE",
                 song.title,

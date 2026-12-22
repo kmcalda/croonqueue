@@ -21,6 +21,7 @@ class RoomDjModelsTest {
         assertEquals("device", snapshot.settings.ai_dj_provider)
         assertEquals("english", snapshot.settings.ai_dj_language)
         assertEquals("male", snapshot.settings.ai_dj_gender)
+        assertEquals("both", snapshot.settings.ai_dj_phases)
         assertNull(snapshot.dj_announcement)
     }
 

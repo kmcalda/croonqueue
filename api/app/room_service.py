@@ -15,6 +15,7 @@ from .ai_dj import (
     DEVICE_PROVIDER,
     GENDERS,
     LANGUAGES,
+    PHASE_MODES,
     PROVIDER_LANGUAGES,
     STYLES,
 )
@@ -1216,6 +1217,13 @@ class RoomService:
             if value not in GENDERS:
                 raise RoomError("Unknown AI DJ gender", 400)
             room.settings.ai_dj_gender = value
+            self._clear_dj(room)
+            room.dirty = True
+        elif name == "set_ai_dj_phases":
+            value = (command.ai_dj_phases or "").strip().lower()
+            if value not in PHASE_MODES:
+                raise RoomError("Unknown AI DJ phases", 400)
+            room.settings.ai_dj_phases = value
             self._clear_dj(room)
             room.dirty = True
         elif name == "clear_guests":

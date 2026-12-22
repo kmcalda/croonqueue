@@ -11,6 +11,7 @@ export interface RoomSettings {
 	ai_dj_language?: string;
 	ai_dj_style?: string;
 	ai_dj_gender?: string;
+	ai_dj_phases?: string;
 }
 
 export interface AiDjProviderCapability {
@@ -25,6 +26,7 @@ export interface AiDjCapabilities {
 	languages: string[];
 	styles: string[];
 	genders: string[];
+	phases: string[];
 }
 
 export interface JoinRequestInfo {
@@ -229,6 +231,7 @@ export type HostCommandName =
 	| 'set_ai_dj_language'
 	| 'set_ai_dj_style'
 	| 'set_ai_dj_gender'
+	| 'set_ai_dj_phases'
 	| 'clear_guests'
 	| 'pause_countdown';
 
@@ -250,6 +253,7 @@ export interface HostCommand {
 	ai_dj_language?: string | null;
 	ai_dj_style?: string | null;
 	ai_dj_gender?: string | null;
+	ai_dj_phases?: string | null;
 }
 
 export interface AdminMe {

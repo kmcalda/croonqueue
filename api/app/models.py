@@ -14,6 +14,7 @@ class RoomSettings(BaseModel):
     ai_dj_language: str = "english"
     ai_dj_style: str = "sarcastic"
     ai_dj_gender: str = "male"
+    ai_dj_phases: str = "both"
 
 
 class DjAnnouncement(BaseModel):
@@ -35,6 +36,7 @@ class AiDjCapabilities(BaseModel):
     languages: list[str] = Field(default_factory=list)
     styles: list[str] = Field(default_factory=list)
     genders: list[str] = Field(default_factory=list)
+    phases: list[str] = Field(default_factory=list)
 
 
 class GuestInfo(BaseModel):
@@ -187,6 +189,7 @@ class HostCommand(BaseModel):
     ai_dj_language: str | None = None
     ai_dj_style: str | None = None
     ai_dj_gender: str | None = None
+    ai_dj_phases: str | None = None
 
 
 class HostState(BaseModel):
