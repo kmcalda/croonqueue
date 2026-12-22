@@ -1227,7 +1227,8 @@ private fun CountdownOverlay(
     val starting = held
     val paused = !held && room.countdown_paused
     val djHold = !held && djEnabled && djSpeaking
-    val clockPaused = paused || djHold
+    val djWaiting = !held && room.countdown_waiting_for_dj
+    val clockPaused = paused || djHold || djWaiting
     val counting = !held && (room.phase == "INTRO" || room.phase == "NEXT")
     val totalSeconds = room.countdown_total.coerceAtLeast(room.countdown_seconds).coerceAtLeast(1)
     val clock = remember(songKey) { CountdownClock(room.countdown_seconds.toFloat()) }
@@ -1240,13 +1241,26 @@ private fun CountdownOverlay(
 
     // Anchor/resync the local clock from server snapshots without driving
     // frame-by-frame animation from once-per-second snapshot arrivals.
-    LaunchedEffect(songKey, room.countdown_seconds, clockPaused, starting, room.phase) {
+    LaunchedEffect(
+        songKey,
+        room.countdown_seconds,
+        clockPaused,
+        room.countdown_waiting_for_dj,
+        starting,
+        room.phase,
+    ) {
         val nowNanos = withFrameNanos { it }
         when {
             starting -> {
                 clock.pause()
                 clock.seek(0f, nowNanos)
                 remaining.floatValue = 0f
+            }
+            djWaiting -> {
+                // Server is pre-holding the full countdown while the DJ speaks.
+                clock.seek(room.countdown_seconds.toFloat(), nowNanos)
+                remaining.floatValue = room.countdown_seconds.toFloat()
+                clock.pause()
             }
             clockPaused -> clock.pause()
             else -> {
@@ -1270,8 +1284,8 @@ private fun CountdownOverlay(
         }
     }
 
-    LaunchedEffect(seconds, paused, starting, songKey, djSpeaking) {
-        if (!starting && !paused && !djSpeaking && seconds in 1 until lastTickSeconds) {
+    LaunchedEffect(seconds, paused, starting, songKey, djSpeaking, djWaiting) {
+        if (!starting && !paused && !djSpeaking && !djWaiting && seconds in 1 until lastTickSeconds) {
             sounds.playCountdownTick()
         }
         lastTickSeconds = seconds

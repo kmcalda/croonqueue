@@ -77,6 +77,7 @@ data class RoomSnapshot(
     val countdown_seconds: Int = 0,
     val countdown_total: Int = 0,
     val countdown_paused: Boolean = false,
+    val countdown_waiting_for_dj: Boolean = false,
     val score: Int? = null,
     val score_stars: Int? = null,
     val playback_error: String? = null,

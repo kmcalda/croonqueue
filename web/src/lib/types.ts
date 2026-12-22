@@ -113,6 +113,7 @@ export interface RoomSnapshot {
 	countdown_seconds: number;
 	countdown_total: number;
 	countdown_paused: boolean;
+	countdown_waiting_for_dj?: boolean;
 	score: number | null;
 	score_stars: number | null;
 	playback_error: string | null;

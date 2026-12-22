@@ -49,6 +49,23 @@ class RoomDjModelsTest {
     }
 
     @Test
+    fun parsesCountdownWaitingForDj() {
+        val snapshot = json.decodeFromString<RoomSnapshot>(
+            """
+            {
+              "code": "ABC123",
+              "phase": "INTRO",
+              "countdown_seconds": 5,
+              "countdown_total": 5,
+              "countdown_waiting_for_dj": true
+            }
+            """.trimIndent(),
+        )
+        assertTrue(snapshot.countdown_waiting_for_dj)
+        assertEquals(5, snapshot.countdown_seconds)
+    }
+
+    @Test
     fun parsesDjAnnouncementAndEnabledSetting() {
         val snapshot = json.decodeFromString<RoomSnapshot>(
             """

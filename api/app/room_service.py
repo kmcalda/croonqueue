@@ -351,6 +351,7 @@ class RoomService:
             countdown_seconds=countdown,
             countdown_total=room.countdown_total,
             countdown_paused=room.countdown_paused,
+            countdown_waiting_for_dj=room.dj_waiting,
             score=room.score,
             score_stars=room.score_stars,
             playback_error=room.playback_error,

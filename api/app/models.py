@@ -110,6 +110,7 @@ class RoomSnapshot(BaseModel):
     countdown_seconds: int = 0
     countdown_total: int = 0
     countdown_paused: bool = False
+    countdown_waiting_for_dj: bool = False
     score: int | None = None
     score_stars: int | None = None
     playback_error: str | None = None

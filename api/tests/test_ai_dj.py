@@ -503,6 +503,7 @@ def test_dj_state_holds_and_resumes_countdown():
     assert room.phase == "INTRO"
     # The countdown is pre-held at its full value until the DJ speaks.
     assert room.dj_waiting is True
+    assert service.snapshot_for(room).countdown_waiting_for_dj is True
     assert room.countdown_deadline is None
     assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
     clock.advance(2.0)
@@ -515,6 +516,8 @@ def test_dj_state_holds_and_resumes_countdown():
     stale = service.on_tv_dj_state(room, "b" * 32, "started")
     assert stale is False
     assert service.on_tv_dj_state(room, "a" * 32, "started") is True
+    assert room.dj_waiting is False
+    assert service.snapshot_for(room).countdown_waiting_for_dj is False
     assert room.dj_waiting is False
     assert room.dj_holding is True
     assert room.countdown_deadline is None
