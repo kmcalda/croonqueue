@@ -59,6 +59,8 @@ JOIN_REQUEST_TTL_SECONDS = 300
 JOIN_DECISION_TTL_SECONDS = 120
 INTRO_SECONDS = 10
 NEXT_SECONDS = 5
+AI_DJ_INTRO_SECONDS = 5
+AI_DJ_NEXT_SECONDS = 3
 SCORE_SECONDS = 5
 DJ_HOLD_MAX_SECONDS = 10.0
 CURSOR_TTL_SECONDS = 600
@@ -905,6 +907,19 @@ class RoomService:
             return self._release_dj_hold(room, now, clip_id=clip_id)
         return False
 
+    @staticmethod
+    def _countdown_seconds(room: Room, phase: str) -> int:
+        if phase == "NEXT":
+            default_seconds = NEXT_SECONDS
+            ai_dj_seconds = AI_DJ_NEXT_SECONDS
+        else:
+            default_seconds = INTRO_SECONDS
+            ai_dj_seconds = AI_DJ_INTRO_SECONDS
+        countdown_dj = room.settings.ai_dj_phases in {"both", "countdown"}
+        if room.settings.ai_dj_enabled and countdown_dj:
+            return ai_dj_seconds
+        return default_seconds
+
     def _begin_song(self, room: Room, phase: str, now: float) -> None:
         if not room.queue:
             self._stop_to_idle(room)
@@ -921,7 +936,7 @@ class RoomService:
         room.notice = None
         room.score = None
         room.score_stars = None
-        countdown = NEXT_SECONDS if phase == "NEXT" else INTRO_SECONDS
+        countdown = self._countdown_seconds(room, phase)
         room.countdown_total = countdown
         room.countdown_remaining = float(countdown)
         room.countdown_deadline = now + countdown

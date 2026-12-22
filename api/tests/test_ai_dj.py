@@ -22,7 +22,14 @@ from app.ai_dj import (
 )
 from app.main import create_app
 from app.models import DjAnnouncement, HostCommand
-from app.room_service import DJ_HOLD_MAX_SECONDS, RoomService
+from app.room_service import (
+    AI_DJ_INTRO_SECONDS,
+    AI_DJ_NEXT_SECONDS,
+    DJ_HOLD_MAX_SECONDS,
+    INTRO_SECONDS,
+    NEXT_SECONDS,
+    RoomService,
+)
 from app.search import FakeSearchProvider
 
 
@@ -491,7 +498,7 @@ def test_dj_state_holds_and_resumes_countdown():
     clock.advance(2.0)
     service.tick()
     remaining_before = room.countdown_deadline - clock.now
-    assert remaining_before == pytest.approx(8.0)
+    assert remaining_before == pytest.approx(AI_DJ_INTRO_SECONDS - 2.0)
 
     room.dj_announcement = DjAnnouncement(id="a" * 32, phase="INTRO", text="hello")
     stale = service.on_tv_dj_state(room, "b" * 32, "started")
@@ -534,6 +541,49 @@ def test_dj_state_holds_and_resumes_countdown():
     service.tick()
     assert room.dj_holding is False
     assert room.countdown_deadline is not None
+
+
+def test_ai_dj_shortens_countdown_timers():
+    clock = _FakeClock()
+    service = RoomService(FakeSearchProvider(), clock=clock, rng=random.Random(11))
+    room = service.create_room()
+    service.handle_host_command(
+        room, HostCommand(command="set_ai_dj", ai_dj_enabled=True)
+    )
+    joined = service.join_guest(room, "Alice")
+    guest = service.require_guest(room, joined.token)
+    first_page = asyncio.run(service.guest_search(room, guest, "alpha", None))
+    second_page = asyncio.run(service.guest_search(room, guest, "beta", None))
+    service.add_song(room, guest, first_page.results[0].video_id)
+    service.add_song(room, guest, second_page.results[0].video_id)
+    assert room.phase == "INTRO"
+    assert room.countdown_total == AI_DJ_INTRO_SECONDS
+    assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
+
+    service.handle_host_command(room, HostCommand(command="continue"))
+    assert room.phase == "PLAYBACK"
+    service.on_player_ended(room, room.now_playing.video_id)
+    assert room.phase == "SCORE"
+    service.handle_host_command(room, HostCommand(command="continue"))
+    assert room.phase == "NEXT"
+    assert room.countdown_total == AI_DJ_NEXT_SECONDS
+    assert room.countdown_remaining == pytest.approx(AI_DJ_NEXT_SECONDS)
+
+    assert service._countdown_seconds(room, "INTRO") == AI_DJ_INTRO_SECONDS
+    assert service._countdown_seconds(room, "NEXT") == AI_DJ_NEXT_SECONDS
+
+    # Standard timers return when AI DJ is off or countdown voice is disabled.
+    disabled = service.create_room()
+    assert service._countdown_seconds(disabled, "INTRO") == INTRO_SECONDS
+    assert service._countdown_seconds(disabled, "NEXT") == NEXT_SECONDS
+    service.handle_host_command(
+        disabled, HostCommand(command="set_ai_dj", ai_dj_enabled=True)
+    )
+    service.handle_host_command(
+        disabled, HostCommand(command="set_ai_dj_phases", ai_dj_phases="score")
+    )
+    assert service._countdown_seconds(disabled, "INTRO") == INTRO_SECONDS
+    assert service._countdown_seconds(disabled, "NEXT") == NEXT_SECONDS
 
 
 def test_tv_websocket_dj_state_holds_timer(ai_dj_env):
