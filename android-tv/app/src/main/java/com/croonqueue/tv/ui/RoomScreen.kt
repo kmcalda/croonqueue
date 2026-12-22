@@ -1643,10 +1643,8 @@ private fun ScoreScreen(
         var showBadge by remember(scoreKey) { mutableStateOf(false) }
         val animatedScore = remember(scoreKey) { Animatable(0f) }
 
-        DisposableEffect(scoreKey, djEnabled) {
-            if (!djEnabled) {
-                sounds.playScore()
-            }
+        DisposableEffect(scoreKey) {
+            sounds.playScore(underDj = djEnabled)
             onDispose { sounds.stopScore() }
         }
 

@@ -48,7 +48,7 @@ GENDERS = ("female", "male")
 GEMINI_VOICES = {
     "female": {
         "sarcastic": "Kore",
-        "hype": "Leda",
+        "hype": "Laomedeia",
         "chill": "Sulafat",
         "roast": "Aoede",
     },
@@ -63,13 +63,13 @@ GEMINI_VOICES = {
 CLOUDFLARE_SPEAKERS = {
     "female": {
         "sarcastic": "asteria",
-        "hype": "amalthea",
+        "hype": "aurora",
         "chill": "athena",
         "roast": "andromeda",
     },
     "male": {
         "sarcastic": "apollo",
-        "hype": "aries",
+        "hype": "atlas",
         "chill": "arcas",
         "roast": "orion",
     },
@@ -77,7 +77,7 @@ CLOUDFLARE_SPEAKERS = {
 
 PERSONA_STYLES = {
     "sarcastic": "witty, sarcastic Pinoy videoke DJ and judge; playful barkada roast",
-    "hype": "high-energy, upbeat Pinoy videoke hype MC; supportive and celebratory",
+    "hype": "arena high-energy Pinoy videoke hype MC; stadium announcer energy, explosive and celebratory",
     "chill": "relaxed, friendly Pinoy videoke host; warm, smooth and easygoing",
     "roast": "cheeky, savage Pinoy videoke roast judge; playful clean jokes, confident",
 }
@@ -85,6 +85,10 @@ LANGUAGE_STYLES = {
     "taglish": "natural Tagalog or Taglish",
     "english": "natural English with a playful Filipino flavor",
 }
+HYPE_ARENA_DIRECTION = (
+    "arena stadium hype MC and concert announcer; booming projected voice, explosive excitement, "
+    "punchy clipped rhythm, rising intensity, crowd-hyping shouts like introducing a headliner"
+)
 
 _TITLE_NOISE_RE = re.compile(
     r"\s*[\(\[\{][^\)\]\}]*\b(official|lyric|lyrics|audio|video|hd|4k|remaster|mv|visualizer|karaoke|version|instrumental)\b[^\)\]\}]*[\)\]\}]",
@@ -105,14 +109,14 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
             "Si {name} na ang nasa linya para sa {title}. Moment mo na, huwag lang masyadong confident.",
         ),
         "hype": (
-            "Let's go! Si {name} ang susunod na kakanta ng {title}. Ipakita mo ang galing mo!",
-            "Mga ka-party, handa na ba kayo? Si {name} at ang {title}. Go go go!",
-            "Energize, mga ka-party! Si {name} ang susunod sa {title}. Todo-birit tayo!",
-            "Handa na ba ang lahat? Si {name} ang kakanta ng {title}. Go go go!",
+            "Let's go! Si {name} ang susunod na kakanta ng {title}! Ipakita mo ang galing mo!",
+            "Mga ka-party, handa na ba kayo?! Si {name} at ang {title}! Go go go!",
+            "Energize, mga ka-party! Si {name} ang susunod sa {title}! Todo-birit tayo!",
+            "Handa na ba ang lahat?! Si {name} ang kakanta ng {title}! Buong party, sigaw na!",
             "Palakpakan natin si {name} para sa {title}! Ipakita ang full energy!",
             "Next up, {name} with {title}! Buksan na ang dance floor at kumanta!",
-            "Nagbabalik ang party vibes! Si {name} at ang {title}. Let's make some noise!",
-            "All eyes on {name}! Susunod na ang {title}. Kantahan na natin!",
+            "Nagbabalik ang party vibes! Si {name} at ang {title}! Let's make some noise!",
+            "All eyes on {name}! Susunod na ang {title}! Kantahan na natin!",
         ),
         "chill": (
             "Relax lang, si {name} ang susunod sa {title}. Take your time, enjoy lang!",
@@ -150,11 +154,11 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
             "Alright everybody, give it up for {name} singing {title}! Let's go!",
             "Next on stage, {name} with {title}! Turn it up and show us what you've got!",
             "Put your hands together for {name} singing {title}! Let's make it loud!",
-            "Next up, {name} with {title}! Get ready to sing along and cheer them on!",
+            "Are you ready?! Next up, {name} with {title}! Get up and sing along!",
             "Here we go, everyone! {name} is about to light up the stage with {title}!",
             "Give it all you've got, {name}! {title} is next and the crowd is ready!",
             "It's showtime! {name} takes on {title}! Let's hear that energy!",
-            "Make some noise for {name} and {title}! This is going to be a good one!",
+            "Make some noise for {name} and {title}! Let's blow the roof off!",
         ),
         "chill": (
             "Next up is {name} with {title}. Take it easy and enjoy the vibe.",
@@ -206,25 +210,25 @@ SCORE_LINES: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
         },
         "hype": {
             "high": (
-                "Yes! {score} points! {name}, ang galing mo, tuloy-tuloy lang!",
+                "Yes! {score} points! {name}, ang galing mo! Tuloy-tuloy lang!",
                 "Woohoo! {score} points para kay {name}! Solid performance!",
-                "Grabe, {score} points! {name}, you nailed it! Buong party proud sa'yo!",
+                "Grabe, {score} points! {name}, you nailed it! Buong party, sigaw na!",
                 "Yes yes yes! {score} points, {name}! Ang bongga ng performance na 'yan!",
                 "{score} points! {name}, champion vibes talaga! Ipagpatuloy mo 'yan!",
             ),
             "mid": (
-                "Nice one, {name}! {score} points, palakasin pa natin sa susunod!",
-                "Good job, {name}! {score} points, malapit na sa perfect!",
-                "Great energy, {name}! {score} points, konting polish pa at perfect na!",
-                "Nice work, {name}! {score} points, papunta ka na sa top!",
-                "Solid effort, {name}! {score} points, keep that hype going!",
+                "Nice one, {name}! {score} points! Palakasin pa natin sa susunod!",
+                "Good job, {name}! {score} points! Malapit na sa perfect!",
+                "Great energy, {name}! {score} points! Konting polish pa at perfect na!",
+                "Nice work, {name}! {score} points! Papunta ka na sa top!",
+                "Solid effort, {name}! {score} points! Keep that hype going!",
             ),
             "low": (
-                "Okay lang 'yan, {name}! {score} points, basta masaya tayo!",
-                "Keep going, {name}! {score} points, next round mas mataas pa!",
-                "Don't worry, {name}! {score} points, basta't buhay ang party, tuloy lang!",
-                "Nice try, {name}! {score} points, next song mas sisigla pa tayo!",
-                "Okay lang, {name}! {score} points, mahalaga ang lakas ng loob at energy!",
+                "Okay lang 'yan, {name}! {score} points! Basta masaya tayo!",
+                "Keep going, {name}! {score} points! Next round, mas mataas pa!",
+                "Don't worry, {name}! {score} points! Basta't buhay ang party, tuloy lang!",
+                "Nice try, {name}! {score} points! Next song, mas sisigla pa tayo!",
+                "Okay lang, {name}! {score} points! Mahalaga ang lakas ng loob at energy!",
             ),
         },
         "chill": {
@@ -307,18 +311,18 @@ SCORE_LINES: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
                 "{score} points! {name}, you just owned that stage! Incredible!",
             ),
             "mid": (
-                "Great job, {name}! {score} points—keep that energy going!",
-                "Nice one, {name}! {score} points, you're getting better!",
-                "Awesome effort, {name}! {score} points, you're so close to the top!",
-                "Loving the energy, {name}! {score} points, keep it coming!",
-                "Strong performance, {name}! {score} points, one more push to perfect!",
+                "Great job, {name}! {score} points! Keep that energy going!",
+                "Nice one, {name}! {score} points! You're getting better!",
+                "Awesome effort, {name}! {score} points! You're so close to the top!",
+                "Loving the energy, {name}! {score} points! Keep it coming!",
+                "Strong performance, {name}! {score} points! One more push to perfect!",
             ),
             "low": (
-                "You've got this, {name}! {score} points, shake it off and go again!",
-                "Keep singing, {name}! {score} points, we love the courage!",
-                "Don't give up, {name}! {score} points, every round makes you better!",
-                "Way to go for trying, {name}! {score} points, the party loves you anyway!",
-                "Nice try, {name}! {score} points, next one is going to be even bigger!",
+                "You've got this, {name}! {score} points! Shake it off and go again!",
+                "Keep singing, {name}! {score} points! We love the courage!",
+                "Don't give up, {name}! {score} points! Every round makes you better!",
+                "Way to go for trying, {name}! {score} points! The party loves you anyway!",
+                "Nice try, {name}! {score} points! Next one is going to be even bigger!",
             ),
         },
         "chill": {
@@ -502,6 +506,11 @@ def _gemini_style(phase: str, language: str, style: str, gender: str) -> str:
         else "punchy next-singer introduction"
     )
     gender_part = "male host voice" if gender == "male" else "female host voice"
+    if style == "hype":
+        return (
+            f"{HYPE_ARENA_DIRECTION}; {gender_part}; {LANGUAGE_STYLES[language]}; "
+            f"{phase_part}, high-energy arena delivery, loud and expressive for TTS"
+        )
     return (
         f"{PERSONA_STYLES[style]}; {gender_part}; {LANGUAGE_STYLES[language]}; "
         f"{phase_part}, high-energy, easy to read out loud for TTS"

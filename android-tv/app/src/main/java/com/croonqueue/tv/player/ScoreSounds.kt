@@ -39,13 +39,17 @@ class ScoreSounds(context: Context) {
         soundPool.play(tickId, TICK_VOLUME, TICK_VOLUME, 1, 0, 1f)
     }
 
-    fun playScore() {
+    fun playScore(underDj: Boolean = false) {
         stopScore()
+        val scale = if (underDj) DJ_UNDER_VOLUME_SCALE else 1f
+        val applauseVolume = APPLAUSE_VOLUME * scale
+        val chimeVolume = CHIME_VOLUME * scale
         if (applauseId in loaded) {
-            applauseStream = soundPool.play(applauseId, APPLAUSE_VOLUME, APPLAUSE_VOLUME, 1, 0, 1f)
+            applauseStream =
+                soundPool.play(applauseId, applauseVolume, applauseVolume, 1, 0, 1f)
         }
         if (chimeId in loaded) {
-            chimeStream = soundPool.play(chimeId, CHIME_VOLUME, CHIME_VOLUME, 1, 0, 1f)
+            chimeStream = soundPool.play(chimeId, chimeVolume, chimeVolume, 1, 0, 1f)
         }
     }
 
@@ -69,5 +73,6 @@ class ScoreSounds(context: Context) {
         const val APPLAUSE_VOLUME = 0.62f
         const val CHIME_VOLUME = 0.32f
         const val TICK_VOLUME = 0.45f
+        const val DJ_UNDER_VOLUME_SCALE = 0.7f
     }
 }

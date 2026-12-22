@@ -1057,6 +1057,7 @@ def test_gemini_tts_voice_mapping_and_persona_metadata():
     assert first_voice == "Puck"
     assert first_part["text"] == "Hello"
     first_style = first_part["speechMetadata"]["style"]
+    assert "arena stadium hype MC" in first_style
     assert "high-energy" in first_style
     assert "natural English" in first_style
     assert "male host voice" in first_style
@@ -1074,6 +1075,7 @@ def test_gemini_tts_voice_mapping_and_persona_metadata():
     assert "score reaction" in second_style
 
     synth = GeminiTtsSynthesizer(api_key="test-key")
+    assert synth._voice_name("hype", "female") == "Laomedeia"
     assert synth.cache_identity(
         phase="INTRO", language="english", style="hype", gender="male"
     ) != synth.cache_identity(
@@ -1120,7 +1122,7 @@ def test_cloudflare_tts_provider_request_speakers_and_mp3():
     assert captured["auth"] == "Bearer cf-token"
     assert captured["json"] == {
         "text": "Hello everyone",
-        "speaker": "aries",
+        "speaker": "atlas",
         "encoding": "mp3",
     }
 
@@ -1130,6 +1132,12 @@ def test_cloudflare_tts_provider_request_speakers_and_mp3():
     )
     assert "orion:english:roast:male:SCORE" in synth.cache_identity(
         phase="SCORE", language="english", style="roast", gender="male"
+    )
+    assert "atlas:english:hype:male:INTRO" in synth.cache_identity(
+        phase="INTRO", language="english", style="hype", gender="male"
+    )
+    assert "aurora:english:hype:female:INTRO" in synth.cache_identity(
+        phase="INTRO", language="english", style="hype", gender="female"
     )
     assert synth.cache_identity(
         phase="INTRO", language="english", style="hype", gender="male"
