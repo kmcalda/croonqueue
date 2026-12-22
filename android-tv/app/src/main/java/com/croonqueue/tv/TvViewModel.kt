@@ -54,6 +54,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -153,8 +154,11 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         const val RESOLUTION_CACHE_TTL_MS = 5 * 60 * 1000L
         const val MAX_RESOLUTION_CACHE_ENTRIES = 6
-        const val PRELOAD_RELAY_DELAY_MS = 300L
-        const val PUBLIC_FALLBACK_DELAY_MS = 600L
+        // Give fast local resolution time to win before starting fallback
+        // network work; cancelled fallback probes can otherwise linger in the
+        // background and compete with stream preloading/playback.
+        const val PRELOAD_RELAY_DELAY_MS = 1200L
+        const val PUBLIC_FALLBACK_DELAY_MS = 1000L
         const val MAX_ACTIVITY_TOASTS = 3
         const val ACTIVITY_TOAST_MS = 4000L
     }
@@ -920,9 +924,8 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Resolve while racing local extraction against the relay and public
-     * fallback. Local gets only a short head start so blocked/slow local
-     * extraction doesn't delay stream startup; losers are cancelled on the
-     * first success. Video bytes are never fetched here—only stream metadata.
+     * fallback. Local gets a head start; fallbacks are cancelled as soon as a
+     * winner arrives. Video bytes are never fetched here—only stream metadata.
      */
     private suspend fun resolveWithRelayRace(videoId: String, maxHeight: Int): ResolvedMedia {
         cachedMedia(videoId)?.let { return it }
@@ -975,9 +978,10 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun resolvePublicFallbackMedia(videoId: String, maxHeight: Int): ResolvedMedia? =
+    private suspend fun resolvePublicFallbackMedia(videoId: String, maxHeight: Int): ResolvedMedia? =
         try {
-            publicFallback.resolve(videoId, maxHeight)?.also { media ->
+            val context = coroutineContext
+            publicFallback.resolve(videoId, maxHeight, cancelled = { !context.isActive })?.also { media ->
                 Log.i(
                     TAG,
                     "Public Invidious fallback resolved $videoId: mime=${media.videoMimeType} " +
@@ -1126,7 +1130,8 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun resolveFreshRetry(videoId: String, maxHeight: Int): ResolvedMedia {
         var lastError: Exception? = null
         try {
-            publicFallback.resolve(videoId, maxHeight)?.let { media ->
+            val context = coroutineContext
+            publicFallback.resolve(videoId, maxHeight, cancelled = { !context.isActive })?.let { media ->
                 Log.i(TAG, "Using public Invidious fallback for $videoId")
                 return media
             }

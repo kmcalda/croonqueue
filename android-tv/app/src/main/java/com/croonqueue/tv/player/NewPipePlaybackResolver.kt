@@ -107,15 +107,6 @@ class NewPipePlaybackResolver {
             )
         }
 
-        val hlsUrl = info.hlsUrl
-        if (!hlsUrl.isNullOrBlank()) {
-            return ResolvedMedia(
-                videoUrl = hlsUrl,
-                videoMimeType = "application/vnd.apple.mpegurl",
-                headers = playbackHeaders(),
-            )
-        }
-
         val video = info.videoOnlyStreams
             .filter { it.content.isNotBlank() }
             .maxByOrNull { resolutionHeight(it) }
@@ -137,6 +128,17 @@ class NewPipePlaybackResolver {
             return ResolvedMedia(
                 videoUrl = video.content,
                 videoMimeType = video.format?.mimeType ?: "video/mp4",
+                headers = playbackHeaders(),
+            )
+        }
+
+        // HLS is a last resort: Media3's HLS path buffers more aggressively
+        // here and can be video-only. Prefer split MP4/InnerTube streams.
+        val hlsUrl = info.hlsUrl
+        if (!hlsUrl.isNullOrBlank()) {
+            return ResolvedMedia(
+                videoUrl = hlsUrl,
+                videoMimeType = "application/vnd.apple.mpegurl",
                 headers = playbackHeaders(),
             )
         }

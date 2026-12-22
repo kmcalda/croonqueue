@@ -155,11 +155,16 @@ class PublicInvidiousResolver(
         "https://eu.yt.chocolatemoo53.com",
     ),
 ) {
-    fun resolve(videoId: String, maxHeight: Int = 1080): ResolvedMedia? {
+    fun resolve(
+        videoId: String,
+        maxHeight: Int = 1080,
+        cancelled: () -> Boolean = { false },
+    ): ResolvedMedia? {
         val id = videoId.trim()
         if (id.isEmpty()) return null
         val cap = maxHeight.coerceAtLeast(144)
         for (instance in instances) {
+            if (cancelled()) return null
             val host = hostOf(instance)
             val payload = try {
                 fetchMetadata(instance, id)
@@ -167,17 +172,29 @@ class PublicInvidiousResolver(
                 Log.w(TAG, "Public metadata failed from $host: ${e::class.java.simpleName}")
                 continue
             }
+            if (cancelled()) return null
             val selection = InvidiousMetadataParser.select(payload, cap) ?: continue
-            val video = selection.videos.firstOrNull { candidate ->
-                probeCandidate(candidate).also { ok ->
-                    if (!ok) Log.w(TAG, "Rejected public video from $host height=${candidate.height}")
+            var video: PublicStreamCandidate? = null
+            for (candidate in selection.videos) {
+                if (cancelled()) return null
+                if (probeCandidate(candidate)) {
+                    video = candidate
+                    break
                 }
-            } ?: continue
-            val audio = selection.audios.firstOrNull { candidate ->
-                probeCandidate(candidate).also { ok ->
-                    if (!ok) Log.w(TAG, "Rejected public audio from $host mime=${candidate.mimeType}")
+                Log.w(TAG, "Rejected public video from $host height=${candidate.height}")
+            }
+            if (video == null) continue
+            var audio: PublicStreamCandidate? = null
+            for (candidate in selection.audios) {
+                if (cancelled()) return null
+                if (probeCandidate(candidate)) {
+                    audio = candidate
+                    break
                 }
-            } ?: continue
+                Log.w(TAG, "Rejected public audio from $host mime=${candidate.mimeType}")
+            }
+            if (audio == null) continue
+            if (cancelled()) return null
             Log.i(TAG, "Public Invidious fallback resolved $id from $host height=${video.height}")
             return ResolvedMedia(
                 videoUrl = video.url,
