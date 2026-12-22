@@ -393,6 +393,7 @@ def create_app(
         synthesizer_map = default_synthesizers()
     ai_dj_service = AiDjService(synthesizer_map)
     service.ai_dj_provider_available = ai_dj_service.provider_available
+    ai_dj_service.on_generation_failed = service.release_dj_wait_for_failure
 
     def tv_supports_ai_dj(room: Room) -> bool:
         needs_device_tts = (

@@ -28,6 +28,7 @@ from app.models import DjAnnouncement, HostCommand
 from app.room_service import (
     AI_DJ_INTRO_SECONDS,
     AI_DJ_NEXT_SECONDS,
+    DJ_GENERATION_WAIT_MAX_SECONDS,
     DJ_HOLD_MAX_SECONDS,
     DJ_WAIT_MAX_SECONDS,
     INTRO_SECONDS,
@@ -314,6 +315,99 @@ def test_ai_dj_discards_stale_clip_when_disabled(tmp_path):
         assert state["room"]["dj_announcement"] is None
 
 
+def test_ai_dj_generation_failure_releases_wait_immediately(ai_dj_env):
+    client, synth, app = ai_dj_env
+    synth.fail = True
+    code, pin, tv_token, guest_token = _setup_room(client)
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"}
+        ).status_code
+        == 200
+    )
+    _set_ai_dj(client, code, pin, True)
+    with client.websocket_connect(
+        f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1&device_tts=1"
+    ):
+        _add_song(client, code, guest_token)
+        room = app.state.service.rooms[code]
+        assert room.dj_waiting is True
+        _wait_for(lambda: not room.dj_waiting and room.countdown_deadline is not None)
+        assert room.dj_announcement is None
+        assert room.settings.ai_dj_enabled is True
+        assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
+
+
+def test_ai_dj_edge_rate_limit_uses_short_cooldown_without_disabling(tmp_path):
+    synth = FakeSynthesizer(b"\xff\xf3edge-mp3-data")
+    synth.gate = threading.Event()
+    app = create_app(
+        FakeSearchProvider(),
+        static_dir=tmp_path,
+        ai_dj_synthesizers={"edge": synth},
+    )
+    with TestClient(app) as client:
+        code, pin, tv_token, guest_token = _setup_room(client)
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "edge"}
+            ).status_code
+            == 200
+        )
+        _set_ai_dj(client, code, pin, True)
+        with client.websocket_connect(
+            f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1&device_tts=1"
+        ):
+            _add_song(client, code, guest_token)
+            room = app.state.service.rooms[code]
+            assert room.dj_waiting is True
+            assert synth.started.wait(2.0)
+            app.state.ai_dj._note_provider_error(
+                "edge", EdgeTtsError("429 Too Many Requests", status_code=429)
+            )
+            assert app.state.ai_dj.provider_quota_blocked("edge") is True
+            assert app.state.ai_dj.provider_available("edge") is False
+            _wait_for(lambda: not room.dj_waiting and room.countdown_deadline is not None)
+            assert room.settings.ai_dj_enabled is True
+            assert room.dj_announcement is None
+            app.state.ai_dj._provider_blocked_until["edge"] = time.monotonic() - 1
+            assert app.state.ai_dj.provider_available("edge") is True
+            synth.gate.set()
+            time.sleep(0.3)
+            assert room.dj_announcement is None
+
+
+def test_ai_dj_discards_late_clip_after_wait_timeout(tmp_path):
+    synth = FakeSynthesizer()
+    synth.gate = threading.Event()
+    app = create_app(
+        FakeSearchProvider(),
+        static_dir=tmp_path,
+        ai_dj_synthesizer=synth,
+    )
+    with TestClient(app) as client:
+        code, pin, tv_token, guest_token = _setup_room(client)
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"}
+            ).status_code
+            == 200
+        )
+        _set_ai_dj(client, code, pin, True)
+        _add_song(client, code, guest_token)
+        assert synth.started.wait(2.0)
+        room = app.state.service.rooms[code]
+        # Simulate the pre-held wait releasing before synthesis finishes.
+        room.dj_waiting = True
+        room.dj_wait_started_at = time.monotonic()
+        assert app.state.service._release_dj_wait(room) is True
+        synth.gate.set()
+        time.sleep(0.5)
+        state = _tv_state(client, code, tv_token)
+        assert state["room"]["dj_announcement"] is None
+        assert room.dj_holding is False
+
+
 def test_build_announcement_text_taglish_and_cleanup():
     line = build_announcement_text(
         "INTRO",
@@ -518,47 +612,37 @@ def test_dj_state_holds_and_resumes_countdown():
     assert service.on_tv_dj_state(room, "a" * 32, "started") is True
     assert room.dj_waiting is False
     assert service.snapshot_for(room).countdown_waiting_for_dj is False
-    assert room.dj_waiting is False
     assert room.dj_holding is True
     assert room.countdown_deadline is None
     assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
 
+    # Host pause during a DJ hold keeps the countdown paused after DJ finishes.
+    service.handle_host_command(
+        room, HostCommand(command="pause_countdown", paused=True)
+    )
     clock.advance(4.0)
     service.tick()
     assert room.phase == "INTRO"
     assert room.dj_holding is True
     assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
-
     assert service.on_tv_dj_state(room, "a" * 32, "finished") is True
     assert room.dj_holding is False
-    assert room.countdown_deadline == pytest.approx(clock.now + AI_DJ_INTRO_SECONDS)
-    clock.advance(1.0)
-    service.tick()
-    assert room.phase == "INTRO"
-    assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS - 1.0)
-    remaining_before = AI_DJ_INTRO_SECONDS - 1.0
-
-    # Host pause during a DJ hold keeps the countdown paused after DJ finishes.
-    assert service.on_tv_dj_state(room, "a" * 32, "started") is True
-    assert room.countdown_deadline is None
-    assert room.countdown_remaining == pytest.approx(remaining_before)
-    service.handle_host_command(
-        room, HostCommand(command="pause_countdown", paused=True)
-    )
-    assert service.on_tv_dj_state(room, "a" * 32, "finished") is True
     assert room.countdown_paused is True
     assert room.countdown_deadline is None
     service.handle_host_command(
         room, HostCommand(command="pause_countdown", paused=False)
     )
-    assert room.countdown_deadline == pytest.approx(clock.now + remaining_before)
-
-    # A stuck TV cannot pause the room forever.
-    assert service.on_tv_dj_state(room, "a" * 32, "started") is True
-    clock.advance(DJ_HOLD_MAX_SECONDS + 0.5)
+    assert room.countdown_deadline == pytest.approx(clock.now + AI_DJ_INTRO_SECONDS)
+    clock.advance(1.0)
     service.tick()
+    assert room.phase == "INTRO"
+    assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS - 1.0)
+
+    # A late/duplicate start must not freeze a countdown that already resumed.
+    resumed_deadline = room.countdown_deadline
+    assert service.on_tv_dj_state(room, "a" * 32, "started") is False
     assert room.dj_holding is False
-    assert room.countdown_deadline is not None
+    assert room.countdown_deadline == pytest.approx(resumed_deadline)
 
 
 def test_ai_dj_prehold_releases_on_skip_and_wait_timeout():
@@ -586,15 +670,61 @@ def test_ai_dj_prehold_releases_on_skip_and_wait_timeout():
     assert room.dj_waiting is False
     assert room.countdown_deadline == pytest.approx(clock.now + AI_DJ_INTRO_SECONDS)
 
-    # If no announcement ever arrives, the bounded wait releases the countdown.
+    # If no announcement ever arrives, the bounded generation wait releases
+    # the countdown.
     room, _ = start_room()
     assert room.dj_waiting is True
-    clock.advance(DJ_WAIT_MAX_SECONDS + 0.1)
+    clock.advance(DJ_GENERATION_WAIT_MAX_SECONDS + 0.1)
     service.tick()
     assert room.dj_waiting is False
     assert room.countdown_deadline is not None
     remaining = room.countdown_deadline - clock.now
     assert remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
+
+    # Slow synthesis (longer than the TV-start grace) still keeps the
+    # countdown pre-held. The TV gets a fresh start grace once the
+    # announcement is ready, and a late start cannot pause the countdown.
+    room, _ = start_room()
+    assert room.dj_waiting is True
+    clock.advance(DJ_WAIT_MAX_SECONDS + 1.0)
+    service.tick()
+    assert room.dj_waiting is True
+    assert room.countdown_deadline is None
+    room.dj_announcement = DjAnnouncement(id="e" * 32, phase="INTRO", text="slow")
+    service.tick()
+    assert room.dj_waiting is True
+    assert room.countdown_deadline is None
+    clock.advance(DJ_WAIT_MAX_SECONDS + 0.1)
+    service.tick()
+    assert room.dj_waiting is False
+    assert room.dj_announcement is None
+    assert room.countdown_deadline == pytest.approx(clock.now + AI_DJ_INTRO_SECONDS)
+    deadline_before = room.countdown_deadline
+    assert service.on_tv_dj_state(room, "e" * 32, "started") is False
+    assert room.dj_holding is False
+    assert room.countdown_deadline == pytest.approx(deadline_before)
+
+    # Even if a stale announcement is still present, started is only honored
+    # while the room is waiting for the DJ.
+    room, _ = start_room()
+    room.dj_announcement = DjAnnouncement(id="f" * 32, phase="INTRO", text="late")
+    assert service.on_tv_dj_state(room, "f" * 32, "finished") is True
+    assert room.countdown_deadline is not None
+    room.dj_announcement = DjAnnouncement(id="f" * 32, phase="INTRO", text="late")
+    deadline_before = room.countdown_deadline
+    assert service.on_tv_dj_state(room, "f" * 32, "started") is False
+    assert room.dj_holding is False
+    assert room.countdown_deadline == pytest.approx(deadline_before)
+
+    # A stuck TV cannot hold a started announcement forever.
+    room, _ = start_room()
+    room.dj_announcement = DjAnnouncement(id="g" * 32, phase="INTRO", text="stuck")
+    assert service.on_tv_dj_state(room, "g" * 32, "started") is True
+    assert room.dj_holding is True
+    clock.advance(DJ_HOLD_MAX_SECONDS + 0.5)
+    service.tick()
+    assert room.dj_holding is False
+    assert room.countdown_deadline is not None
 
     # Host turning AI DJ off (including quota auto-disable) releases the hold.
     room, _ = start_room()
@@ -779,14 +909,15 @@ def test_tv_websocket_dj_state_holds_timer(ai_dj_env):
         == 200
     )
     _set_ai_dj(client, code, pin, True)
-    _add_song(client, code, guest_token)
-    announcement = _wait_for(
-        lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
-    )
-    room = app.state.service.rooms[code]
     with client.websocket_connect(
-        f"/ws/rooms/{code}?role=tv&token={tv_token}"
+        f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1&device_tts=1"
     ) as ws:
+        _add_song(client, code, guest_token)
+        announcement = _wait_for(
+            lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
+        )
+        room = app.state.service.rooms[code]
+        assert room.dj_waiting is True
         ws.send_json({"type": "dj_state", "id": announcement["id"], "state": "started"})
         _wait_for(lambda: room.dj_holding)
         assert room.countdown_deadline is None
@@ -2124,6 +2255,31 @@ def test_edge_tts_provider_voices_style_and_caching(monkeypatch):
     ) != synth.cache_identity(
         phase="INTRO", language="taglish", style="hype", gender="female"
     )
+
+
+def test_edge_tts_retries_transient_failure(monkeypatch):
+    mp3 = b"\xff\xf3edge-mp3-data"
+    attempts = {"count": 0}
+
+    class FlakyCommunicate:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def stream(self):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise RuntimeError("connection reset")
+            yield {"type": "audio", "data": mp3}
+
+    monkeypatch.setattr(
+        ai_dj, "edge_tts", SimpleNamespace(Communicate=FlakyCommunicate)
+    )
+    monkeypatch.setattr(ai_dj, "EDGE_TTS_RETRY_DELAY_SECONDS", 0.0)
+    synth = EdgeTtsSynthesizer()
+    assert (
+        asyncio.run(synth.synthesize("Hi", language="english")) == mp3
+    )
+    assert attempts["count"] == 2
 
 
 def test_edge_tts_provider_errors_and_availability(monkeypatch):

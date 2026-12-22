@@ -64,6 +64,7 @@ AI_DJ_NEXT_SECONDS = 3
 SCORE_SECONDS = 5
 DJ_HOLD_MAX_SECONDS = 10.0
 DJ_WAIT_MAX_SECONDS = 6.0
+DJ_GENERATION_WAIT_MAX_SECONDS = 12.0
 CURSOR_TTL_SECONDS = 600
 SEARCH_WINDOW_SECONDS = 60.0
 GUEST_SEARCH_LIMIT = 10
@@ -169,6 +170,8 @@ class Room:
     dj_key: str | None = None
     dj_waiting: bool = False
     dj_wait_started_at: float | None = None
+    dj_wait_expired: bool = False
+    dj_announcement_ready_at: float | None = None
     dj_holding: bool = False
     dj_hold_started_at: float | None = None
     dj_hold_clip_id: str | None = None
@@ -852,6 +855,8 @@ class RoomService:
         room.dj_key = None
         room.dj_waiting = False
         room.dj_wait_started_at = None
+        room.dj_wait_expired = False
+        room.dj_announcement_ready_at = None
         room.dj_holding = False
         room.dj_hold_started_at = None
         room.dj_hold_clip_id = None
@@ -873,6 +878,9 @@ class RoomService:
         now = self._clock() if now is None else now
         room.dj_waiting = False
         room.dj_wait_started_at = None
+        room.dj_wait_expired = True
+        room.dj_announcement_ready_at = None
+        room.dj_announcement = None
         room.dirty = True
         self._resume_countdown_after_dj(room, now)
         return True
@@ -903,6 +911,17 @@ class RoomService:
             released = True
         return released
 
+    def release_dj_wait_for_failure(
+        self,
+        room: Room,
+        key: str | None = None,
+        now: float | None = None,
+    ) -> bool:
+        if key is not None and room.dj_key != key:
+            return False
+        now = self._clock() if now is None else now
+        return self._release_dj_wait(room, now)
+
     def _clear_dj_and_resume(self, room: Room, now: float) -> None:
         was_held = room.dj_waiting or room.dj_holding
         self._clear_dj(room)
@@ -927,11 +946,14 @@ class RoomService:
             return False
         normalized = (state or "").strip().lower()
         if normalized == "started":
-            if room.dj_holding:
+            # Only honor a start while the room is actively waiting for the DJ.
+            # A late start after the wait timed out must not pause a running
+            # countdown mid-way.
+            if room.dj_holding or not room.dj_waiting:
                 return False
-            if room.dj_waiting:
-                room.dj_waiting = False
-                room.dj_wait_started_at = None
+            room.dj_waiting = False
+            room.dj_wait_started_at = None
+            room.dj_announcement_ready_at = None
             if room.countdown_deadline is not None:
                 room.countdown_remaining = max(0.0, room.countdown_deadline - now)
                 room.countdown_deadline = None
@@ -1002,10 +1024,12 @@ class RoomService:
             room.countdown_deadline = None
             room.dj_waiting = True
             room.dj_wait_started_at = now
+            room.dj_announcement_ready_at = None
         else:
             room.countdown_deadline = now + countdown
             room.dj_waiting = False
             room.dj_wait_started_at = None
+            room.dj_announcement_ready_at = None
         room.outbox.append({"type": "command", "command": "stop"})
         room.dirty = True
 
@@ -1058,10 +1082,12 @@ class RoomService:
             room.countdown_deadline = None
             room.dj_waiting = True
             room.dj_wait_started_at = now
+            room.dj_announcement_ready_at = None
         else:
             room.countdown_deadline = now + SCORE_SECONDS
             room.dj_waiting = False
             room.dj_wait_started_at = None
+            room.dj_announcement_ready_at = None
         room.playback_error = None
         self._record_history(room, room.now_playing, "completed", score)
         room.outbox.append({"type": "command", "command": "stop"})
@@ -1423,10 +1449,23 @@ class RoomService:
             self._release_dj_wait(room, now)
             self._release_dj_hold(room, now)
         if room.dj_waiting:
-            started = room.dj_wait_started_at
-            if started is not None and now - started < DJ_WAIT_MAX_SECONDS:
-                return
-            self._release_dj_wait(room, now)
+            if room.dj_announcement is not None:
+                # The announcement is ready; only now start the bounded grace
+                # for the TV to download/start it.
+                if room.dj_announcement_ready_at is None:
+                    room.dj_announcement_ready_at = now
+                ready_at = room.dj_announcement_ready_at
+                if now - ready_at < DJ_WAIT_MAX_SECONDS:
+                    return
+                self._release_dj_wait(room, now)
+            else:
+                started = room.dj_wait_started_at
+                if (
+                    started is not None
+                    and now - started < DJ_GENERATION_WAIT_MAX_SECONDS
+                ):
+                    return
+                self._release_dj_wait(room, now)
         if room.dj_holding:
             started = room.dj_hold_started_at
             if started is not None and now - started < DJ_HOLD_MAX_SECONDS:

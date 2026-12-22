@@ -93,6 +93,8 @@ generous read timeout.
 
 ## Playback notes
 
+- **Validated playback baseline:** playback/resolution/preload/PlayerView behavior is intentionally kept at the `1cd114a` baseline because it was verified smooth on real Android TV and phone. Avoid reintroducing post-`1cd114a` resolver/720p-cap/rebuffer/shared-PlayerView experiments without real-device testing.
+- **Emulator caveat:** the API 37 emulator often cannot use local NewPipe (YouTube bot check) and falls back to proxied public Invidious streams; it also runs software AVC decoding (`c2.android.avc.decoder`). Emulator `STATE_BUFFERING` behavior is therefore not representative of real TV playback; validate playback changes on real TV/phone.
 - Resolution tries **NewPipeExtractor** first (progressive/HLS/split URLs that
   Media3 can play directly, matching BiritBox), then InnerTubeX's token-free
   `IOS_PRODUCER` muxed stream as a fallback.

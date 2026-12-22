@@ -147,6 +147,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private var djPlayedId: String? = null
     private var djContextKey: String? = null
     private var djActiveClipId: String? = null
+    private var deviceSpeechClipId: String? = null
     private var deviceTts: TextToSpeech? = null
     private var deviceTtsReady = false
     private var pendingDeviceSpeech: PendingDeviceSpeech? = null
@@ -154,9 +155,6 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         const val RESOLUTION_CACHE_TTL_MS = 5 * 60 * 1000L
         const val MAX_RESOLUTION_CACHE_ENTRIES = 6
-        // Give fast local resolution time to win before starting fallback
-        // network work; cancelled fallback probes can otherwise linger in the
-        // background and compete with stream preloading/playback.
         const val PRELOAD_RELAY_DELAY_MS = 1200L
         const val PUBLIC_FALLBACK_DELAY_MS = 1000L
         const val MAX_ACTIVITY_TOASTS = 3
@@ -492,6 +490,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         deviceTts = null
         deviceTtsReady = false
         pendingDeviceSpeech = null
+        deviceSpeechClipId = null
         closeSocket()
         cancelActivityToastJobs()
         exoPlayer?.release()
@@ -923,9 +922,10 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Resolve while racing local extraction against the relay and public
-     * fallback. Local gets a head start; fallbacks are cancelled as soon as a
-     * winner arrives. Video bytes are never fetched here—only stream metadata.
+     * Resolve while racing local extraction against the relay. Local gets a
+     * short head start; if YouTube blocks local extraction (which can take many
+     * seconds), the relay can finish before countdown ends so the stream is
+     * still attached and pre-buffered in time.
      */
     private suspend fun resolveWithRelayRace(videoId: String, maxHeight: Int): ResolvedMedia {
         cachedMedia(videoId)?.let { return it }
@@ -978,10 +978,9 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun resolvePublicFallbackMedia(videoId: String, maxHeight: Int): ResolvedMedia? =
+    private fun resolvePublicFallbackMedia(videoId: String, maxHeight: Int): ResolvedMedia? =
         try {
-            val context = coroutineContext
-            publicFallback.resolve(videoId, maxHeight, cancelled = { !context.isActive })?.also { media ->
+            publicFallback.resolve(videoId, maxHeight)?.also { media ->
                 Log.i(
                     TAG,
                     "Public Invidious fallback resolved $videoId: mime=${media.videoMimeType} " +
@@ -1130,8 +1129,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun resolveFreshRetry(videoId: String, maxHeight: Int): ResolvedMedia {
         var lastError: Exception? = null
         try {
-            val context = coroutineContext
-            publicFallback.resolve(videoId, maxHeight, cancelled = { !context.isActive })?.let { media ->
+            publicFallback.resolve(videoId, maxHeight)?.let { media ->
                 Log.i(TAG, "Using public Invidious fallback for $videoId")
                 return media
             }
@@ -1517,6 +1515,16 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (announcement.id != djPlayedId) {
+            if (!room.countdown_waiting_for_dj) {
+                djPlayedId = announcement.id
+                Log.i(
+                    TAG,
+                    "AI DJ announcement skipped: countdown not waiting " +
+                        "id=${announcement.id} phase=$phase",
+                )
+                sendDjState(announcement.id, "finished")
+                return
+            }
             djPlayedId = announcement.id
             if (announcement.audio_format == "device") {
                 speakDeviceAnnouncement(announcement, room)
@@ -1612,6 +1620,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 val stillValid = room != null &&
                     room.settings.ai_dj_enabled &&
                     (room.phase == "INTRO" || room.phase == "NEXT" || room.phase == "SCORE") &&
+                    room.countdown_waiting_for_dj &&
                     currentAnnouncement?.id == pending.clipId &&
                     currentAnnouncement.audio_format == "device" &&
                     !room.muted &&
@@ -1626,7 +1635,8 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun speakDeviceNow(tts: TextToSpeech, pending: PendingDeviceSpeech) {
-        if (_ui.value.room?.muted == true) {
+        val room = _ui.value.room
+        if (room?.muted == true || room?.countdown_waiting_for_dj != true) {
             sendDjState(pending.clipId, "finished")
             return
         }
@@ -1651,9 +1661,11 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             Log.w(TAG, "Device TTS parameter update failed: ${e.message}")
         }
         djActiveClipId = pending.clipId
+        deviceSpeechClipId = pending.clipId
         val result = tts.speak(pending.text, TextToSpeech.QUEUE_FLUSH, null, pending.clipId)
         if (result != TextToSpeech.SUCCESS) {
             djActiveClipId = null
+            deviceSpeechClipId = null
             Log.w(TAG, "Device TTS speak failed: $result")
             sendDjState(pending.clipId, "finished")
             return
@@ -1731,6 +1743,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private fun finishDeviceSpeech(utteranceId: String?) {
         if (utteranceId == null || djActiveClipId != utteranceId) return
         djActiveClipId = null
+        deviceSpeechClipId = null
         if (_ui.value.djSpeaking) {
             _ui.update { it.copy(djSpeaking = false) }
         }
@@ -1766,20 +1779,34 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 val stillValid = latest != null &&
                     latest.settings.ai_dj_enabled &&
                     (latest.phase == "INTRO" || latest.phase == "NEXT" || latest.phase == "SCORE") &&
+                    latest.countdown_waiting_for_dj &&
                     latestAnnouncement?.id == clipId &&
                     latestAnnouncement.audio_format == format &&
                     !latest.muted &&
                     _ui.value.screen == TvScreen.Room
-                if (!stillValid) return@launch
+                if (!stillValid) {
+                    Log.i(TAG, "AI DJ clip skipped as stale: id=$clipId format=$format")
+                    sendDjState(clipId, "finished")
+                    return@launch
+                }
+                Log.i(
+                    TAG,
+                    "AI DJ clip ready: id=$clipId format=$format bytes=${file.length()} " +
+                        "phase=${latest.phase}",
+                )
                 startDjPlayer(file, clipId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "AI DJ clip load failed: ${e.message}")
+                Log.w(TAG, "AI DJ clip load failed: ${e::class.java.simpleName}: ${e.message}")
                 if (_ui.value.djSpeaking) {
                     _ui.update { it.copy(djSpeaking = false) }
                 }
                 sendDjState(clipId, "finished")
+            } finally {
+                if (djLoadJob === coroutineContext[Job]) {
+                    djLoadJob = null
+                }
             }
         }
     }
@@ -1805,10 +1832,11 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                     djActiveClipId = null
                     _ui.update { it.copy(djSpeaking = false) }
                 }
+                Log.i(TAG, "AI DJ clip completed: id=${finishedClip ?: clipId}")
                 releaseMediaPlayerQuietly(completed)
                 finishedClip?.let { sendDjState(it, "finished") }
             }
-            player.setOnErrorListener { failed, _, _ ->
+            player.setOnErrorListener { failed, what, extra ->
                 var finishedClip: String? = null
                 if (djPlayer === failed) {
                     djPlayer = null
@@ -1816,6 +1844,10 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                     djActiveClipId = null
                     _ui.update { it.copy(djSpeaking = false) }
                 }
+                Log.w(
+                    TAG,
+                    "AI DJ clip playback error: id=${finishedClip ?: clipId} what=$what extra=$extra",
+                )
                 releaseMediaPlayerQuietly(failed)
                 finishedClip?.let { sendDjState(it, "finished") }
                 true
@@ -1825,6 +1857,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             player.start()
             djActiveClipId = clipId
             _ui.update { it.copy(djSpeaking = true) }
+            Log.i(TAG, "AI DJ clip started: id=$clipId file=${file.name}")
             sendDjState(clipId, "started")
         } catch (e: Exception) {
             if (djPlayer === player) {
@@ -1832,7 +1865,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
             }
             djActiveClipId = null
             releaseMediaPlayerQuietly(player)
-            Log.w(TAG, "AI DJ playback failed: ${e.message}")
+            Log.w(TAG, "AI DJ playback failed: ${e::class.java.simpleName}: ${e.message}")
             if (_ui.value.djSpeaking) {
                 _ui.update { it.copy(djSpeaking = false) }
             }
@@ -1873,18 +1906,36 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun stopDjPlayback() {
         val activeClip = djActiveClipId
+        val deviceClip = deviceSpeechClipId
+        val hadLoad = djLoadJob != null
+        val hadPending = pendingDeviceSpeech != null
+        val hadPlayer = djPlayer != null
+        val hadSpeaking = _ui.value.djSpeaking
+        if (
+            activeClip == null &&
+            deviceClip == null &&
+            !hadLoad &&
+            !hadPending &&
+            !hadPlayer &&
+            !hadSpeaking
+        ) {
+            return
+        }
         djActiveClipId = null
+        deviceSpeechClipId = null
         djLoadJob?.cancel()
         djLoadJob = null
         pendingDeviceSpeech = null
-        deviceTts?.let { tts ->
-            try {
-                tts.stop()
-            } catch (_: Exception) {
+        if (deviceClip != null) {
+            deviceTts?.let { tts ->
+                try {
+                    tts.stop()
+                } catch (_: Exception) {
+                }
             }
         }
         releaseDjPlayer()
-        if (_ui.value.djSpeaking) {
+        if (hadSpeaking) {
             _ui.update { it.copy(djSpeaking = false) }
         }
         activeClip?.let { sendDjState(it, "finished") }

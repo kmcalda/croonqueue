@@ -139,6 +139,9 @@ EDGE_STYLE_PARAMS = {
 }
 
 EDGE_TTS_OUTPUT_FORMAT = "audio-24khz-96kbitrate-mono-mp3"
+EDGE_TTS_MAX_ATTEMPTS = 2
+EDGE_TTS_RETRY_DELAY_SECONDS = 0.25
+EDGE_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 _EDGE_TTS_MODULE = edge_tts
 
 PERSONA_STYLES = {
@@ -1022,6 +1025,16 @@ def _create_edge_communicate(
     return _HighQualityEdgeCommunicate(text, voice, rate=rate, pitch=pitch)
 
 
+def _edge_error_status(exc: Exception) -> int | None:
+    status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
+    message = str(exc)
+    if status is None and (
+        "429" in message or "too many requests" in message.lower()
+    ):
+        status = 429
+    return status
+
+
 class EdgeTtsSynthesizer:
     """Microsoft Edge online neural voices via the unofficial edge-tts client."""
 
@@ -1048,23 +1061,13 @@ class EdgeTtsSynthesizer:
         voice = self._voice_name(language, style, gender)
         return f"edge:{voice}:{language}:{style}:{gender}:{phase}"
 
-    async def synthesize(
+    async def _synthesize_once(
         self,
         text: str,
-        *,
-        phase: str = "INTRO",
-        language: str = "english",
-        style: str = "sarcastic",
-        gender: str = "male",
+        voice: str,
+        rate: str,
+        pitch: str,
     ) -> bytes:
-        if edge_tts is None:
-            raise EdgeTtsError("edge-tts is not installed")
-        language = language if language in LANGUAGES else "english"
-        style = style if style in STYLES else "sarcastic"
-        gender = gender if gender in GENDERS else "male"
-        voice = self._voice_name(language, style, gender)
-        rate, pitch = EDGE_STYLE_PARAMS.get(style, EDGE_STYLE_PARAMS["sarcastic"])
-
         async def collect(communicate: Any) -> bytes:
             audio = bytearray()
             async for chunk in communicate.stream():
@@ -1079,7 +1082,7 @@ class EdgeTtsSynthesizer:
         try:
             try:
                 communicate = _create_edge_communicate(text, voice, rate, pitch)
-                payload = await collect(communicate)
+                return await collect(communicate)
             except Exception as high_exc:  # noqa: BLE001
                 fallback_types: tuple[type[BaseException], ...] = ()
                 if _EDGE_TTS_IMPORTS_OK:
@@ -1097,23 +1100,54 @@ class EdgeTtsSynthesizer:
                     communicate = edge_tts.Communicate(
                         text, voice, rate=rate, pitch=pitch
                     )
-                    payload = await collect(communicate)
-                else:
-                    raise
+                    return await collect(communicate)
+                raise
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001
-            message = str(exc)
-            status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
-            if status is None and (
-                "429" in message or "too many requests" in message.lower()
-            ):
-                status = 429
             raise EdgeTtsError(
                 f"Edge TTS request failed: {exc}",
-                status_code=status,
+                status_code=_edge_error_status(exc),
             ) from exc
-        if not payload or detect_audio_format(payload) != "mp3":
-            raise EdgeTtsError("Edge TTS returned no playable audio")
-        return payload
+
+    async def synthesize(
+        self,
+        text: str,
+        *,
+        phase: str = "INTRO",
+        language: str = "english",
+        style: str = "sarcastic",
+        gender: str = "male",
+    ) -> bytes:
+        if edge_tts is None:
+            raise EdgeTtsError("edge-tts is not installed")
+        language = language if language in LANGUAGES else "english"
+        style = style if style in STYLES else "sarcastic"
+        gender = gender if gender in GENDERS else "male"
+        voice = self._voice_name(language, style, gender)
+        rate, pitch = EDGE_STYLE_PARAMS.get(style, EDGE_STYLE_PARAMS["sarcastic"])
+
+        for attempt in range(1, EDGE_TTS_MAX_ATTEMPTS + 1):
+            try:
+                payload = await self._synthesize_once(text, voice, rate, pitch)
+                if not payload or detect_audio_format(payload) != "mp3":
+                    raise EdgeTtsError("Edge TTS returned no playable audio")
+                return payload
+            except asyncio.CancelledError:
+                raise
+            except EdgeTtsError as exc:
+                status = exc.status_code
+                transient = status is None or status >= 500
+                if not transient or attempt >= EDGE_TTS_MAX_ATTEMPTS:
+                    raise
+                logger.info(
+                    "Edge TTS attempt %s/%s failed (%s); retrying",
+                    attempt,
+                    EDGE_TTS_MAX_ATTEMPTS,
+                    exc,
+                )
+                await asyncio.sleep(EDGE_TTS_RETRY_DELAY_SECONDS)
+        raise EdgeTtsError("Edge TTS returned no playable audio")
 
 
 def default_synthesizers() -> dict[str, TtsSynthesizer]:
@@ -1165,6 +1199,7 @@ class AiDjService:
         self._prewarm_tasks: dict[str, asyncio.Task[None]] = {}
         self._prewarm_attempted: OrderedDict[str, None] = OrderedDict()
         self._provider_blocked_until: dict[str, float] = {}
+        self.on_generation_failed: Any = None
 
     @property
     def available(self) -> bool:
@@ -1195,12 +1230,32 @@ class AiDjService:
         )
         if not quota_error:
             return
+        if provider == "edge":
+            self._provider_blocked_until[provider] = (
+                time.monotonic() + EDGE_RATE_LIMIT_COOLDOWN_SECONDS
+            )
+            logger.warning(
+                "AI DJ provider %s cooling down for %ss: %s",
+                provider,
+                EDGE_RATE_LIMIT_COOLDOWN_SECONDS,
+                exc,
+            )
+            return
         self._provider_blocked_until[provider] = (
             time.monotonic() + _seconds_until_utc_midnight()
         )
         logger.warning(
             "AI DJ provider %s paused until quota reset: %s", provider, exc
         )
+
+    def _notify_generation_failed(self, room: Any, key: str | None = None) -> None:
+        callback = self.on_generation_failed
+        if callback is None:
+            return
+        try:
+            callback(room, key)
+        except Exception:  # noqa: BLE001
+            logger.exception("AI DJ generation failure callback failed")
 
     def provider_available(self, provider: str) -> bool:
         if provider == DEVICE_PROVIDER:
@@ -1342,6 +1397,19 @@ class AiDjService:
             provider_id, synth = self.resolve_synthesizer(provider, language)
         existing = self._tasks.get(room.code)
         if (
+            provider == "edge"
+            and provider_id is None
+            and room.settings.ai_dj_enabled
+            and self.provider_quota_blocked("edge")
+            and "edge" in self.synthesizers
+        ):
+            # Edge is manual-only; a transient rate limit should not disable
+            # the room's AI DJ or leave its countdown pre-held silently.
+            if existing is not None:
+                self._cancel_task(room.code)
+            self._notify_generation_failed(room, room.dj_key)
+            return
+        if (
             provider in {"auto", *PROVIDERS}
             and provider_id is None
             and room.settings.ai_dj_enabled
@@ -1353,6 +1421,7 @@ class AiDjService:
             room.dj_announcement = None
             room.dj_key = None
             room.dirty = True
+            self._notify_generation_failed(room)
             return
         eligible = (
             bool(room.settings.ai_dj_enabled)
@@ -1594,6 +1663,7 @@ class AiDjService:
                 room.dj_key != key
                 or not settings.ai_dj_enabled
                 or room.phase not in DJ_PHASES
+                or getattr(room, "dj_wait_expired", False)
                 or room.now_playing is None
                 or settings.ai_dj_language != language
                 or settings.ai_dj_style != style
@@ -1612,6 +1682,7 @@ class AiDjService:
         except Exception as exc:  # noqa: BLE001
             self._note_provider_error(provider_id, exc)
             logger.info("AI DJ generation failed for %s: %s", room.code, exc)
+            self._notify_generation_failed(room, key)
 
     async def close(self) -> None:
         tasks = list(self._tasks.values()) + list(self._prewarm_tasks.values())
