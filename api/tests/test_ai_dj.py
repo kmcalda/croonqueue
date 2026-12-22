@@ -1835,6 +1835,13 @@ def test_announcement_template_packs_cover_languages_and_styles():
         assert ai_dj.SCORE_LINES["taglish"][style] != ai_dj.SCORE_LINES["english"][style]
 
 
+def test_taglish_roast_score_lines_follow_tts_word_limit():
+    for tier in ("high", "mid", "low"):
+        for line in ai_dj.SCORE_LINES["taglish"]["roast"][tier]:
+            word_count = len(line.split())
+            assert 15 <= word_count <= 25, (word_count, line)
+
+
 def test_announcement_text_normalizes_nonstandard_pause_punctuation():
     text = ai_dj._normalize_spoken_punctuation(
         "This should be interesting… good luck — mostly."
