@@ -10,7 +10,14 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from .ai_dj import GENDERS, LANGUAGES, PROVIDERS, PROVIDER_LANGUAGES, STYLES
+from .ai_dj import (
+    ALL_PROVIDERS,
+    DEVICE_PROVIDER,
+    GENDERS,
+    LANGUAGES,
+    PROVIDER_LANGUAGES,
+    STYLES,
+)
 from .errors import RoomError
 from .models import (
     DjAnnouncement,
@@ -1169,7 +1176,7 @@ class RoomService:
             room.dirty = True
         elif name == "set_ai_dj_provider":
             value = (command.ai_dj_provider or "").strip().lower()
-            if value not in {"auto", *PROVIDERS}:
+            if value not in {"auto", *ALL_PROVIDERS}:
                 raise RoomError("Unknown AI DJ provider", 400)
             if (
                 value != "auto"
@@ -1178,7 +1185,10 @@ class RoomService:
             ):
                 raise RoomError("Selected AI DJ provider is not configured", 400)
             room.settings.ai_dj_provider = value
-            if value == "cloudflare" and room.settings.ai_dj_language != "english":
+            if (
+                value in {DEVICE_PROVIDER, "cloudflare"}
+                and room.settings.ai_dj_language != "english"
+            ):
                 room.settings.ai_dj_language = "english"
             self._clear_dj(room)
             room.dirty = True

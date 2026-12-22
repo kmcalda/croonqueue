@@ -6,6 +6,8 @@ import android.app.Application
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.SystemClock
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -24,6 +26,7 @@ import com.croonqueue.tv.data.ActivityEvent
 import com.croonqueue.tv.data.ApiException
 import com.croonqueue.tv.data.CroonQueueApi
 import com.croonqueue.tv.data.DEFAULT_SERVER_URL
+import com.croonqueue.tv.data.DjAnnouncement
 import com.croonqueue.tv.data.HostState
 import com.croonqueue.tv.data.RoomSnapshot
 import com.croonqueue.tv.data.RoomSocket
@@ -49,6 +52,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -69,6 +73,13 @@ private data class PendingPlay(
     val positionMs: Long,
     val paused: Boolean,
     val maxHeight: Int,
+)
+
+private data class PendingDeviceSpeech(
+    val clipId: String,
+    val text: String,
+    val style: String,
+    val gender: String,
 )
 
 data class TvUiState(
@@ -135,6 +146,9 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private var djPlayedId: String? = null
     private var djContextKey: String? = null
     private var djActiveClipId: String? = null
+    private var deviceTts: TextToSpeech? = null
+    private var deviceTtsReady = false
+    private var pendingDeviceSpeech: PendingDeviceSpeech? = null
 
     private companion object {
         const val RESOLUTION_CACHE_TTL_MS = 5 * 60 * 1000L
@@ -464,6 +478,16 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         cancelCountdownHold()
         stopPlayback()
         stopDjPlayback()
+        deviceTts?.let { tts ->
+            try {
+                tts.stop()
+                tts.shutdown()
+            } catch (_: Exception) {
+            }
+        }
+        deviceTts = null
+        deviceTtsReady = false
+        pendingDeviceSpeech = null
         closeSocket()
         cancelActivityToastJobs()
         exoPlayer?.release()
@@ -1488,8 +1512,148 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (announcement.id != djPlayedId) {
             djPlayedId = announcement.id
-            playDjAnnouncement(announcement.id, announcement.audio_format)
+            if (announcement.audio_format == "device") {
+                speakDeviceAnnouncement(announcement, room)
+            } else {
+                playDjAnnouncement(announcement.id, announcement.audio_format)
+            }
         }
+    }
+
+    private fun speakDeviceAnnouncement(announcement: DjAnnouncement, room: RoomSnapshot) {
+        stopDjPlayback()
+        val clipId = announcement.id
+        val text = announcement.text.trim()
+        if (clipId.isBlank() || text.isBlank()) return
+        val pending = PendingDeviceSpeech(
+            clipId = clipId,
+            text = text,
+            style = room.settings.ai_dj_style,
+            gender = room.settings.ai_dj_gender,
+        )
+        val tts = deviceTts ?: createDeviceTts()
+        if (tts == null) {
+            Log.w(TAG, "Device TTS unavailable; skipping DJ announcement")
+            return
+        }
+        if (!deviceTtsReady) {
+            pendingDeviceSpeech = pending
+            return
+        }
+        speakDeviceNow(tts, pending)
+    }
+
+    private fun createDeviceTts(): TextToSpeech? {
+        if (deviceTts != null) return deviceTts
+        return try {
+            val tts = TextToSpeech(getApplication()) { status ->
+                onDeviceTtsInit(status)
+            }
+            deviceTts = tts
+            tts
+        } catch (e: Exception) {
+            Log.w(TAG, "Device TTS unavailable: ${e.message}")
+            null
+        }
+    }
+
+    private fun onDeviceTtsInit(status: Int) {
+        viewModelScope.launch {
+            deviceTtsReady = status == TextToSpeech.SUCCESS
+            val tts = deviceTts
+            if (!deviceTtsReady || tts == null) {
+                pendingDeviceSpeech = null
+                Log.w(TAG, "Device TTS init failed: $status")
+                return@launch
+            }
+            try {
+                val languageResult = tts.setLanguage(Locale.US)
+                if (
+                    languageResult == TextToSpeech.LANG_MISSING_DATA ||
+                    languageResult == TextToSpeech.LANG_NOT_SUPPORTED
+                ) {
+                    Log.w(TAG, "Device TTS en-US voice unavailable: $languageResult")
+                }
+                tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) {
+                        viewModelScope.launch { finishDeviceSpeech(utteranceId) }
+                    }
+
+                    @Suppress("OVERRIDE_DEPRECATION")
+                    override fun onError(utteranceId: String?) {
+                        viewModelScope.launch { finishDeviceSpeech(utteranceId) }
+                    }
+
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        viewModelScope.launch { finishDeviceSpeech(utteranceId) }
+                    }
+
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                        viewModelScope.launch { finishDeviceSpeech(utteranceId) }
+                    }
+                })
+            } catch (e: Exception) {
+                Log.w(TAG, "Device TTS configuration failed: ${e.message}")
+            }
+            pendingDeviceSpeech?.let { pending ->
+                pendingDeviceSpeech = null
+                val room = _ui.value.room
+                val currentAnnouncement = room?.dj_announcement
+                val stillValid = room != null &&
+                    room.settings.ai_dj_enabled &&
+                    (room.phase == "INTRO" || room.phase == "NEXT" || room.phase == "SCORE") &&
+                    currentAnnouncement?.id == pending.clipId &&
+                    currentAnnouncement.audio_format == "device" &&
+                    !room.muted &&
+                    _ui.value.screen == TvScreen.Room
+                if (stillValid) {
+                    speakDeviceNow(tts, pending)
+                }
+            }
+        }
+    }
+
+    private fun speakDeviceNow(tts: TextToSpeech, pending: PendingDeviceSpeech) {
+        if (_ui.value.room?.muted == true) return
+        val stylePitch = when (pending.style) {
+            "hype" -> 1.14f
+            "chill" -> 0.94f
+            "roast" -> 0.92f
+            else -> 1.0f
+        }
+        val basePitch = if (pending.gender == "male") 0.85f else 1.1f
+        val pitch = (basePitch * stylePitch).coerceIn(0.6f, 1.5f)
+        val rate = when (pending.style) {
+            "hype" -> 1.16f
+            "chill" -> 0.92f
+            "roast" -> 1.02f
+            else -> 1.0f
+        }.coerceIn(0.7f, 1.4f)
+        try {
+            tts.setPitch(pitch)
+            tts.setSpeechRate(rate)
+        } catch (e: Exception) {
+            Log.w(TAG, "Device TTS parameter update failed: ${e.message}")
+        }
+        djActiveClipId = pending.clipId
+        val result = tts.speak(pending.text, TextToSpeech.QUEUE_FLUSH, null, pending.clipId)
+        if (result != TextToSpeech.SUCCESS) {
+            djActiveClipId = null
+            Log.w(TAG, "Device TTS speak failed: $result")
+            return
+        }
+        _ui.update { it.copy(djSpeaking = true) }
+        sendDjState(pending.clipId, "started")
+    }
+
+    private fun finishDeviceSpeech(utteranceId: String?) {
+        if (utteranceId == null || djActiveClipId != utteranceId) return
+        djActiveClipId = null
+        if (_ui.value.djSpeaking) {
+            _ui.update { it.copy(djSpeaking = false) }
+        }
+        sendDjState(utteranceId, "finished")
     }
 
     private fun playDjAnnouncement(clipId: String, audioFormat: String) {
@@ -1629,6 +1793,13 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         djActiveClipId = null
         djLoadJob?.cancel()
         djLoadJob = null
+        pendingDeviceSpeech = null
+        deviceTts?.let { tts ->
+            try {
+                tts.stop()
+            } catch (_: Exception) {
+            }
+        }
         releaseDjPlayer()
         if (_ui.value.djSpeaking) {
             _ui.update { it.copy(djSpeaking = false) }

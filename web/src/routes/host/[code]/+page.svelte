@@ -78,7 +78,7 @@
 	);
 
 	const guests = $derived(room?.guests ?? []);
-	const aiDjProvider = $derived(room?.settings.ai_dj_provider ?? 'auto');
+	const aiDjProvider = $derived(room?.settings.ai_dj_provider ?? 'device');
 	const aiDjLanguage = $derived(room?.settings.ai_dj_language ?? 'english');
 	const aiDjStyle = $derived(room?.settings.ai_dj_style ?? 'sarcastic');
 	const aiDjGender = $derived(room?.settings.ai_dj_gender ?? 'male');
@@ -413,7 +413,7 @@
 	async function onAiDjProviderChange(event: Event) {
 		const select = event.currentTarget as HTMLSelectElement;
 		await runCommand({ command: 'set_ai_dj_provider', ai_dj_provider: select.value });
-		select.value = room?.settings.ai_dj_provider ?? 'auto';
+		select.value = room?.settings.ai_dj_provider ?? 'device';
 	}
 
 	async function onAiDjLanguageChange(event: Event) {
@@ -1074,7 +1074,7 @@
 								<div class="strong small">AI DJ</div>
 								<div class="tiny muted">
 									{#if aiDjAvailable}
-										Tagalog/English hype host for countdowns and scores on Android TV
+										Instant offline voice or online AI host for countdowns and scores on Android TV
 									{:else}
 										Voice service unavailable on this server
 									{/if}

@@ -369,7 +369,7 @@ def create_app(
     else:
         synthesizer_map = default_synthesizers()
     ai_dj_service = AiDjService(synthesizer_map)
-    service.ai_dj_provider_available = lambda provider: provider in ai_dj_service.synthesizers
+    service.ai_dj_provider_available = ai_dj_service.provider_available
     prefetch_inflight: set[tuple[str, str]] = set()
 
     def prefetch_relevant(room: Room, video_id: str) -> bool:

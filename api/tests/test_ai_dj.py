@@ -145,6 +145,7 @@ def test_ai_dj_defaults_off_and_generates_countdown_announcement(ai_dj_env):
     ).json()
     assert host_state["ai_dj_available"] is True
     assert host_state["room"]["settings"]["ai_dj_enabled"] is False
+    assert host_state["room"]["settings"]["ai_dj_provider"] == "device"
 
     missing = client.post(
         f"/api/rooms/{code}/host/command",
@@ -159,6 +160,12 @@ def test_ai_dj_defaults_off_and_generates_countdown_announcement(ai_dj_env):
     assert tv_state["room"]["dj_announcement"] is None
     assert synth.texts == []
 
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"}
+        ).status_code
+        == 200
+    )
     snapshot = _set_ai_dj(client, code, pin, True)
     assert snapshot["settings"]["ai_dj_enabled"] is True
 
@@ -217,6 +224,12 @@ def test_ai_dj_score_announcement_and_failure_fallback(tmp_path):
     )
     with TestClient(app) as client:
         code, pin, tv_token, guest_token = _setup_room(client)
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"}
+            ).status_code
+            == 200
+        )
         _set_ai_dj(client, code, pin, True)
         result = _add_song(client, code, guest_token)
         first = _wait_for(
@@ -273,6 +286,12 @@ def test_ai_dj_discards_stale_clip_when_disabled(tmp_path):
     )
     with TestClient(app) as client:
         code, pin, tv_token, guest_token = _setup_room(client)
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"}
+            ).status_code
+            == 200
+        )
         _set_ai_dj(client, code, pin, True)
         _add_song(client, code, guest_token)
         assert synth.started.wait(2.0)
@@ -520,6 +539,12 @@ def test_dj_state_holds_and_resumes_countdown():
 def test_tv_websocket_dj_state_holds_timer(ai_dj_env):
     client, synth, app = ai_dj_env
     code, pin, tv_token, guest_token = _setup_room(client)
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"}
+        ).status_code
+        == 200
+    )
     _set_ai_dj(client, code, pin, True)
     _add_song(client, code, guest_token)
     announcement = _wait_for(
@@ -553,7 +578,9 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     ).json()
     capabilities = host["ai_dj_capabilities"]
     providers = {provider["id"]: provider for provider in capabilities["providers"]}
-    assert list(providers) == ["gemini", "cloudflare"]
+    assert list(providers) == ["device", "gemini", "cloudflare"]
+    assert providers["device"]["available"] is True
+    assert providers["device"]["languages"] == ["english"]
     assert providers["gemini"]["available"] is True
     assert providers["gemini"]["languages"] == ["taglish", "english"]
     assert providers["cloudflare"]["available"] is False
@@ -564,7 +591,7 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
 
     settings = host["room"]["settings"]
     assert settings["ai_dj_enabled"] is False
-    assert settings["ai_dj_provider"] == "auto"
+    assert settings["ai_dj_provider"] == "device"
     assert settings["ai_dj_language"] == "english"
     assert settings["ai_dj_style"] == "sarcastic"
     assert settings["ai_dj_gender"] == "male"
@@ -601,10 +628,109 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     )
     assert response.json()["settings"]["ai_dj_gender"] == "female"
 
+    response = _host_command(
+        client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "device"}
+    )
+    assert response.status_code == 200
+    assert response.json()["settings"]["ai_dj_provider"] == "device"
+    assert response.json()["settings"]["ai_dj_language"] == "english"
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "taglish"}
+        ).status_code
+        == 400
+    )
+
+
+def test_ai_dj_device_provider_is_immediate_and_cloud_free(tmp_path, monkeypatch):
+    for key in (
+        "GEMINI_API_KEY",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "CLOUDFLARE_API_TOKEN",
+        "AI_DJ_ENABLED",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    app = create_app(FakeSearchProvider(), static_dir=tmp_path)
+    with TestClient(app) as client:
+        code, pin, tv_token, guest_token = _setup_room(client)
+        host = client.get(
+            f"/api/rooms/{code}/host/state", headers={"X-Host-Pin": pin}
+        ).json()
+        assert host["ai_dj_available"] is True
+        providers = {
+            provider["id"]: provider
+            for provider in host["ai_dj_capabilities"]["providers"]
+        }
+        assert providers["device"]["available"] is True
+        assert providers["device"]["languages"] == ["english"]
+        assert providers["gemini"]["available"] is False
+        assert providers["cloudflare"]["available"] is False
+        settings = host["room"]["settings"]
+        assert settings["ai_dj_provider"] == "device"
+        assert settings["ai_dj_language"] == "english"
+
+        _set_ai_dj(client, code, pin, True)
+        result = _add_song(client, code, guest_token)
+        announcement = _wait_for(
+            lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
+        )
+        assert announcement["phase"] == "INTRO"
+        assert announcement["audio_format"] == "device"
+        assert "Alice" in announcement["text"]
+        assert (
+            result["title"].replace(" #1", "") in announcement["text"]
+            or "hello" in announcement["text"]
+        )
+        assert len(announcement["id"]) == 32
+        assert (
+            client.get(
+                f"/api/rooms/{code}/dj/{announcement['id']}.wav",
+                headers={"X-TV-Token": tv_token},
+            ).status_code
+            == 404
+        )
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "taglish"}
+            ).status_code
+            == 400
+        )
+
+
+def test_ai_dj_quota_error_blocks_provider_and_falls_back():
+    gemini = FakeSynthesizer(b"RIFFgemini")
+    cloudflare = FakeSynthesizer(b"ID3cf")
+    service = AiDjService(
+        {"gemini": gemini, "cloudflare": cloudflare}, device_enabled=False
+    )
+    provider_id, synth = service.resolve_synthesizer("auto", "english")
+    assert provider_id == "cloudflare" and synth is cloudflare
+
+    service._note_provider_error(
+        "cloudflare", CloudflareTtsError("quota exceeded", status_code=429)
+    )
+    assert service.provider_available("cloudflare") is False
+    assert service.provider_available("gemini") is True
+    provider_id, synth = service.resolve_synthesizer("auto", "english")
+    assert provider_id == "gemini" and synth is gemini
+    assert service.resolve_synthesizer("cloudflare", "english") == (None, None)
+    capabilities = {
+        provider.id: provider.available
+        for provider in service.capabilities().providers
+    }
+    assert capabilities["cloudflare"] is False
+    assert capabilities["device"] is False
+
 
 def test_ai_dj_auto_english_falls_back_to_gemini(ai_dj_env):
     client, synth, _app = ai_dj_env
     code, pin, tv_token, guest_token = _setup_room(client)
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "auto"}
+        ).status_code
+        == 200
+    )
     _set_ai_dj(client, code, pin, True)
     _add_song(client, code, guest_token)
     announcement = _wait_for(
@@ -638,12 +764,19 @@ def test_ai_dj_cloudflare_routing_language_rules_and_mp3(tmp_path):
         assert providers["cloudflare"]["available"] is True
 
         settings = host["room"]["settings"]
+        assert settings["ai_dj_provider"] == "device"
         assert settings["ai_dj_language"] == "english"
         assert settings["ai_dj_gender"] == "male"
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "auto"}
+            ).status_code
+            == 200
+        )
         _set_ai_dj(client, code, pin, True)
         result = _add_song(client, code, guest_token)
 
-        # Default settings: auto + English + male -> Cloudflare MP3.
+        # Auto + English + male -> Cloudflare MP3.
         first = _wait_for(
             lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
         )
@@ -841,6 +974,12 @@ def test_ai_dj_score_preassigned_hidden_and_prewarmed(tmp_path):
     )
     with TestClient(app) as client:
         code, pin, tv_token, guest_token = _setup_room(client)
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "auto"}
+            ).status_code
+            == 200
+        )
         _set_ai_dj(client, code, pin, True)
         result = _add_song(client, code, guest_token)
         room = app.state.service.rooms[code]
@@ -872,6 +1011,11 @@ def test_ai_dj_score_preassigned_hidden_and_prewarmed(tmp_path):
         assert room.phase == "PLAYBACK"
         assert room.planned_score == planned
         assert _tv_state(client, code, tv_token)["room"]["dj_announcement"] is None
+
+        # Nothing is prewarmed early in playback.
+        time.sleep(0.35)
+        assert [call for call in synth.calls if call["phase"] == "SCORE"] == []
+        room.playback_position_ms = max(0, room.playback_duration_ms - 20_000)
 
         expected_score_text = build_announcement_text(
             "SCORE",
@@ -1215,6 +1359,7 @@ def test_default_synthesizers_cloudflare_and_partial_service(monkeypatch):
     by_id = {provider.id: provider for provider in capabilities.providers}
     assert by_id["gemini"].available is False
     assert by_id["cloudflare"].available is True
+    assert by_id["device"].available is False
     assert service.resolve_synthesizer("auto", "taglish") == (None, None)
     assert service.resolve_synthesizer("gemini", "english") == (None, None)
     assert service.resolve_synthesizer("cloudflare", "taglish") == (None, None)

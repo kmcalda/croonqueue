@@ -18,7 +18,33 @@ class RoomDjModelsTest {
     fun roomSettingsDefaultAiDjOff() {
         val snapshot = json.decodeFromString<RoomSnapshot>("""{"code":"ABC123"}""")
         assertFalse(snapshot.settings.ai_dj_enabled)
+        assertEquals("device", snapshot.settings.ai_dj_provider)
+        assertEquals("english", snapshot.settings.ai_dj_language)
+        assertEquals("male", snapshot.settings.ai_dj_gender)
         assertNull(snapshot.dj_announcement)
+    }
+
+    @Test
+    fun parsesDeviceDjAnnouncement() {
+        val snapshot = json.decodeFromString<RoomSnapshot>(
+            """
+            {
+              "code": "ABC123",
+              "phase": "INTRO",
+              "settings": {"ai_dj_enabled": true, "ai_dj_provider": "device"},
+              "dj_announcement": {
+                "id": "fedcba9876543210fedcba9876543210",
+                "phase": "INTRO",
+                "text": "It's showtime! Alice takes on Tyla - IS IT! Let's hear that energy!",
+                "audio_format": "device"
+              }
+            }
+            """.trimIndent(),
+        )
+        val announcement = snapshot.dj_announcement
+        assertEquals("device", snapshot.settings.ai_dj_provider)
+        assertEquals("device", announcement?.audio_format)
+        assertTrue(announcement?.text?.contains("Alice") == true)
     }
 
     @Test

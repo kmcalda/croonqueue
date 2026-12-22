@@ -7,9 +7,11 @@ import io
 import logging
 import os
 import re
+import time
 import wave
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
 import httpx
@@ -30,14 +32,19 @@ DEFAULT_CHANNELS = 1
 MAX_CLIPS = 128
 MAX_PREWARM_ATTEMPTS = 256
 SYNTH_TIMEOUT_SECONDS = 12.0
+PREWARM_WINDOW_MS = 30_000
 DJ_PHASES = {"INTRO", "NEXT", "SCORE"}
 
 PROVIDERS = ("gemini", "cloudflare")
+DEVICE_PROVIDER = "device"
+ALL_PROVIDERS = (DEVICE_PROVIDER, *PROVIDERS)
 PROVIDER_LABELS = {
+    "device": "Device Voice (Offline)",
     "gemini": "Gemini TTS",
     "cloudflare": "Cloudflare Aura-2",
 }
 PROVIDER_LANGUAGES = {
+    "device": ("english",),
     "gemini": ("taglish", "english"),
     "cloudflare": ("english",),
 }
@@ -776,6 +783,14 @@ def _extract_base64_audio(value: Any) -> bytes | None:
     return None
 
 
+def _seconds_until_utc_midnight() -> float:
+    now = datetime.now(timezone.utc)
+    tomorrow = (now + timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return max(60.0, (tomorrow - now).total_seconds())
+
+
 def default_synthesizers() -> dict[str, TtsSynthesizer]:
     disabled = os.environ.get("AI_DJ_ENABLED", "").strip().lower()
     if disabled in {"0", "false", "no", "off"}:
@@ -803,6 +818,8 @@ class AiDjService:
     def __init__(
         self,
         synthesizers: dict[str, TtsSynthesizer] | TtsSynthesizer | None = None,
+        *,
+        device_enabled: bool | None = None,
     ):
         if isinstance(synthesizers, dict):
             self.synthesizers = dict(synthesizers)
@@ -810,14 +827,56 @@ class AiDjService:
             self.synthesizers = {"gemini": synthesizers}
         else:
             self.synthesizers = {}
+        if device_enabled is None:
+            disabled = os.environ.get("AI_DJ_ENABLED", "").strip().lower()
+            device_enabled = disabled not in {"0", "false", "no", "off"}
+        self.device_enabled = bool(device_enabled)
         self._clips: OrderedDict[str, StoredClip] = OrderedDict()
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._prewarm_tasks: dict[str, asyncio.Task[None]] = {}
         self._prewarm_attempted: OrderedDict[str, None] = OrderedDict()
+        self._provider_blocked_until: dict[str, float] = {}
 
     @property
     def available(self) -> bool:
-        return bool(self.synthesizers)
+        return self.device_enabled or bool(self.synthesizers)
+
+    def _provider_blocked(self, provider: str) -> bool:
+        until = self._provider_blocked_until.get(provider)
+        if until is None:
+            return False
+        if time.monotonic() >= until:
+            self._provider_blocked_until.pop(provider, None)
+            return False
+        return True
+
+    def _note_provider_error(self, provider: str, exc: Exception) -> None:
+        status = getattr(exc, "status_code", None)
+        message = str(exc).lower()
+        quota_error = status in {402, 429} or any(
+            term in message
+            for term in (
+                "quota",
+                "neuron",
+                "rate limit",
+                "rate-limit",
+                "resource exhausted",
+                "too many requests",
+            )
+        )
+        if not quota_error:
+            return
+        self._provider_blocked_until[provider] = (
+            time.monotonic() + _seconds_until_utc_midnight()
+        )
+        logger.warning(
+            "AI DJ provider %s paused until quota reset: %s", provider, exc
+        )
+
+    def provider_available(self, provider: str) -> bool:
+        if provider == DEVICE_PROVIDER:
+            return self.device_enabled
+        return provider in self.synthesizers and not self._provider_blocked(provider)
 
     def capabilities(self) -> AiDjCapabilities:
         return AiDjCapabilities(
@@ -825,10 +884,10 @@ class AiDjService:
                 AiDjProviderCapability(
                     id=provider,
                     label=PROVIDER_LABELS[provider],
-                    available=provider in self.synthesizers,
+                    available=self.provider_available(provider),
                     languages=list(PROVIDER_LANGUAGES[provider]),
                 )
-                for provider in PROVIDERS
+                for provider in ALL_PROVIDERS
             ],
             languages=list(LANGUAGES),
             styles=list(STYLES),
@@ -845,13 +904,16 @@ class AiDjService:
             for candidate in order:
                 if (
                     candidate in self.synthesizers
+                    and not self._provider_blocked(candidate)
                     and language in PROVIDER_LANGUAGES[candidate]
                 ):
                     return candidate, self.synthesizers[candidate]
             return None, None
-        if provider not in PROVIDER_LANGUAGES:
+        if provider not in PROVIDERS:
             return None, None
         if language not in PROVIDER_LANGUAGES[provider]:
+            return None, None
+        if self._provider_blocked(provider):
             return None, None
         synth = self.synthesizers.get(provider)
         return (provider, synth) if synth is not None else (None, None)
@@ -915,28 +977,37 @@ class AiDjService:
         )
         style = settings.ai_dj_style if settings.ai_dj_style in STYLES else "sarcastic"
         gender = settings.ai_dj_gender if settings.ai_dj_gender in GENDERS else "male"
-        provider = settings.ai_dj_provider or "auto"
+        provider = settings.ai_dj_provider or DEVICE_PROVIDER
         return provider, language, style, gender
 
     def ensure_room(self, room: Any) -> None:
         if not self.available:
             return
         provider, language, style, gender = self._room_settings(room)
-        provider_id, synth = self.resolve_synthesizer(provider, language)
         song = room.now_playing
+        device_mode = (
+            provider == DEVICE_PROVIDER
+            and self.device_enabled
+            and language in PROVIDER_LANGUAGES[DEVICE_PROVIDER]
+        )
+        if device_mode:
+            provider_id: str | None = DEVICE_PROVIDER
+            synth: TtsSynthesizer | None = None
+        else:
+            provider_id, synth = self.resolve_synthesizer(provider, language)
         eligible = (
             bool(room.settings.ai_dj_enabled)
             and room.phase in DJ_PHASES
             and song is not None
-            and synth is not None
             and provider_id is not None
+            and (device_mode or synth is not None)
         )
         existing = self._tasks.get(room.code)
         if not eligible:
             if existing is not None:
                 self._cancel_task(room.code)
         else:
-            assert provider_id is not None and synth is not None
+            assert provider_id is not None
             key = self._room_key(room, provider_id)
             if room.dj_key != key:
                 if existing is not None:
@@ -951,28 +1022,52 @@ class AiDjService:
                     language=language,
                     style=style,
                 )
-                task = asyncio.create_task(
-                    self._generate(
-                        room,
-                        key,
-                        text,
+                if device_mode:
+                    clip_id = hashlib.sha256(
+                        f"device:{key}:{text}".encode("utf-8")
+                    ).hexdigest()[:32]
+                    room.dj_announcement = DjAnnouncement(
+                        id=clip_id,
                         phase=room.phase,
-                        provider_id=provider_id,
-                        synth=synth,
-                        language=language,
-                        style=style,
-                        gender=gender,
+                        text=text,
+                        audio_format="device",
                     )
-                )
-                self._tasks[room.code] = task
-                task.add_done_callback(
-                    lambda done, code=room.code: self._task_done(code, done)
-                )
+                    room.dirty = True
+                else:
+                    assert synth is not None
+                    task = asyncio.create_task(
+                        self._generate(
+                            room,
+                            key,
+                            text,
+                            phase=room.phase,
+                            provider_id=provider_id,
+                            synth=synth,
+                            language=language,
+                            style=style,
+                            gender=gender,
+                        )
+                    )
+                    self._tasks[room.code] = task
+                    task.add_done_callback(
+                        lambda done, code=room.code: self._task_done(code, done)
+                    )
 
+        if device_mode:
+            return
         if not room.settings.ai_dj_enabled or synth is None or provider_id is None:
             return
-        # Pre-synthesize the upcoming song's countdown clip during the current
-        # song so the 5-second NEXT countdown can play immediately.
+        if room.phase != "PLAYBACK" or song is None:
+            return
+        # Only prewarm near the end of playback so skipped/stopped songs don't
+        # burn TTS quota on clips that are never heard.
+        remaining_ms = room.playback_duration_ms - room.playback_position_ms
+        if room.playback_duration_ms <= 0 or remaining_ms > PREWARM_WINDOW_MS:
+            return
+        if remaining_ms < -PREWARM_WINDOW_MS:
+            return
+        # Pre-synthesize the upcoming song's countdown clip near the end of the
+        # current song so the NEXT countdown can play immediately.
         if room.queue:
             upcoming = room.queue[0]
             if upcoming is not room.now_playing:
@@ -993,12 +1088,8 @@ class AiDjService:
                     style=style,
                     gender=gender,
                 )
-        # Pre-synthesize the current song's score reaction during playback.
-        if (
-            room.phase == "PLAYBACK"
-            and song is not None
-            and room.planned_score is not None
-        ):
+        # Pre-synthesize the current song's score reaction near the end.
+        if room.planned_score is not None:
             score_text = build_announcement_text(
                 "SCORE",
                 song.title,
@@ -1086,6 +1177,7 @@ class AiDjService:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
+            self._note_provider_error(provider_id, exc)
             logger.info("AI DJ prewarm failed (%s): %s", provider_id, exc)
 
     def _task_done(self, code: str, task: asyncio.Task[None]) -> None:
@@ -1156,6 +1248,7 @@ class AiDjService:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
+            self._note_provider_error(provider_id, exc)
             logger.info("AI DJ generation failed for %s: %s", room.code, exc)
 
     async def close(self) -> None:

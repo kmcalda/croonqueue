@@ -12,7 +12,7 @@ data class RoomSettings(
     val songs_per_turn: Int = 2,
     val first_come_first_served: Boolean = false,
     val ai_dj_enabled: Boolean = false,
-    val ai_dj_provider: String = "auto",
+    val ai_dj_provider: String = "device",
     val ai_dj_language: String = "english",
     val ai_dj_style: String = "sarcastic",
     val ai_dj_gender: String = "male",
