@@ -207,12 +207,12 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "english": {
         "sarcastic": (
-            "Oh great, it's {name} with {title}. This should be interesting… good luck!",
+            "Oh great, it's {name} with {title}. This should be interesting. Good luck!",
             "Next up: {name} sings {title}. Let's see if the notes show up tonight.",
             "And now, {name} would like to sing {title}. We'll see how that goes.",
-            "Next up is {name} with {title}. No pressure… okay, maybe a little.",
+            "Next up is {name} with {title}. No pressure. Okay, maybe a little.",
             "Here comes {name} singing {title}. Let's hope the high notes are feeling brave.",
-            "Take the stage, {name}! {title} is up next. We're all rooting for you… mostly.",
+            "Take the stage, {name}! {title} is up next. We're all rooting for you. Mostly.",
             "It's {name}'s turn with {title}. The bar is low, folks, so there's room to impress.",
             "Up next, {name} takes on {title}. This is either karaoke gold or a memorable moment.",
         ),
@@ -232,8 +232,8 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
             "Here's {name} with {title}. Sit back, relax, and enjoy the music.",
             "Next up, {name} sings {title}. Keep it easy and let the song flow.",
             "Time for {name} with {title}. Just a smooth, laid-back karaoke moment.",
-            "Welcome {name} to the stage with {title}. Take a breath and enjoy every line.",
-            "Up next is {name} and {title}. No rush, just sing from a comfortable place.",
+            "Welcome, {name}, to the stage with {title}. Take a breath and enjoy every line.",
+            "Up next is {name} with {title}. No rush, just sing from a comfortable place.",
             "Let's slow things down for {name} with {title}. Relax and soak it in.",
         ),
         "roast": (
@@ -243,7 +243,7 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
             "Here comes {name} to sing {title}. Confidence detected, notes still loading.",
             "It's {name}'s turn with {title}. Let's see if the vocal cords got the memo.",
             "Up next, {name} takes on {title}. We'll call that a bold choice.",
-            "Get ready, everyone — {name} is singing {title}. Keep your applause handy.",
+            "Get ready, everyone! {name} is singing {title}. Keep your applause handy.",
             "Next on the mic is {name} with {title}. Hopefully the chorus is their friend.",
         ),
     },
@@ -253,7 +253,7 @@ SCORE_LINES: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
     "taglish": {
         "sarcastic": {
             "high": (
-                "Aba, {score} points! Ayos ah, {name}… may autotune ka ba?",
+                "Aba, {score} points! Ayos ah, {name}. May autotune ka ba?",
                 "Grabe, {score} points! {name}, akalain mo 'yon? Hindi lang confidence ang meron ka!",
                 "Wow, {score} points! {name}, may talent pala talaga, hindi lang lakas ng loob!",
                 "{score} points! Okay ha, {name}, baka kailangan na nating mag-alala sa career mo!",
@@ -347,22 +347,22 @@ SCORE_LINES: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
     "english": {
         "sarcastic": {
             "high": (
-                "{score} points! Not bad, {name}… did you secretly use autotune?",
+                "{score} points! Not bad, {name}. Did you secretly use autotune?",
                 "Wow, {score} points! Easy there, {name}, save some talent for the rest of us.",
                 "{score} points! Okay, {name}, we didn't see that coming.",
-                "{score} points, {name}! Fine, we admit it — that was actually good.",
+                "{score} points, {name}! Fine, we admit it. That was actually good.",
                 "Well, well, {score} points! {name}, someone's been practicing in secret.",
             ),
             "mid": (
                 "{score} points, {name}. Not a concert, but karaoke-approved.",
                 "Okay, {score} points, {name}. The effort was definitely there.",
-                "{score} points, {name}. Respectable — in a very generous kind of way.",
+                "{score} points, {name}. Respectable, in a very generous kind of way.",
                 "Alright, {score} points, {name}. The potential is showing, slowly but surely.",
                 "{score} points, {name}. Not bad enough to stop, not good enough to brag.",
             ),
             "low": (
                 "{score} points, {name}. Well, at least you tried!",
-                "{score} points, {name}. The videoke machine has seen worse… probably.",
+                "{score} points, {name}. The videoke machine has seen worse. Probably.",
                 "{score} points, {name}. Courage points are high, pitch points are low.",
                 "{score} points, {name}. That was a bold performance, in every sense.",
                 "{score} points, {name}. Let's just say the song deserved better.",
@@ -431,7 +431,7 @@ SCORE_LINES: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
             ),
             "low": (
                 "{score} points, {name}. At least the mic survived the experience.",
-                "{score} points, {name}. Bold choice—maybe pick an easier song next time.",
+                "{score} points, {name}. Bold choice. Maybe pick an easier song next time.",
                 "{score} points, {name}. The karaoke gods have spoken, and they're confused.",
                 "{score} points, {name}. At least you gave the neighbors something to talk about.",
                 "{score} points, {name}. Well, that's one way to make a lasting impression.",
@@ -500,6 +500,19 @@ def _clean_spoken_title(raw: str) -> str:
     return cleaned[:96] or "next song"
 
 
+def _normalize_spoken_punctuation(text: str) -> str:
+    normalized = (
+        str(text)
+        .replace("\u2026", ". ")
+        .replace("\u2014", ", ")
+        .replace("\u2013", ", ")
+    )
+    normalized = _WHITESPACE_RE.sub(" ", normalized).strip()
+    normalized = re.sub(r"\s+([,.;:!?])", r"\1", normalized)
+    normalized = re.sub(r"([.!?])(?:\s*\1)+", r"\1", normalized)
+    return normalized
+
+
 def build_announcement_text(
     phase: str,
     title: str,
@@ -529,7 +542,9 @@ def build_announcement_text(
         )
         index = (base + int(sequence)) % len(lines)
         template = lines[index]
-        return template.format(name=name, title=spoken_title, score=numeric_score)
+        return _normalize_spoken_punctuation(
+            template.format(name=name, title=spoken_title, score=numeric_score)
+        )
     lines = COUNTDOWN_LINES[language][style]
     base = int(
         hashlib.sha256(f"countdown:{language}:{style}".encode("utf-8")).hexdigest()[:8],
@@ -537,7 +552,9 @@ def build_announcement_text(
     )
     index = (base + int(sequence)) % len(lines)
     template = lines[index]
-    return template.format(name=name, title=spoken_title)
+    return _normalize_spoken_punctuation(
+        template.format(name=name, title=spoken_title)
+    )
 
 
 def pcm_to_wav(

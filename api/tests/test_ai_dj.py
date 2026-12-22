@@ -1666,6 +1666,8 @@ def test_announcement_template_packs_cover_languages_and_styles():
             assert len(set(countdown)) == len(countdown)
             for line in countdown:
                 assert "{name}" in line and "{title}" in line
+                assert "…" not in line and "—" not in line
+                assert line.endswith((".", "!", "?"))
                 rendered = line.format(name="Alex", title="Tyla - IS IT")
                 assert "Alex" in rendered and "Tyla - IS IT" in rendered
             total_lines += len(countdown)
@@ -1678,6 +1680,8 @@ def test_announcement_template_packs_cover_languages_and_styles():
                 for line in lines:
                     assert "{name}" in line and "{score}" in line
                     assert "{score} points" in line
+                    assert "…" not in line and "—" not in line
+                    assert line.endswith((".", "!", "?"))
                     rendered = line.format(name="Maya", score=88)
                     assert "Maya" in rendered and "88 points" in rendered
                 total_lines += len(lines)
@@ -1687,6 +1691,14 @@ def test_announcement_template_packs_cover_languages_and_styles():
             ai_dj.COUNTDOWN_LINES["english"][style]
         )
         assert ai_dj.SCORE_LINES["taglish"][style] != ai_dj.SCORE_LINES["english"][style]
+
+
+def test_announcement_text_normalizes_nonstandard_pause_punctuation():
+    text = ai_dj._normalize_spoken_punctuation(
+        "This should be interesting… good luck — mostly."
+    )
+    assert text == "This should be interesting. good luck, mostly."
+    assert "…" not in text and "—" not in text
 
 
 def test_announcement_text_rotates_with_sequence():
