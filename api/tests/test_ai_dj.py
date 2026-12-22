@@ -1430,6 +1430,98 @@ def test_announcement_template_packs_cover_languages_and_styles():
         assert ai_dj.SCORE_LINES["taglish"][style] != ai_dj.SCORE_LINES["english"][style]
 
 
+def test_announcement_text_rotates_with_sequence():
+    for language in ("taglish", "english"):
+        for style in ("sarcastic", "hype", "chill", "roast"):
+            countdown_lines = ai_dj.COUNTDOWN_LINES[language][style]
+            countdown = [
+                build_announcement_text(
+                    "INTRO",
+                    "Same Song",
+                    "Alex",
+                    None,
+                    language=language,
+                    style=style,
+                    sequence=index,
+                )
+                for index in range(len(countdown_lines))
+            ]
+            assert len(set(countdown)) == len(countdown_lines)
+            assert countdown[0] != countdown[1]
+            assert (
+                build_announcement_text(
+                    "INTRO",
+                    "Same Song",
+                    "Alex",
+                    None,
+                    language=language,
+                    style=style,
+                    sequence=len(countdown_lines),
+                )
+                == countdown[0]
+            )
+            for score, tier in ((95, "high"), (70, "mid"), (20, "low")):
+                score_lines = ai_dj.SCORE_LINES[language][style][tier]
+                rendered = {
+                    build_announcement_text(
+                        "SCORE",
+                        "Same Song",
+                        "Alex",
+                        score,
+                        language=language,
+                        style=style,
+                        sequence=index,
+                    )
+                    for index in range(len(score_lines))
+                }
+                assert len(rendered) == len(score_lines)
+
+
+def test_ai_dj_service_uses_song_added_order_sequence():
+    service = RoomService(FakeSearchProvider(), clock=_FakeClock(), rng=random.Random(13))
+    room = service.create_room()
+    service.handle_host_command(
+        room, HostCommand(command="set_ai_dj", ai_dj_enabled=True)
+    )
+    joined = service.join_guest(room, "Alice")
+    guest = service.require_guest(room, joined.token)
+    first_page = asyncio.run(service.guest_search(room, guest, "alpha", None))
+    second_page = asyncio.run(service.guest_search(room, guest, "beta", None))
+    service.add_song(room, guest, first_page.results[0].video_id)
+    second = service.add_song(room, guest, second_page.results[0].video_id)
+    assert second.added_order == 1
+
+    dj = AiDjService({}, device_enabled=True)
+    dj.ensure_room(room)
+    assert room.dj_announcement is not None
+
+    service.handle_host_command(room, HostCommand(command="stop"))
+    service.handle_host_command(room, HostCommand(command="play"))
+    assert room.phase == "INTRO"
+    assert room.now_playing is not None and room.now_playing.id == second.id
+    dj.ensure_room(room)
+    assert room.dj_announcement is not None
+    expected = build_announcement_text(
+        "INTRO",
+        second.title,
+        second.added_by,
+        None,
+        language=room.settings.ai_dj_language,
+        style=room.settings.ai_dj_style,
+        sequence=second.added_order,
+    )
+    without_sequence = build_announcement_text(
+        "INTRO",
+        second.title,
+        second.added_by,
+        None,
+        language=room.settings.ai_dj_language,
+        style=room.settings.ai_dj_style,
+    )
+    assert expected != without_sequence
+    assert room.dj_announcement.text == expected
+
+
 def test_gemini_tts_voice_mapping_and_persona_metadata():
     captured: list[dict] = []
 

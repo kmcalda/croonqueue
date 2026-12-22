@@ -451,6 +451,7 @@ def build_announcement_text(
     *,
     language: str = "english",
     style: str = "sarcastic",
+    sequence: int = 0,
 ) -> str:
     language = language if language in LANGUAGES else "english"
     style = style if style in STYLES else "sarcastic"
@@ -465,14 +466,20 @@ def build_announcement_text(
         else:
             tier = "low"
         lines = SCORE_LINES[language][style][tier]
-        key = f"score:{language}:{style}:{numeric_score}:{name}:{title}"
-        index = int(hashlib.sha256(key.encode("utf-8")).hexdigest()[:8], 16)
-        template = lines[index % len(lines)]
+        base = int(
+            hashlib.sha256(f"score:{language}:{style}:{tier}".encode("utf-8")).hexdigest()[:8],
+            16,
+        )
+        index = (base + int(sequence)) % len(lines)
+        template = lines[index]
         return template.format(name=name, title=spoken_title, score=numeric_score)
     lines = COUNTDOWN_LINES[language][style]
-    key = f"countdown:{language}:{style}:{name}:{title}"
-    index = int(hashlib.sha256(key.encode("utf-8")).hexdigest()[:8], 16)
-    template = lines[index % len(lines)]
+    base = int(
+        hashlib.sha256(f"countdown:{language}:{style}".encode("utf-8")).hexdigest()[:8],
+        16,
+    )
+    index = (base + int(sequence)) % len(lines)
+    template = lines[index]
     return template.format(name=name, title=spoken_title)
 
 
@@ -1045,6 +1052,7 @@ class AiDjService:
                     room.score,
                     language=language,
                     style=style,
+                    sequence=song.added_order,
                 )
                 if device_mode:
                     clip_id = hashlib.sha256(
@@ -1102,6 +1110,7 @@ class AiDjService:
                     None,
                     language=language,
                     style=style,
+                    sequence=upcoming.added_order,
                 )
                 self._ensure_prewarm(
                     next_text,
@@ -1121,6 +1130,7 @@ class AiDjService:
                 room.planned_score,
                 language=language,
                 style=style,
+                sequence=song.added_order,
             )
             self._ensure_prewarm(
                 score_text,
