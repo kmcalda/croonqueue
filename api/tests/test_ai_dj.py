@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import random
+import re
 import threading
 import time
 import wave
@@ -265,8 +266,11 @@ def test_ai_dj_score_announcement_and_failure_fallback(tmp_path):
             lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
         )
         assert score_announcement["phase"] == "SCORE"
-        assert "Alice" in score_announcement["text"]
-        assert f"{room.score} points" in score_announcement["text"]
+        score_text = score_announcement["text"]
+        assert "Alice" not in score_text
+        assert "Maya" not in score_text
+        assert not re.search(r"\b(points?|stars?)\b", score_text, re.IGNORECASE)
+        assert not any(ch.isdigit() for ch in score_text)
 
         # A failing synthesizer should simply skip the announcement.
         synth.fail = True
@@ -421,11 +425,14 @@ def test_build_announcement_text_taglish_and_cleanup():
     assert "Official Video" not in line
 
     high = build_announcement_text("SCORE", "Song", "Maya", 95, language="taglish")
-    assert "95 points" in high and "Maya" in high
     mid = build_announcement_text("SCORE", "Song", "Maya", 70, language="taglish")
-    assert "70 points" in mid and "Maya" in mid
     low = build_announcement_text("SCORE", "Song", "Maya", 20, language="taglish")
-    assert "20 points" in low and "Maya" in low
+    for line in (high, mid, low):
+        lower = line.lower()
+        assert "Maya" not in line
+        assert not re.search(r"\b(points?|stars?)\b", lower)
+        assert not any(ch.isdigit() for ch in line)
+        assert "{" not in line
     assert build_announcement_text("NEXT", "Song", "Maya", None) == (
         build_announcement_text("NEXT", "Song", "Maya", None)
     )
@@ -561,12 +568,12 @@ def test_gemini_score_prompt_is_judge_roast():
             transport=httpx.MockTransport(handler)
         ) as client:
             synth = GeminiTtsSynthesizer(api_key="test-key", client=client)
-            await synth.synthesize("Aba, 92 points! Not bad ha, Alex!", phase="SCORE")
+            await synth.synthesize("Aba, not bad ha!", phase="SCORE")
 
     asyncio.run(run())
     payload = json.loads(str(captured["json"]))
     part = payload["contents"][0]["parts"][0]
-    assert part["text"] == "Aba, 92 points! Not bad ha, Alex!"
+    assert part["text"] == "Aba, not bad ha!"
     assert "score reaction" in part["speechMetadata"]["style"]
     assert "React to this karaoke score" not in part["text"]
 
@@ -1783,8 +1790,10 @@ def test_build_announcement_text_languages_and_styles():
                     language=language,
                     style=style,
                 )
-                assert f"{score} points" in line
-                assert "Maya" in line
+                assert "Maya" not in line
+                assert not re.search(r"\b(points?|stars?)\b", line, re.IGNORECASE)
+                assert not any(ch.isdigit() for ch in line)
+                assert "{" not in line
                 assert "Song" not in line
 
 
@@ -1809,12 +1818,14 @@ def test_announcement_template_packs_cover_languages_and_styles():
                 assert len(lines) >= 5
                 assert len(set(lines)) == len(lines)
                 for line in lines:
-                    assert "{name}" in line and "{score}" in line
-                    assert "{score} points" in line
+                    assert "{" not in line and "}" not in line
+                    assert not re.search(r"\b(points?|stars?)\b", line, re.IGNORECASE)
+                    assert not any(ch.isdigit() for ch in line)
+                    assert "Maya" not in line
                     assert "…" not in line and "—" not in line
                     assert line.endswith((".", "!", "?"))
-                    rendered = line.format(name="Maya", score=88)
-                    assert "Maya" in rendered and "88 points" in rendered
+                    rendered = line
+                    assert "Maya" not in rendered
                 total_lines += len(lines)
     assert total_lines >= 184
     for style in ("sarcastic", "hype", "chill", "roast"):
