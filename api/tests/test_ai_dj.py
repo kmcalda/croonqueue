@@ -2446,13 +2446,13 @@ def test_edge_tts_provider_voices_style_and_caching(monkeypatch):
             "text": "Hello Taglish",
             "voice": "fil-PH-BlessicaNeural",
             "rate": "+16%",
-            "pitch": "+15Hz",
+            "pitch": "-8Hz",
         },
         {
             "text": "Roast",
             "voice": "fil-PH-AngeloNeural",
             "rate": "+6%",
-            "pitch": "-12Hz",
+            "pitch": "-8Hz",
         },
         {
             "text": "Chill",
@@ -2464,7 +2464,7 @@ def test_edge_tts_provider_voices_style_and_caching(monkeypatch):
             "text": "Default",
             "voice": "en-US-AndrewMultilingualNeural",
             "rate": "-2%",
-            "pitch": "-2Hz",
+            "pitch": "-8Hz",
         },
     ]
     assert synth.cache_identity(

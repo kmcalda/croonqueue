@@ -133,10 +133,10 @@ EDGE_VOICES = {
 }
 
 EDGE_STYLE_PARAMS = {
-    "sarcastic": ("-2%", "-2Hz"),
-    "hype": ("+16%", "+15Hz"),
+    "sarcastic": ("-2%", "-8Hz"),
+    "hype": ("+16%", "-8Hz"),
     "chill": ("-10%", "-8Hz"),
-    "roast": ("+6%", "-12Hz"),
+    "roast": ("+6%", "-8Hz"),
 }
 
 EDGE_TTS_OUTPUT_FORMAT = "audio-24khz-96kbitrate-mono-mp3"
