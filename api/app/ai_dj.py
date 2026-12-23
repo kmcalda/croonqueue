@@ -258,8 +258,8 @@ SCORE_LINES: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
         "sarcastic": {
             "high": (
                 "Aba, ayos ah! May autotune ka ba, o sadyang maganda lang talaga ang tono mo ngayong gabi?",
-                "Grabe, akalain mo 'yon? Hindi lang confidence ang meron ka, may talent ka pala talaga!",
-                "Wow, may talent pala talaga, hindi lang lakas ng loob! Sana nga hindi lang ngayon?",
+                "Grabe, akalain mo 'yon? Hindi lang confidence ang meron ka, may talento ka pala talaga!",
+                "Wow, may talento pala talaga, hindi lang lakas ng loob! Sana nga hindi lang ngayon?",
                 "Okay, baka kailangan na nating mag-alala sa career mo! Ang galing e, parang hindi ka nagkakamali ng nota ngayong gabi.",
                 "Shesh, ang lakas ng dating, parang propesyonal! Pero huwag kang masyadong mayabang... baka mawala ang autotune mo bukas.",
             ),
