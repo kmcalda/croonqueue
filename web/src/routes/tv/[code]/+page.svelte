@@ -1018,7 +1018,11 @@
 			}
 			reportState('PAUSED');
 		} else if (command === 'stop') {
-			stopPlayback();
+			// Phase transitions broadcast the next snapshot before this queued stop
+			// command; the snapshot handler already stopped the previous video and
+			// may have started the new phase's DJ clip or countdown preload. Only
+			// stop a lingering active video engine, without killing the new DJ clip.
+			if (engine !== null) stopPlayback(true);
 		}
 	}
 
@@ -1675,7 +1679,7 @@
 		})();
 	}
 
-	function stopPlayback() {
+	function stopPlayback(keepDj = false) {
 		playRequestToken += 1;
 		pendingIframePlay = null;
 		pendingPauseAfterLoad = false;
@@ -1711,7 +1715,7 @@
 		}
 		countdownHold = false;
 		clearCountdownExit();
-		stopDjPlayback();
+		if (!keepDj) stopDjPlayback();
 	}
 
 	function stateName(raw: number): string {
@@ -2470,7 +2474,9 @@
 						</div>
 					</div>
 				</div>
-				<ConfettiBurst />
+				<ConfettiBurst
+					hold={Boolean(room?.countdown_waiting_for_dj) || djSpeaking}
+				/>
 			{:else}
 				<div class="tv-overlay-content">
 					<div class="tv-stage-card">

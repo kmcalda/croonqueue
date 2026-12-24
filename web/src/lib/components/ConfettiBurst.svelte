@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 
+	let { hold = false }: { hold?: boolean } = $props();
+
 	interface ConfettiPiece {
 		x: number;
 		phase: number;
@@ -62,13 +64,9 @@
 			context.setTransform(scale, 0, 0, scale, 0, 0);
 		};
 
-		const draw = (progress: number) => {
+		const draw = (progress: number, fadeOut: number) => {
 			context.clearRect(0, 0, width, height);
-			if (progress <= 0) return;
-			const fadeOut = Math.min(
-				1,
-				((1 - progress) * DURATION_MS) / FADE_OUT_MS
-			);
+			if (progress <= 0 || fadeOut <= 0) return;
 			for (const piece of pieces) {
 				const y = height * ((((progress * piece.speed + piece.phase) % 1) * 1.1) - 0.05);
 				const x =
@@ -86,14 +84,29 @@
 		};
 
 		let startTime = 0;
+		let fadeStart: number | null = null;
 		const frame = (now: number) => {
 			const elapsed = now - startTime;
-			if (elapsed >= DURATION_MS) {
-				context.clearRect(0, 0, width, height);
-				frameId = null;
+			if (hold) {
+				if (fadeStart !== null) fadeStart = null;
+				draw(elapsed / DURATION_MS, 1);
+				frameId = requestAnimationFrame(frame);
 				return;
 			}
-			draw(elapsed / DURATION_MS);
+			if (fadeStart === null && elapsed >= DURATION_MS - FADE_OUT_MS) {
+				fadeStart = now;
+			}
+			if (fadeStart !== null) {
+				const fadeElapsed = now - fadeStart;
+				if (fadeElapsed >= FADE_OUT_MS) {
+					context.clearRect(0, 0, width, height);
+					frameId = null;
+					return;
+				}
+				draw(elapsed / DURATION_MS, 1 - fadeElapsed / FADE_OUT_MS);
+			} else {
+				draw(elapsed / DURATION_MS, 1);
+			}
 			frameId = requestAnimationFrame(frame);
 		};
 
