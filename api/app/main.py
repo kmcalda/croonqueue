@@ -42,6 +42,7 @@ from .admin import (
     AdminTotals,
 )
 from .ai_dj import (
+    DEFAULT_PROVIDER,
     DEVICE_PROVIDER,
     AiDjService,
     TtsSynthesizer,
@@ -397,7 +398,7 @@ def create_app(
 
     def tv_supports_ai_dj(room: Room) -> bool:
         needs_device_tts = (
-            room.settings.ai_dj_provider or DEVICE_PROVIDER
+            room.settings.ai_dj_provider or DEFAULT_PROVIDER
         ) == DEVICE_PROVIDER
         if not needs_device_tts:
             return hub.tv_supports_ai_dj(room.code)

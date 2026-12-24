@@ -55,6 +55,13 @@ logger = logging.getLogger("croonqueue.ai_dj")
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash-tts"
 DEFAULT_GEMINI_VOICE = "Kore"
 DEFAULT_CLOUDFLARE_MODEL = "@cf/deepgram/aura-2-en"
+DEFAULT_FISH_MODEL = "s3-pro-free"
+DEFAULT_PROVIDER = "fish"
+DEFAULT_LANGUAGE = "taglish"
+FISH_API_URL = "https://api.fish.audio/v1/tts"
+FISH_MAX_ATTEMPTS = 2
+FISH_RETRY_DELAY_SECONDS = 0.25
+FISH_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 DEFAULT_SAMPLE_RATE = 24000
 DEFAULT_CHANNELS = 1
 MAX_CLIPS = 128
@@ -63,7 +70,7 @@ SYNTH_TIMEOUT_SECONDS = 12.0
 PREWARM_WINDOW_MS = 30_000
 DJ_PHASES = {"INTRO", "NEXT", "SCORE"}
 
-PROVIDERS = ("gemini", "cloudflare", "edge")
+PROVIDERS = ("gemini", "cloudflare", "edge", "fish")
 DEVICE_PROVIDER = "device"
 ALL_PROVIDERS = (DEVICE_PROVIDER, *PROVIDERS)
 PROVIDER_LABELS = {
@@ -71,18 +78,21 @@ PROVIDER_LABELS = {
     "gemini": "Gemini TTS",
     "cloudflare": "Cloudflare Aura-2",
     "edge": "Edge TTS (Neural)",
+    "fish": "Fish Audio S3 Pro (Free)",
 }
 PROVIDER_LANGUAGES = {
     "device": ("taglish", "english"),
     "gemini": ("taglish", "english"),
     "cloudflare": ("english",),
     "edge": ("taglish", "english"),
+    "fish": ("taglish", "english"),
 }
 PROVIDER_GENDERS = {
     "device": ("female",),
     "gemini": ("female", "male"),
     "cloudflare": ("female", "male"),
     "edge": ("female", "male"),
+    "fish": ("female", "male"),
 }
 LANGUAGES = ("taglish", "english")
 STYLES = ("sarcastic", "hype", "chill", "roast")
@@ -137,6 +147,13 @@ EDGE_STYLE_PARAMS = {
     "hype": ("+16%", "-8Hz"),
     "chill": ("-10%", "-8Hz"),
     "roast": ("+6%", "-8Hz"),
+}
+
+FISH_STYLE_DIRECTIONS = {
+    "sarcastic": ("[sarcastic, playful, teasing]", 1.0),
+    "hype": ("[excited, energetic]", 1.12),
+    "chill": ("[calm, relaxed, friendly]", 0.92),
+    "roast": ("[sarcastic, confident, mocking]", 1.02),
 }
 
 EDGE_TTS_OUTPUT_FORMAT = "audio-24khz-96kbitrate-mono-mp3"
@@ -476,6 +493,8 @@ def _provider_configured(provider: str) -> bool:
             return False
         disabled = os.environ.get("EDGE_TTS_ENABLED", "").strip().lower()
         return disabled not in {"0", "false", "no", "off"}
+    if provider == "fish":
+        return bool(os.environ.get("FISH_API_KEY", "").strip())
     return False
 
 
@@ -1177,6 +1196,144 @@ class EdgeTtsSynthesizer:
         raise EdgeTtsError("Edge TTS returned no playable audio")
 
 
+class FishTtsError(RuntimeError):
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class FishTtsSynthesizer:
+    """Fish Audio S3 Pro (free tier by default) via the Fish REST API."""
+
+    default_audio_format = "mp3"
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        model: str | None = None,
+        voice_id: str | None = None,
+        *,
+        client: httpx.AsyncClient | None = None,
+    ):
+        self.api_key = (api_key or os.environ.get("FISH_API_KEY", "")).strip()
+        self.model = (
+            model or os.environ.get("AI_DJ_FISH_MODEL") or DEFAULT_FISH_MODEL
+        ).strip() or DEFAULT_FISH_MODEL
+        self.voice_id = (
+            voice_id or os.environ.get("AI_DJ_FISH_VOICE_ID") or ""
+        ).strip()
+        self.voice = f"fish:{self.model}:{self.voice_id or 'default'}"
+        self._client = client
+
+    def cache_identity(
+        self,
+        *,
+        phase: str,
+        language: str,
+        style: str,
+        gender: str,
+    ) -> str:
+        return (
+            f"fish:{self.model}:{self.voice_id or 'default'}:"
+            f"{language}:{style}:{gender}:{phase}"
+        )
+
+    @staticmethod
+    def _directed_text(text: str, style: str) -> tuple[str, float]:
+        cue, speed = FISH_STYLE_DIRECTIONS.get(
+            style, FISH_STYLE_DIRECTIONS["sarcastic"]
+        )
+        return f"{cue} {text}", speed
+
+    async def _request_once(self, payload: dict[str, Any]) -> bytes:
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+            "model": self.model,
+        }
+        if self._client is not None:
+            response = await self._client.post(
+                FISH_API_URL, json=payload, headers=headers
+            )
+        else:
+            async with httpx.AsyncClient(timeout=SYNTH_TIMEOUT_SECONDS) as client:
+                response = await client.post(
+                    FISH_API_URL, json=payload, headers=headers
+                )
+        if response.status_code >= 400:
+            detail = ""
+            try:
+                body = response.json()
+                if isinstance(body, dict):
+                    detail = str(body.get("message") or body.get("error") or "").strip()
+            except ValueError:
+                detail = ""
+            suffix = f": {detail}" if detail else ""
+            raise FishTtsError(
+                f"Fish Audio TTS request failed ({response.status_code}){suffix}",
+                status_code=response.status_code,
+            )
+        return response.content
+
+    async def synthesize(
+        self,
+        text: str,
+        *,
+        phase: str = "INTRO",
+        language: str = "english",
+        style: str = "sarcastic",
+        gender: str = "male",
+    ) -> bytes:
+        if not self.api_key:
+            raise FishTtsError("FISH_API_KEY is not configured")
+        language = language if language in LANGUAGES else "english"
+        style = style if style in STYLES else "sarcastic"
+        gender = gender if gender in GENDERS else "male"
+        directed_text, speed = self._directed_text(text, style)
+        payload: dict[str, Any] = {
+            "text": directed_text,
+            "format": "mp3",
+            "mp3_bitrate": 128,
+            "normalize": True,
+            "prosody": {"speed": speed, "volume": 0},
+        }
+        if self.voice_id:
+            payload["reference_id"] = self.voice_id
+
+        for attempt in range(1, FISH_MAX_ATTEMPTS + 1):
+            try:
+                payload_bytes = await self._request_once(payload)
+                if not payload_bytes or detect_audio_format(payload_bytes) != "mp3":
+                    raise FishTtsError("Fish Audio returned no playable audio")
+                return payload_bytes
+            except asyncio.CancelledError:
+                raise
+            except FishTtsError as exc:
+                status = exc.status_code
+                transient = status is None or status == 429 or status >= 500
+                if not transient or attempt >= FISH_MAX_ATTEMPTS:
+                    raise
+                logger.info(
+                    "Fish Audio TTS attempt %s/%s failed (%s); retrying",
+                    attempt,
+                    FISH_MAX_ATTEMPTS,
+                    exc,
+                )
+                await asyncio.sleep(FISH_RETRY_DELAY_SECONDS)
+            except Exception as exc:  # noqa: BLE001
+                wrapped = FishTtsError(f"Fish Audio TTS request failed: {exc}")
+                if attempt >= FISH_MAX_ATTEMPTS:
+                    raise wrapped from exc
+                logger.info(
+                    "Fish Audio TTS attempt %s/%s failed (%s); retrying",
+                    attempt,
+                    FISH_MAX_ATTEMPTS,
+                    wrapped,
+                )
+                await asyncio.sleep(FISH_RETRY_DELAY_SECONDS)
+        raise FishTtsError("Fish Audio returned no playable audio")
+
+
 def default_synthesizers() -> dict[str, TtsSynthesizer]:
     disabled = os.environ.get("AI_DJ_ENABLED", "").strip().lower()
     if disabled in {"0", "false", "no", "off"}:
@@ -1188,11 +1345,15 @@ def default_synthesizers() -> dict[str, TtsSynthesizer]:
         synthesizers["cloudflare"] = CloudflareTtsSynthesizer()
     if _provider_configured("edge"):
         synthesizers["edge"] = EdgeTtsSynthesizer()
+    if _provider_configured("fish"):
+        synthesizers["fish"] = FishTtsSynthesizer()
     return synthesizers
 
 
 def default_synthesizer() -> TtsSynthesizer | None:
     synthesizers = default_synthesizers()
+    if "fish" in synthesizers:
+        return synthesizers["fish"]
     if "gemini" in synthesizers:
         return synthesizers["gemini"]
     if "cloudflare" in synthesizers:
@@ -1257,14 +1418,17 @@ class AiDjService:
         )
         if not quota_error:
             return
-        if provider == "edge":
-            self._provider_blocked_until[provider] = (
-                time.monotonic() + EDGE_RATE_LIMIT_COOLDOWN_SECONDS
+        if provider in {"edge", "fish"}:
+            cooldown = (
+                FISH_RATE_LIMIT_COOLDOWN_SECONDS
+                if provider == "fish"
+                else EDGE_RATE_LIMIT_COOLDOWN_SECONDS
             )
+            self._provider_blocked_until[provider] = time.monotonic() + cooldown
             logger.warning(
                 "AI DJ provider %s cooling down for %ss: %s",
                 provider,
-                EDGE_RATE_LIMIT_COOLDOWN_SECONDS,
+                cooldown,
                 exc,
             )
             return
@@ -1324,6 +1488,8 @@ class AiDjService:
             order = ("cloudflare", "gemini")
         elif provider == "edge":
             order = ("edge",)
+        elif provider == "fish":
+            order = ("fish",)
         else:
             return None, None
         for candidate in order:
@@ -1390,7 +1556,7 @@ class AiDjService:
         language = (
             settings.ai_dj_language
             if settings.ai_dj_language in LANGUAGES
-            else "english"
+            else DEFAULT_LANGUAGE
         )
         style = resolve_ai_dj_style(
             room,
@@ -1398,7 +1564,7 @@ class AiDjService:
             getattr(room, "now_playing", None),
         )
         gender = settings.ai_dj_gender if settings.ai_dj_gender in GENDERS else "male"
-        provider = settings.ai_dj_provider or DEVICE_PROVIDER
+        provider = settings.ai_dj_provider or DEFAULT_PROVIDER
         return provider, language, style, gender
 
     @staticmethod
@@ -1428,14 +1594,14 @@ class AiDjService:
             provider_id, synth = self.resolve_synthesizer(provider, language)
         existing = self._tasks.get(room.code)
         if (
-            provider == "edge"
+            provider in {"edge", "fish"}
             and provider_id is None
             and room.settings.ai_dj_enabled
-            and self.provider_quota_blocked("edge")
-            and "edge" in self.synthesizers
+            and self.provider_quota_blocked(provider)
+            and provider in self.synthesizers
         ):
-            # Edge is manual-only; a transient rate limit should not disable
-            # the room's AI DJ or leave its countdown pre-held silently.
+            # Edge and Fish are manual-only transient rate limits; cooling down
+            # must not disable the room's AI DJ or leave its countdown pre-held.
             if existing is not None:
                 self._cancel_task(room.code)
             self._notify_generation_failed(room, room.dj_key)

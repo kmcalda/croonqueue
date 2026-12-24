@@ -2,6 +2,7 @@ import asyncio
 import base64
 import io
 import json
+import os
 import random
 import re
 import threading
@@ -20,6 +21,8 @@ from app.ai_dj import (
     CloudflareTtsSynthesizer,
     EdgeTtsError,
     EdgeTtsSynthesizer,
+    FishTtsError,
+    FishTtsSynthesizer,
     GeminiTtsError,
     GeminiTtsSynthesizer,
     build_announcement_text,
@@ -159,7 +162,8 @@ def test_ai_dj_defaults_off_and_generates_countdown_announcement(ai_dj_env):
     ).json()
     assert host_state["ai_dj_available"] is True
     assert host_state["room"]["settings"]["ai_dj_enabled"] is False
-    assert host_state["room"]["settings"]["ai_dj_provider"] == "device"
+    assert host_state["room"]["settings"]["ai_dj_provider"] == "fish"
+    assert host_state["room"]["settings"]["ai_dj_language"] == "taglish"
 
     missing = client.post(
         f"/api/rooms/{code}/host/command",
@@ -908,6 +912,18 @@ def test_ai_dj_countdown_gating_uses_tv_capabilities(ai_dj_env):
     # Device Voice needs a TV that can speak (Android TTS or browser TTS);
     # clip playback alone is not enough.
     code, pin, tv_token, guest_token = _setup_room(client)
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "device"}
+        ).status_code
+        == 200
+    )
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "english"}
+        ).status_code
+        == 200
+    )
     _set_ai_dj(client, code, pin, True)
     with client.websocket_connect(
         f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1"
@@ -919,6 +935,18 @@ def test_ai_dj_countdown_gating_uses_tv_capabilities(ai_dj_env):
 
     # Web TV can notify the server once browser TTS voices are available.
     code, pin, tv_token, guest_token = _setup_room(client)
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "device"}
+        ).status_code
+        == 200
+    )
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "english"}
+        ).status_code
+        == 200
+    )
     _set_ai_dj(client, code, pin, True)
     with client.websocket_connect(
         f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1"
@@ -958,6 +986,12 @@ def test_ai_dj_taglish_device_tts_requires_tv_taglish_capability(ai_dj_env):
     code, pin, tv_token, guest_token = _setup_room(client)
     assert (
         _host_command(
+            client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "device"}
+        ).status_code
+        == 200
+    )
+    assert (
+        _host_command(
             client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "taglish"}
         ).status_code
         == 200
@@ -976,6 +1010,12 @@ def test_ai_dj_taglish_device_tts_requires_tv_taglish_capability(ai_dj_env):
     # A TV with a Filipino/Tagalog/Philippine voice enables short pre-held
     # Taglish announcements.
     code, pin, tv_token, guest_token = _setup_room(client)
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "device"}
+        ).status_code
+        == 200
+    )
     assert (
         _host_command(
             client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "taglish"}
@@ -1024,6 +1064,18 @@ def test_tv_websocket_dj_state_holds_timer(ai_dj_env):
 def test_tv_websocket_preholds_countdown_until_dj_finishes(ai_dj_env):
     client, _synth, app = ai_dj_env
     code, pin, tv_token, guest_token = _setup_room(client)
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "device"}
+        ).status_code
+        == 200
+    )
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "english"}
+        ).status_code
+        == 200
+    )
     _set_ai_dj(client, code, pin, True)
     with client.websocket_connect(
         f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1&device_tts=1"
@@ -1065,7 +1117,7 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     ).json()
     capabilities = host["ai_dj_capabilities"]
     providers = {provider["id"]: provider for provider in capabilities["providers"]}
-    assert list(providers) == ["device", "gemini", "cloudflare", "edge"]
+    assert list(providers) == ["device", "gemini", "cloudflare", "edge", "fish"]
     assert providers["device"]["available"] is True
     assert providers["device"]["languages"] == ["taglish", "english"]
     assert providers["device"]["genders"] == ["female"]
@@ -1079,6 +1131,9 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
     assert providers["edge"]["available"] is False
     assert providers["edge"]["languages"] == ["taglish", "english"]
     assert providers["edge"]["genders"] == ["female", "male"]
+    assert providers["fish"]["available"] is False
+    assert providers["fish"]["languages"] == ["taglish", "english"]
+    assert providers["fish"]["genders"] == ["female", "male"]
     assert capabilities["languages"] == ["taglish", "english"]
     assert capabilities["styles"] == ["random", "sarcastic", "hype", "chill", "roast"]
     assert capabilities["genders"] == ["female", "male"]
@@ -1086,8 +1141,8 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
 
     settings = host["room"]["settings"]
     assert settings["ai_dj_enabled"] is False
-    assert settings["ai_dj_provider"] == "device"
-    assert settings["ai_dj_language"] == "english"
+    assert settings["ai_dj_provider"] == "fish"
+    assert settings["ai_dj_language"] == "taglish"
     assert settings["ai_dj_style"] == "random"
     assert settings["ai_dj_gender"] == "female"
     assert settings["ai_dj_phases"] == "both"
@@ -1097,12 +1152,12 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
         {"command": "set_ai_dj_provider", "ai_dj_provider": "wat"},
         {"command": "set_ai_dj_provider", "ai_dj_provider": "cloudflare"},
         {"command": "set_ai_dj_provider", "ai_dj_provider": "edge"},
+        {"command": "set_ai_dj_provider", "ai_dj_provider": "fish"},
         {"command": "set_ai_dj_language", "ai_dj_language": "spanish"},
         {"command": "set_ai_dj_style", "ai_dj_style": "angry"},
         {"command": "set_ai_dj_style"},
         {"command": "set_ai_dj_gender", "ai_dj_gender": "robot"},
         {"command": "set_ai_dj_gender"},
-        {"command": "set_ai_dj_gender", "ai_dj_gender": "male"},
         {"command": "set_ai_dj_phases"},
         {"command": "set_ai_dj_phases", "ai_dj_phases": "sometimes"},
     )
@@ -1175,6 +1230,7 @@ def test_ai_dj_capabilities_and_setting_validation(ai_dj_env):
 
 def test_ai_dj_device_provider_is_immediate_and_cloud_free(tmp_path, monkeypatch):
     for key in (
+        "FISH_API_KEY",
         "GEMINI_API_KEY",
         "CLOUDFLARE_ACCOUNT_ID",
         "CLOUDFLARE_API_TOKEN",
@@ -1195,12 +1251,25 @@ def test_ai_dj_device_provider_is_immediate_and_cloud_free(tmp_path, monkeypatch
         assert providers["device"]["available"] is True
         assert providers["device"]["genders"] == ["female"]
         assert providers["device"]["languages"] == ["taglish", "english"]
+        assert providers["fish"]["available"] is False
         assert providers["gemini"]["available"] is False
         assert providers["cloudflare"]["available"] is False
         settings = host["room"]["settings"]
-        assert settings["ai_dj_provider"] == "device"
-        assert settings["ai_dj_language"] == "english"
+        assert settings["ai_dj_provider"] == "fish"
+        assert settings["ai_dj_language"] == "taglish"
         assert settings["ai_dj_gender"] == "female"
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "device"}
+            ).status_code
+            == 200
+        )
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "english"}
+            ).status_code
+            == 200
+        )
 
         _set_ai_dj(client, code, pin, True)
         result = _add_song(client, code, guest_token)
@@ -1290,12 +1359,12 @@ def test_ai_dj_explicit_online_fallback_and_auto_disable_without_device():
     clock = _FakeClock()
     service = RoomService(FakeSearchProvider(), clock=clock, rng=random.Random(17))
     room = service.create_room()
-    assert (
-        service.handle_host_command(
-            room,
-            HostCommand(command="set_ai_dj_provider", ai_dj_provider="gemini"),
-        )
-        is None
+    service.handle_host_command(
+        room,
+        HostCommand(command="set_ai_dj_provider", ai_dj_provider="gemini"),
+    )
+    service.handle_host_command(
+        room, HostCommand(command="set_ai_dj_language", ai_dj_language="english")
     )
     service.handle_host_command(
         room, HostCommand(command="set_ai_dj", ai_dj_enabled=True)
@@ -1401,6 +1470,12 @@ def test_ai_dj_quota_state_exposed_in_host_capabilities(ai_dj_env):
 def test_ai_dj_phase_modes_device_announcements(ai_dj_env):
     client, _synth, app = ai_dj_env
     code, pin, tv_token, guest_token = _setup_room(client)
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "device"}
+        ).status_code
+        == 200
+    )
     _set_ai_dj(client, code, pin, True)
     assert (
         _host_command(
@@ -1503,6 +1578,12 @@ def test_ai_dj_auto_english_falls_back_to_gemini(ai_dj_env):
         ).status_code
         == 200
     )
+    assert (
+        _host_command(
+            client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "english"}
+        ).status_code
+        == 200
+    )
     _set_ai_dj(client, code, pin, True)
     _add_song(client, code, guest_token)
     announcement = _wait_for(
@@ -1536,9 +1617,15 @@ def test_ai_dj_cloudflare_routing_language_rules_and_mp3(tmp_path):
         assert providers["cloudflare"]["available"] is True
 
         settings = host["room"]["settings"]
-        assert settings["ai_dj_provider"] == "device"
-        assert settings["ai_dj_language"] == "english"
+        assert settings["ai_dj_provider"] == "fish"
+        assert settings["ai_dj_language"] == "taglish"
         assert settings["ai_dj_gender"] == "female"
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "english"}
+            ).status_code
+            == 200
+        )
         assert (
             _host_command(
                 client, code, pin, {"command": "set_ai_dj_style", "ai_dj_style": "sarcastic"}
@@ -1774,6 +1861,12 @@ def test_ai_dj_score_preassigned_hidden_and_prewarmed(tmp_path):
             ).status_code
             == 200
         )
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "english"}
+            ).status_code
+            == 200
+        )
         _set_ai_dj(client, code, pin, True)
         result = _add_song(client, code, guest_token)
         room = app.state.service.rooms[code]
@@ -1866,6 +1959,12 @@ def test_ai_dj_next_prewarm_uses_same_random_style_as_announcement(tmp_path):
         assert (
             _host_command(
                 client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"}
+            ).status_code
+            == 200
+        )
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_language", "ai_dj_language": "english"}
             ).status_code
             == 200
         )
@@ -2108,6 +2207,9 @@ def test_announcement_text_rotates_with_sequence():
 def test_ai_dj_service_uses_song_added_order_sequence():
     service = RoomService(FakeSearchProvider(), clock=_FakeClock(), rng=random.Random(13))
     room = service.create_room()
+    service.handle_host_command(
+        room, HostCommand(command="set_ai_dj_provider", ai_dj_provider="device")
+    )
     service.handle_host_command(
         room, HostCommand(command="set_ai_dj", ai_dj_enabled=True)
     )
@@ -2625,3 +2727,245 @@ def test_ai_dj_edge_provider_generates_mp3_clip(tmp_path):
             ).status_code
             == 404
         )
+
+
+def test_fish_tts_provider_request_style_and_cache_identity():
+    mp3 = b"ID3fish-mp3-data"
+    calls: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(
+            {
+                "url": str(request.url),
+                "auth": request.headers.get("authorization"),
+                "model": request.headers.get("model"),
+                "json": json.loads(request.read().decode("utf-8")),
+            }
+        )
+        return httpx.Response(
+            200, content=mp3, headers={"content-type": "audio/mpeg"}
+        )
+
+    async def run() -> tuple[FishTtsSynthesizer, list[bytes]]:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            synth = FishTtsSynthesizer(
+                api_key="fish-key",
+                model="s3-pro-free",
+                voice_id="voice-123",
+                client=client,
+            )
+            outputs = []
+            for style in ai_dj.STYLES:
+                outputs.append(
+                    await synth.synthesize(
+                        "Hello Taglish",
+                        phase="INTRO",
+                        language="taglish",
+                        style=style,
+                        gender="female",
+                    )
+                )
+            return synth, outputs
+
+    synth, outputs = asyncio.run(run())
+    assert outputs == [mp3] * 4
+    assert len(calls) == 4
+    expected_directions = {
+        "sarcastic": ("[sarcastic, playful, teasing] Hello Taglish", 1.0),
+        "hype": ("[excited, energetic] Hello Taglish", 1.12),
+        "chill": ("[calm, relaxed, friendly] Hello Taglish", 0.92),
+        "roast": ("[sarcastic, confident, mocking] Hello Taglish", 1.02),
+    }
+    for call, style in zip(calls, ai_dj.STYLES):
+        assert call["url"] == "https://api.fish.audio/v1/tts"
+        assert call["auth"] == "Bearer fish-key"
+        assert call["model"] == "s3-pro-free"
+        body = call["json"]
+        expected_text, expected_speed = expected_directions[style]
+        assert body == {
+            "text": expected_text,
+            "format": "mp3",
+            "mp3_bitrate": 128,
+            "normalize": True,
+            "prosody": {"speed": expected_speed, "volume": 0},
+            "reference_id": "voice-123",
+        }
+    assert synth.cache_identity(
+        phase="INTRO", language="taglish", style="hype", gender="female"
+    ) == "fish:s3-pro-free:voice-123:taglish:hype:female:INTRO"
+
+    default_synth = FishTtsSynthesizer(api_key="fish-key")
+    assert default_synth.model == "s3-pro-free"
+    assert default_synth.voice_id == ""
+    assert default_synth.cache_identity(
+        phase="SCORE", language="taglish", style="roast", gender="male"
+    ) == "fish:s3-pro-free:default:taglish:roast:male:SCORE"
+
+
+def test_fish_tts_provider_omits_empty_voice_and_retries_transient(monkeypatch):
+    mp3 = b"\xff\xf3fish-mp3-data"
+    calls: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.read().decode("utf-8")))
+        if len(calls) == 1:
+            return httpx.Response(503, json={"status": 503, "message": "busy"})
+        return httpx.Response(
+            200, content=mp3, headers={"content-type": "audio/mpeg"}
+        )
+
+    async def run() -> bytes:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            synth = FishTtsSynthesizer(
+                api_key="fish-key", model="s3-pro-free", client=client
+            )
+            return await synth.synthesize("Hi", style="chill")
+
+    monkeypatch.setattr(ai_dj, "FISH_RETRY_DELAY_SECONDS", 0.0)
+    assert asyncio.run(run()) == mp3
+    assert len(calls) == 2
+    assert "reference_id" not in calls[1]
+
+
+def test_fish_tts_provider_errors_and_availability(monkeypatch):
+    attempts = {"count": 0}
+
+    def error_handler(_request: httpx.Request) -> httpx.Response:
+        attempts["count"] += 1
+        return httpx.Response(401, json={"status": 401, "message": "Invalid Token"})
+
+    async def run_error() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(error_handler)
+        ) as client:
+            synth = FishTtsSynthesizer(
+                api_key="bad-key", model="s3-pro-free", client=client
+            )
+            await synth.synthesize("Hi")
+
+    monkeypatch.setattr(ai_dj, "FISH_RETRY_DELAY_SECONDS", 0.0)
+    with pytest.raises(FishTtsError) as exc:
+        asyncio.run(run_error())
+    assert exc.value.status_code == 401
+    assert attempts["count"] == 1
+    assert "Invalid Token" in str(exc.value)
+
+    monkeypatch.delenv("FISH_API_KEY", raising=False)
+    synth = FishTtsSynthesizer()
+    with pytest.raises(FishTtsError):
+        asyncio.run(synth.synthesize("Hi"))
+
+    monkeypatch.setenv("FISH_API_KEY", "fish-key")
+    monkeypatch.setenv("AI_DJ_ENABLED", "1")
+    monkeypatch.setenv("AI_DJ_FISH_MODEL", "s3-pro-free")
+    monkeypatch.setenv("AI_DJ_FISH_VOICE_ID", "fish-voice")
+    assert ai_dj._provider_configured("fish") is True
+    synthesizers = ai_dj.default_synthesizers()
+    assert isinstance(synthesizers["fish"], FishTtsSynthesizer)
+    fish = synthesizers["fish"]
+    assert isinstance(fish, FishTtsSynthesizer)
+    assert fish.model == "s3-pro-free"
+    assert fish.voice_id == "fish-voice"
+
+
+def test_ai_dj_fish_provider_default_generates_mp3_clip(tmp_path):
+    mp3 = b"ID3fish-mp3-data"
+    synth = FakeSynthesizer(mp3)
+    app = create_app(
+        FakeSearchProvider(),
+        static_dir=tmp_path,
+        ai_dj_synthesizers={"fish": synth},
+    )
+    with TestClient(app) as client:
+        code, pin, tv_token, guest_token = _setup_room(client)
+        host = client.get(
+            f"/api/rooms/{code}/host/state", headers={"X-Host-Pin": pin}
+        ).json()
+        providers = {
+            provider["id"]: provider
+            for provider in host["ai_dj_capabilities"]["providers"]
+        }
+        assert providers["fish"]["available"] is True
+        assert providers["fish"]["label"] == "Fish Audio S3 Pro (Free)"
+        assert host["room"]["settings"]["ai_dj_provider"] == "fish"
+        assert host["room"]["settings"]["ai_dj_language"] == "taglish"
+
+        _set_ai_dj(client, code, pin, True)
+        result = _add_song(client, code, guest_token)
+        announcement = _wait_for(
+            lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
+        )
+        assert announcement["phase"] == "INTRO"
+        assert announcement["audio_format"] == "mp3"
+        assert "Alice" in announcement["text"]
+        assert result["title"].replace(" #1", "") in announcement["text"]
+        room = app.state.service.rooms[code]
+        expected_style = resolve_ai_dj_style(room, "INTRO", room.now_playing)
+        assert synth.calls[-1]["phase"] == "INTRO"
+        assert synth.calls[-1]["language"] == "taglish"
+        assert synth.calls[-1]["style"] == expected_style
+
+        clip = client.get(
+            f"/api/rooms/{code}/dj/{announcement['id']}.mp3",
+            headers={"X-TV-Token": tv_token},
+        )
+        assert clip.status_code == 200
+        assert clip.headers["content-type"].startswith("audio/mpeg")
+        assert clip.content == mp3
+
+
+def test_ai_dj_fish_rate_limit_uses_short_cooldown_without_disabling(tmp_path):
+    synth = FakeSynthesizer(b"ID3fish-mp3-data")
+    synth.gate = threading.Event()
+    app = create_app(
+        FakeSearchProvider(),
+        static_dir=tmp_path,
+        ai_dj_synthesizers={"fish": synth},
+    )
+    with TestClient(app) as client:
+        code, pin, tv_token, guest_token = _setup_room(client)
+        _set_ai_dj(client, code, pin, True)
+        with client.websocket_connect(
+            f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1"
+        ):
+            _add_song(client, code, guest_token)
+            room = app.state.service.rooms[code]
+            assert room.dj_waiting is True
+            assert synth.started.wait(2.0)
+            app.state.ai_dj._note_provider_error(
+                "fish", FishTtsError("429 Too Many Requests", status_code=429)
+            )
+            assert app.state.ai_dj.provider_quota_blocked("fish") is True
+            assert app.state.ai_dj.provider_available("fish") is False
+            _wait_for(lambda: not room.dj_waiting and room.countdown_deadline is not None)
+            assert room.settings.ai_dj_enabled is True
+            assert room.dj_announcement is None
+            app.state.ai_dj._provider_blocked_until["fish"] = time.monotonic() - 1
+            assert app.state.ai_dj.provider_available("fish") is True
+            synth.gate.set()
+            time.sleep(0.3)
+            assert room.dj_announcement is None
+
+
+@pytest.mark.skipif(
+    os.environ.get("CROONQUEUE_LIVE_TEST") != "1"
+    or not os.environ.get("FISH_API_KEY"),
+    reason="Set CROONQUEUE_LIVE_TEST=1 and FISH_API_KEY to run live Fish Audio TTS",
+)
+def test_live_fish_tts_smoke():
+    synth = FishTtsSynthesizer(model="s3-pro-free")
+    audio = asyncio.run(
+        synth.synthesize(
+            "Eto na si Alex para sa kantang Hello! Todo-birit tayo ngayon!",
+            phase="INTRO",
+            language="taglish",
+            style="hype",
+            gender="female",
+        )
+    )
+    assert ai_dj.detect_audio_format(audio) == "mp3"
+    assert len(audio) > 1000

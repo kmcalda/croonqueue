@@ -78,8 +78,8 @@
 	);
 
 	const guests = $derived(room?.guests ?? []);
-	const aiDjProvider = $derived(room?.settings.ai_dj_provider ?? 'device');
-	const aiDjLanguage = $derived(room?.settings.ai_dj_language ?? 'english');
+	const aiDjProvider = $derived(room?.settings.ai_dj_provider ?? 'fish');
+	const aiDjLanguage = $derived(room?.settings.ai_dj_language ?? 'taglish');
 	const aiDjStyle = $derived(room?.settings.ai_dj_style ?? 'random');
 	const aiDjGender = $derived(room?.settings.ai_dj_gender ?? 'female');
 	const aiDjPhases = $derived(room?.settings.ai_dj_phases ?? 'both');
@@ -480,13 +480,13 @@
 	async function onAiDjProviderChange(event: Event) {
 		const select = event.currentTarget as HTMLSelectElement;
 		await runCommand({ command: 'set_ai_dj_provider', ai_dj_provider: select.value });
-		select.value = room?.settings.ai_dj_provider ?? 'device';
+		select.value = room?.settings.ai_dj_provider ?? 'fish';
 	}
 
 	async function onAiDjLanguageChange(event: Event) {
 		const select = event.currentTarget as HTMLSelectElement;
 		await runCommand({ command: 'set_ai_dj_language', ai_dj_language: select.value });
-		select.value = room?.settings.ai_dj_language ?? 'english';
+		select.value = room?.settings.ai_dj_language ?? 'taglish';
 	}
 
 	async function onAiDjStyleChange(event: Event) {

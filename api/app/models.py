@@ -10,8 +10,8 @@ class RoomSettings(BaseModel):
     songs_per_turn: int = 2
     first_come_first_served: bool = False
     ai_dj_enabled: bool = False
-    ai_dj_provider: str = "device"
-    ai_dj_language: str = "english"
+    ai_dj_provider: str = "fish"
+    ai_dj_language: str = "taglish"
     ai_dj_style: str = "random"
     ai_dj_gender: str = "female"
     ai_dj_phases: str = "both"

@@ -124,7 +124,7 @@ def test_admin_overview_room_detail_and_actions(admin_client: TestClient, monkey
     assert detail_body["host_url"].endswith(f"/host/{code}#pin={pin}")
     assert [
         provider["id"] for provider in detail_body["ai_dj_capabilities"]["providers"]
-    ] == ["device", "gemini", "cloudflare", "edge"]
+    ] == ["device", "gemini", "cloudflare", "edge", "fish"]
     assert detail_body["ai_dj_capabilities"]["genders"] == ["female", "male"]
     assert detail_body["ai_dj_capabilities"]["languages"] == ["taglish", "english"]
     assert joined["room"]["guest_name"] == "Alice"

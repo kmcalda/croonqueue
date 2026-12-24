@@ -1409,7 +1409,7 @@
 		control = speakAiDjAnnouncement(
 			text,
 			{
-				language: next.settings.ai_dj_language || 'english',
+				language: next.settings.ai_dj_language || 'taglish',
 				style: next.settings.ai_dj_style || 'random',
 				gender: next.settings.ai_dj_gender || 'female'
 			},

@@ -18,8 +18,8 @@ class RoomDjModelsTest {
     fun roomSettingsDefaultAiDjOff() {
         val snapshot = json.decodeFromString<RoomSnapshot>("""{"code":"ABC123"}""")
         assertFalse(snapshot.settings.ai_dj_enabled)
-        assertEquals("device", snapshot.settings.ai_dj_provider)
-        assertEquals("english", snapshot.settings.ai_dj_language)
+        assertEquals("fish", snapshot.settings.ai_dj_provider)
+        assertEquals("taglish", snapshot.settings.ai_dj_language)
         assertEquals("female", snapshot.settings.ai_dj_gender)
         assertEquals("both", snapshot.settings.ai_dj_phases)
         assertNull(snapshot.dj_announcement)
