@@ -72,7 +72,7 @@
 
 	const joinModeAvailable = $derived(!activeGuest);
 	const effectiveActionMode = $derived(joinModeAvailable ? actionMode : 'host');
-	const showActionCard = $derived(!checkingSession && !activeTv && !activeHost);
+	const showActionCard = $derived(!checkingSession && !activeTv && !activeHost && !activeGuest);
 	const compactLandingQuery =
 		'(max-width: 640px), (max-width: 950px) and (max-height: 520px) and (orientation: landscape)';
 	let compactLanding = $state(
