@@ -627,6 +627,29 @@ GEMINI_INLINE_TAG_MAP = {
     "long-pause": "<long pause>",
 }
 
+PROVIDER_WORD_OVERRIDES = {
+    "fish": {"koro": "chorus", "talento": "talent"},
+    "gemini": {"koro": "chorus", "talento": "talent"},
+}
+PROVIDER_WORD_RE = re.compile(r"\b(koro|talento)\b", re.IGNORECASE)
+
+
+def _render_provider_words(text: str, provider: str | None) -> str:
+    replacements = PROVIDER_WORD_OVERRIDES.get(provider or "")
+    if not replacements:
+        return text
+
+    def replace(match: re.Match[str]) -> str:
+        word = match.group(0)
+        replacement = replacements[word.lower()]
+        if word.isupper():
+            return replacement.upper()
+        if word[:1].isupper():
+            return replacement[:1].upper() + replacement[1:]
+        return replacement
+
+    return PROVIDER_WORD_RE.sub(replace, text)
+
 
 def _render_inline_tags(text: str, provider: str | None = None) -> str:
     """Translate canonical [[tag]] markers for a TTS provider.
@@ -765,7 +788,7 @@ def build_provider_announcement_text(
         style=style,
         sequence=sequence,
     )
-    rendered = _render_inline_tags(raw, provider)
+    rendered = _render_inline_tags(_render_provider_words(raw, provider), provider)
     return _normalize_spoken_punctuation(rendered)
 
 

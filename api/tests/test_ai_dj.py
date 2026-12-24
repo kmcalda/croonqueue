@@ -2285,6 +2285,128 @@ def test_inline_tags_render_only_for_fish_and_gemini():
     assert ai_dj._render_inline_tags("a [[emphasis:]] b", "gemini") == "a  b"
 
 
+def test_provider_word_overrides_apply_only_to_fish_and_gemini():
+    koro_sequence = next(
+        sequence
+        for sequence in range(
+            len(ai_dj.COUNTDOWN_LINES["taglish"]["sarcastic"])
+        )
+        if "koro"
+        in build_announcement_text(
+            "INTRO",
+            "Tyla - IS IT",
+            "Alex",
+            None,
+            language="taglish",
+            style="sarcastic",
+            sequence=sequence,
+        )
+    )
+    clean_koro = build_announcement_text(
+        "INTRO",
+        "Tyla - IS IT",
+        "Alex",
+        None,
+        language="taglish",
+        style="sarcastic",
+        sequence=koro_sequence,
+    )
+    assert "koro" in clean_koro
+    for provider in ("fish", "gemini"):
+        tagged = build_provider_announcement_text(
+            "INTRO",
+            "Tyla - IS IT",
+            "Alex",
+            None,
+            language="taglish",
+            style="sarcastic",
+            sequence=koro_sequence,
+            provider=provider,
+        )
+        assert "chorus" in tagged
+        assert "koro" not in tagged.lower()
+    for provider in ("edge", "cloudflare", "device", "auto", None):
+        assert (
+            build_provider_announcement_text(
+                "INTRO",
+                "Tyla - IS IT",
+                "Alex",
+                None,
+                language="taglish",
+                style="sarcastic",
+                sequence=koro_sequence,
+                provider=provider,
+            )
+            == clean_koro
+        )
+
+    talent_sequence = next(
+        sequence
+        for sequence in range(
+            len(ai_dj.SCORE_LINES["taglish"]["sarcastic"]["high"])
+        )
+        if "<emphasis>talent</emphasis>"
+        in build_provider_announcement_text(
+            "SCORE",
+            "Same Song",
+            "Maya",
+            95,
+            language="taglish",
+            style="sarcastic",
+            sequence=sequence,
+            provider="fish",
+        )
+    )
+    clean_talent = build_announcement_text(
+        "SCORE",
+        "Same Song",
+        "Maya",
+        95,
+        language="taglish",
+        style="sarcastic",
+        sequence=talent_sequence,
+    )
+    assert "talento" in clean_talent
+    fish_talent = build_provider_announcement_text(
+        "SCORE",
+        "Same Song",
+        "Maya",
+        95,
+        language="taglish",
+        style="sarcastic",
+        sequence=talent_sequence,
+        provider="fish",
+    )
+    gemini_talent = build_provider_announcement_text(
+        "SCORE",
+        "Same Song",
+        "Maya",
+        95,
+        language="taglish",
+        style="sarcastic",
+        sequence=talent_sequence,
+        provider="gemini",
+    )
+    assert "<emphasis>talent</emphasis>" in fish_talent
+    assert "talento" not in fish_talent.lower()
+    assert "TALENT" in gemini_talent
+    assert "talento" not in gemini_talent.lower()
+    for provider in ("edge", "cloudflare", "device", "auto", None):
+        assert (
+            build_provider_announcement_text(
+                "SCORE",
+                "Same Song",
+                "Maya",
+                95,
+                language="taglish",
+                style="sarcastic",
+                sequence=talent_sequence,
+                provider=provider,
+            )
+            == clean_talent
+        )
+
+
 def test_build_provider_announcement_text_renders_tags_per_provider():
     clean = build_announcement_text(
         "INTRO",
