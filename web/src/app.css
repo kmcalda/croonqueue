@@ -4741,6 +4741,39 @@ select.input option {
 		align-items: flex-start;
 		padding: max(0.55rem, env(safe-area-inset-top, 0px)) max(1.25rem, env(safe-area-inset-right, 0px))
 			calc(3.95rem + env(safe-area-inset-bottom, 0px)) max(1.25rem, env(safe-area-inset-left, 0px));
+		background:
+			radial-gradient(55% 85% at 18% 20%, rgba(255, 79, 163, 0.26), transparent 62%),
+			radial-gradient(50% 80% at 84% 80%, rgba(49, 217, 245, 0.18), transparent 64%),
+			radial-gradient(55% 75% at 52% 45%, rgba(139, 92, 246, 0.2), transparent 68%),
+			linear-gradient(160deg, rgba(7, 3, 18, 0.18), rgba(7, 3, 18, 0.34));
+		background-size:
+			170% 170%,
+			170% 170%,
+			170% 170%,
+			100% 100%;
+		background-position:
+			0% 20%,
+			100% 80%,
+			50% 50%,
+			0 0;
+		animation: tv-waiting-aurora 16s ease-in-out infinite alternate;
+	}
+
+	@keyframes tv-waiting-aurora {
+		from {
+			background-position:
+				0% 20%,
+				100% 80%,
+				50% 50%,
+				0 0;
+		}
+		to {
+			background-position:
+				100% 80%,
+				0% 20%,
+				30% 30%,
+				0 0;
+		}
 	}
 
 	.tv-page.idle .tv-waiting-inner {
