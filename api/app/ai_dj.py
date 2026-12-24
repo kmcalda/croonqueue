@@ -368,7 +368,7 @@ SCORE_LINES: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
         },
         "hype": {
             "high": (
-                "Yes! [[laugh]] Grabe ang galing talaga! [[short-pause]] Tuloy-tuloy lang ang birit, buong barangay ang sigaw sa gabi nating ito!",
+                "Yes! [[laugh]] Grabe ang galing talaga! [[short-pause]] Tuloy-tuloy lang ang birit, buong barangay ang sisigaw sa gabi nating ito!",
                 "Woohoo! [[gasp]] Solid! Sigaw na, buong party! Ipakita ang birit na inaabangan ng mga tropa ngayong gabi!",
                 "Grabe, you nailed it! [[short-pause]] Buong party sumisigaw para sa'yo ngayon! [[emphasis:Todo-birit]] ka, huwag mong sayangin ang energy!",
                 "Yes yes yes! [[laugh]] Ang bongga ng performance na 'yan! Lakasan pa ang boses at ipakita ang galing sa buong videokehan!",
