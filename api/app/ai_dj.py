@@ -149,12 +149,31 @@ EDGE_STYLE_PARAMS = {
     "roast": ("+6%", "-8Hz"),
 }
 
-FISH_STYLE_DIRECTIONS = {
-    "sarcastic": ("[sarcastic, playful, teasing]", 1.0),
-    "hype": ("[excited, energetic]", 1.12),
-    "chill": ("[calm, relaxed, friendly]", 0.92),
-    "roast": ("[sarcastic, confident, mocking]", 1.02),
+FISH_STYLE_SPEEDS = {
+    "sarcastic": 1.0,
+    "hype": 1.12,
+    "chill": 0.92,
+    "roast": 1.02,
 }
+
+FISH_PHASE_DIRECTIONS = {
+    "countdown": {
+        "sarcastic": "[sarcastic, playful, teasing]",
+        "hype": "[excited, energetic]",
+        "chill": "[calm, relaxed, friendly]",
+        "roast": "[sarcastic, confident, mocking]",
+    },
+    "score": {
+        "sarcastic": "[sarcastic, smug, amused]",
+        "hype": "[excited, thrilled, celebratory]",
+        "chill": "[calm, warm, satisfied]",
+        "roast": "[sarcastic, mocking, amused]",
+    },
+}
+
+FISH_EMPHASIS_RE = re.compile(
+    r"\b(talaga|grabe|solid|bongga)\b", re.IGNORECASE
+)
 
 FISH_PRONUNCIATION_ITEMS = (
     {
@@ -1290,11 +1309,15 @@ class FishTtsSynthesizer:
         )
 
     @staticmethod
-    def _directed_text(text: str, style: str) -> tuple[str, float]:
-        cue, speed = FISH_STYLE_DIRECTIONS.get(
-            style, FISH_STYLE_DIRECTIONS["sarcastic"]
+    def _directed_text(text: str, style: str, phase: str) -> tuple[str, float]:
+        phase_key = "score" if str(phase).upper() == "SCORE" else "countdown"
+        directions = FISH_PHASE_DIRECTIONS[phase_key]
+        cue = directions.get(style, directions["sarcastic"])
+        speed = FISH_STYLE_SPEEDS.get(style, FISH_STYLE_SPEEDS["sarcastic"])
+        emphasized = FISH_EMPHASIS_RE.sub(
+            r"<emphasis>\1</emphasis>", text
         )
-        return f"{cue} {text}", speed
+        return f"{cue} {emphasized}", speed
 
     async def _request_once(self, payload: dict[str, Any]) -> bytes:
         headers = {
@@ -1340,7 +1363,7 @@ class FishTtsSynthesizer:
         language = language if language in LANGUAGES else "english"
         style = style if style in STYLES else "sarcastic"
         gender = gender if gender in GENDERS else "male"
-        directed_text, speed = self._directed_text(text, style)
+        directed_text, speed = self._directed_text(text, style, phase)
         payload: dict[str, Any] = {
             "text": directed_text,
             "format": "mp3",

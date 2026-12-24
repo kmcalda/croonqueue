@@ -2804,6 +2804,66 @@ def test_fish_tts_provider_request_style_and_cache_identity():
     ) == "fish:s3-pro-free:default:taglish:roast:male:SCORE"
 
 
+def test_fish_tts_phase_aware_directions_and_scoped_emphasis():
+    mp3 = b"ID3fish-mp3-data"
+    payloads: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.read().decode("utf-8")))
+        return httpx.Response(
+            200, content=mp3, headers={"content-type": "audio/mpeg"}
+        )
+
+    async def run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            synth = FishTtsSynthesizer(
+                api_key="fish-key", model="s3-pro-free", client=client
+            )
+            await synth.synthesize(
+                "Hello Taglish", phase="NEXT", language="taglish", style="sarcastic"
+            )
+            await synth.synthesize(
+                "Grabe ang galing talaga!",
+                phase="SCORE",
+                language="taglish",
+                style="hype",
+            )
+            await synth.synthesize(
+                "Cool lang, ang galing talaga. Solid.",
+                phase="SCORE",
+                language="taglish",
+                style="chill",
+            )
+            await synth.synthesize(
+                "Solid. Relax lang at galing.",
+                phase="SCORE",
+                language="taglish",
+                style="roast",
+            )
+            await synth.synthesize(
+                "Aba, ayos ah!",
+                phase="SCORE",
+                language="taglish",
+                style="sarcastic",
+            )
+
+    asyncio.run(run())
+    texts = [str(payload["text"]) for payload in payloads]
+    assert texts == [
+        "[sarcastic, playful, teasing] Hello Taglish",
+        "[excited, thrilled, celebratory] <emphasis>Grabe</emphasis> ang galing <emphasis>talaga</emphasis>!",
+        "[calm, warm, satisfied] Cool lang, ang galing <emphasis>talaga</emphasis>. <emphasis>Solid</emphasis>.",
+        "[sarcastic, mocking, amused] <emphasis>Solid</emphasis>. Relax lang at galing.",
+        "[sarcastic, smug, amused] Aba, ayos ah!",
+    ]
+    assert payloads[1]["prosody"] == {"speed": 1.12, "volume": 0}
+    assert payloads[1]["pronunciation_dictionary"] == [
+        {"items": [dict(item) for item in ai_dj.FISH_PRONUNCIATION_ITEMS]}
+    ]
+
+
 def test_fish_tts_adds_galing_pronunciation_dictionary():
     mp3 = b"ID3fish-mp3-data"
     payloads: list[dict[str, object]] = []
