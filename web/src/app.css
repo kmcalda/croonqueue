@@ -3838,6 +3838,21 @@ select.input option {
 	color: #ffb3d7;
 }
 
+.action-card-host-copy {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.action-card-host-heading {
+	margin: 0.1rem 0 0;
+	color: var(--text);
+	font-size: 1.35rem;
+	font-weight: 700;
+	letter-spacing: -0.025em;
+	text-transform: none;
+}
+
 .action-mode-switch {
 	display: inline-grid;
 	place-items: center;
