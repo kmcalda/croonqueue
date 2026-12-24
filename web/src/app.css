@@ -2803,6 +2803,38 @@ body::before {
 	text-transform: uppercase;
 }
 
+.tv-countdown-dj {
+	width: 100%;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 0.15rem;
+	border-radius: 50%;
+	border: 3px solid transparent;
+	background:
+		linear-gradient(rgba(9, 4, 18, 0.94), rgba(9, 4, 18, 0.94)) padding-box,
+		linear-gradient(135deg, var(--pink), var(--purple), var(--cyan)) border-box;
+	box-shadow: 0 0 32px rgba(255, 79, 163, 0.24);
+}
+
+.tv-countdown-dj-title {
+	font-size: clamp(1.8rem, 8vh, 3rem);
+	font-weight: 900;
+	line-height: 1;
+	letter-spacing: -0.02em;
+	color: #fff;
+}
+
+.tv-countdown-dj-label {
+	color: var(--pink);
+	font-size: clamp(0.45rem, 1.5vh, 0.6rem);
+	font-weight: 800;
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+}
+
 .tv-stage-singer {
 	display: flex;
 	align-items: center;

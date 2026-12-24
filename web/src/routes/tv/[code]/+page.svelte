@@ -181,6 +181,13 @@
 	const showWaiting = $derived(!!room && room.phase === 'IDLE');
 	const showCountdownHold = $derived(!!room && room.phase === 'PLAYBACK' && countdownHold);
 	const showCountdownExit = $derived(!!room && room.phase === 'PLAYBACK' && countdownExiting);
+	const countdownDjSpeaking = $derived(
+		!!room &&
+			room.settings.ai_dj_enabled &&
+			djSpeaking &&
+			!showCountdownHold &&
+			!showCountdownExit
+	);
 	const showIntro = $derived(
 		!!room &&
 			(room.phase === 'INTRO' ||
@@ -2508,35 +2515,42 @@
 									class:paused={room.countdown_paused}
 									class:starting={showCountdownHold}
 								>
-									<svg class="tv-countdown-svg" viewBox="0 0 120 120" aria-hidden="true">
-										<defs>
-											<linearGradient
-												id="tv-countdown-gradient"
-												x1="0"
-												y1="0"
-												x2="1"
-												y2="1"
-											>
-												<stop offset="0%" stop-color="#ff4fa3" />
-												<stop offset="55%" stop-color="#8b5cf6" />
-												<stop offset="100%" stop-color="#31d9f5" />
-											</linearGradient>
-										</defs>
-										<circle class="tv-countdown-track" cx="60" cy="60" r="54" />
-										<circle
-											class="tv-countdown-progress"
-											cx="60"
-											cy="60"
-											r="54"
-											style={`stroke-dashoffset: ${countdownOffset}px`}
-										/>
-									</svg>
-									{#key room.countdown_seconds}
-										<span class="tv-countdown-number">{room.countdown_seconds}</span>
-									{/key}
-									<span class="tv-countdown-label">
-										{showCountdownHold || showCountdownExit ? 'starting' : 'seconds'}
-									</span>
+									{#if countdownDjSpeaking}
+										<div class="tv-countdown-dj" aria-label="DJ speaking">
+											<span class="tv-countdown-dj-title">DJ</span>
+											<span class="tv-countdown-dj-label">SPEAKING…</span>
+										</div>
+									{:else}
+										<svg class="tv-countdown-svg" viewBox="0 0 120 120" aria-hidden="true">
+											<defs>
+												<linearGradient
+													id="tv-countdown-gradient"
+													x1="0"
+													y1="0"
+													x2="1"
+													y2="1"
+												>
+													<stop offset="0%" stop-color="#ff4fa3" />
+													<stop offset="55%" stop-color="#8b5cf6" />
+													<stop offset="100%" stop-color="#31d9f5" />
+												</linearGradient>
+											</defs>
+											<circle class="tv-countdown-track" cx="60" cy="60" r="54" />
+											<circle
+												class="tv-countdown-progress"
+												cx="60"
+												cy="60"
+												r="54"
+												style={`stroke-dashoffset: ${countdownOffset}px`}
+											/>
+										</svg>
+										{#key room.countdown_seconds}
+											<span class="tv-countdown-number">{room.countdown_seconds}</span>
+										{/key}
+										<span class="tv-countdown-label">
+											{showCountdownHold || showCountdownExit ? 'starting' : 'seconds'}
+										</span>
+									{/if}
 								</div>
 								<div class="tv-song-title">
 									<Marquee text={room.now_playing?.title ?? ''} speed={65} />
