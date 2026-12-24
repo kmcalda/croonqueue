@@ -1369,6 +1369,8 @@ class FishTtsSynthesizer:
     """Fish Audio S3 Pro (free tier by default) via the Fish REST API."""
 
     default_audio_format = "mp3"
+    # Fish's free model can take ~10-15s+ for a longer expressive line.
+    synthesis_timeout_seconds = 25.0
 
     def __init__(
         self,
@@ -1423,7 +1425,7 @@ class FishTtsSynthesizer:
                 FISH_API_URL, json=payload, headers=headers
             )
         else:
-            async with httpx.AsyncClient(timeout=SYNTH_TIMEOUT_SECONDS) as client:
+            async with httpx.AsyncClient(timeout=self.synthesis_timeout_seconds) as client:
                 response = await client.post(
                     FISH_API_URL, json=payload, headers=headers
                 )
@@ -2011,7 +2013,9 @@ class AiDjService:
                     style=style,
                     gender=gender,
                 ),
-                timeout=SYNTH_TIMEOUT_SECONDS,
+                timeout=float(
+                    getattr(synth, "synthesis_timeout_seconds", SYNTH_TIMEOUT_SECONDS)
+                ),
             )
             if data:
                 audio_format = detect_audio_format(data) or getattr(
@@ -2061,7 +2065,11 @@ class AiDjService:
                         style=style,
                         gender=gender,
                     ),
-                    timeout=SYNTH_TIMEOUT_SECONDS,
+                    timeout=float(
+                        getattr(
+                            synth, "synthesis_timeout_seconds", SYNTH_TIMEOUT_SECONDS
+                        )
+                    ),
                 )
                 if not data:
                     raise RuntimeError("Empty TTS clip")

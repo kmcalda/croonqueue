@@ -858,6 +858,12 @@ def test_ai_dj_prehold_releases_on_skip_and_wait_timeout():
     service.tick()
     assert room.dj_waiting is True
     assert room.countdown_deadline is None
+    # Fish's free model can take >12s for the first live clip; the wait stays
+    # active well past that old cap.
+    clock.advance(10.0)
+    service.tick()
+    assert room.dj_waiting is True
+    assert room.countdown_deadline is None
     room.dj_announcement = DjAnnouncement(id="e" * 32, phase="INTRO", text="slow")
     service.tick()
     assert room.dj_waiting is True
@@ -2264,6 +2270,17 @@ def test_inline_tags_render_only_for_fish_and_gemini():
             ai_dj._render_inline_tags(raw, provider)
         )
         assert clean == "Hello world talaga!"
+    assert ai_dj.GEMINI_INLINE_TAG_MAP == {
+        "chuckle": "<chuckle>",
+        "laugh": "<laugh>",
+        "sigh": "<sigh>",
+        "gasp": "<gasp>",
+        "short-pause": "<short pause>",
+        "long-pause": "<long pause>",
+    }
+    assert FishTtsSynthesizer.synthesis_timeout_seconds == 25.0
+    assert FishTtsSynthesizer.synthesis_timeout_seconds > ai_dj.SYNTH_TIMEOUT_SECONDS
+    assert DJ_GENERATION_WAIT_MAX_SECONDS > FishTtsSynthesizer.synthesis_timeout_seconds
     assert ai_dj._render_inline_tags("a [[unknown-tag]] b", "fish") == "a  b"
     assert ai_dj._render_inline_tags("a [[emphasis:]] b", "gemini") == "a  b"
 
