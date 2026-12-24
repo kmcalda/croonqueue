@@ -124,6 +124,41 @@ def _add_song(client: TestClient, code: str, guest_token: str, query: str = "hel
     return result
 
 
+def _seed_announcement_cache(app, room) -> str:
+    dj = app.state.ai_dj
+    provider, language, style, gender = dj._room_settings(room)
+    provider_id, synth = dj.resolve_synthesizer(provider, language)
+    assert provider_id is not None and synth is not None
+    song = room.now_playing
+    assert song is not None
+    text = build_announcement_text(
+        room.phase,
+        song.title,
+        song.added_by,
+        room.score,
+        language=language,
+        style=style,
+        sequence=song.added_order,
+    )
+    clip_id = dj._clip_id(
+        text, room.phase, provider_id, synth, language, style, gender
+    )
+    dj._store_clip(clip_id, b"RIFFfake-wav-data", "wav")
+    return clip_id
+
+
+def _restart_phase_with_cached_clip(app, room, phase: str = "INTRO"):
+    service = app.state.service
+    song = room.now_playing
+    assert song is not None
+    room.now_playing = None
+    room.phase = "IDLE"
+    room.queue.insert(0, song)
+    service._clear_dj(room)
+    service._begin_song(room, phase, service._clock())
+    return room
+
+
 def _tv_state(client: TestClient, code: str, tv_token: str) -> dict:
     response = client.get(
         f"/api/rooms/{code}/tv/state",
@@ -344,7 +379,7 @@ def test_ai_dj_discards_stale_clip_when_disabled(tmp_path):
         assert state["room"]["dj_announcement"] is None
 
 
-def test_ai_dj_generation_failure_releases_wait_immediately(ai_dj_env):
+def test_ai_dj_uncached_first_queue_starts_countdown_immediately(ai_dj_env):
     client, synth, app = ai_dj_env
     synth.fail = True
     code, pin, tv_token, guest_token = _setup_room(client)
@@ -360,11 +395,50 @@ def test_ai_dj_generation_failure_releases_wait_immediately(ai_dj_env):
     ):
         _add_song(client, code, guest_token)
         room = app.state.service.rooms[code]
-        assert room.dj_waiting is True
-        _wait_for(lambda: not room.dj_waiting and room.countdown_deadline is not None)
-        assert room.dj_announcement is None
-        assert room.settings.ai_dj_enabled is True
+        assert room.phase == "INTRO"
+        assert room.countdown_total == AI_DJ_INTRO_SECONDS
+        assert room.dj_waiting is False
+        assert room.dj_skip_announcement is True
+        assert room.countdown_deadline is not None
         assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
+        assert app.state.service.snapshot_for(room).countdown_waiting_for_dj is False
+        time.sleep(0.4)
+        assert synth.calls == []
+        state = _tv_state(client, code, tv_token)["room"]
+        assert state["dj_announcement"] is None
+        assert state["countdown_waiting_for_dj"] is False
+
+
+def test_ai_dj_generation_failure_mid_countdown_does_not_block(tmp_path):
+    synth = FakeSynthesizer()
+    synth.fail = True
+    app = create_app(
+        FakeSearchProvider(),
+        static_dir=tmp_path,
+        ai_dj_synthesizer=synth,
+    )
+    with TestClient(app) as client:
+        code, pin, tv_token, guest_token = _setup_room(client)
+        assert (
+            _host_command(
+                client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "gemini"}
+            ).status_code
+            == 200
+        )
+        with client.websocket_connect(
+            f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1&device_tts=1"
+        ):
+            _add_song(client, code, guest_token)
+            room = app.state.service.rooms[code]
+            deadline = room.countdown_deadline
+            assert deadline is not None
+            _set_ai_dj(client, code, pin, True)
+            assert synth.started.wait(2.0)
+            time.sleep(0.4)
+            assert room.dj_waiting is False
+            assert room.dj_announcement is None
+            assert room.countdown_deadline == pytest.approx(deadline)
+            assert room.settings.ai_dj_enabled is True
 
 
 def test_ai_dj_edge_rate_limit_uses_short_cooldown_without_disabling(tmp_path):
@@ -377,26 +451,29 @@ def test_ai_dj_edge_rate_limit_uses_short_cooldown_without_disabling(tmp_path):
     )
     with TestClient(app) as client:
         code, pin, tv_token, guest_token = _setup_room(client)
-        assert (
-            _host_command(
-                client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "edge"}
-            ).status_code
-            == 200
-        )
-        _set_ai_dj(client, code, pin, True)
         with client.websocket_connect(
             f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1&device_tts=1"
         ):
             _add_song(client, code, guest_token)
+            # Enable mid-countdown so the online provider tries to synthesize;
+            # later rate limits still enter the Edge cooldown path.
+            assert (
+                _host_command(
+                    client, code, pin, {"command": "set_ai_dj_provider", "ai_dj_provider": "edge"}
+                ).status_code
+                == 200
+            )
+            _set_ai_dj(client, code, pin, True)
             room = app.state.service.rooms[code]
-            assert room.dj_waiting is True
             assert synth.started.wait(2.0)
+            assert room.dj_waiting is False
+            assert room.countdown_deadline is not None
             app.state.ai_dj._note_provider_error(
                 "edge", EdgeTtsError("429 Too Many Requests", status_code=429)
             )
             assert app.state.ai_dj.provider_quota_blocked("edge") is True
             assert app.state.ai_dj.provider_available("edge") is False
-            _wait_for(lambda: not room.dj_waiting and room.countdown_deadline is not None)
+            time.sleep(0.4)
             assert room.settings.ai_dj_enabled is True
             assert room.dj_announcement is None
             app.state.ai_dj._provider_blocked_until["edge"] = time.monotonic() - 1
@@ -754,6 +831,7 @@ def test_dj_state_holds_and_resumes_countdown():
     clock = _FakeClock()
     service = RoomService(FakeSearchProvider(), clock=clock, rng=random.Random(7))
     service.tv_supports_ai_dj = lambda _room: True
+    service.ai_dj_announcement_ready = lambda _room: True
     room = service.create_room()
     service.handle_host_command(
         room, HostCommand(command="set_ai_dj", ai_dj_enabled=True)
@@ -817,6 +895,7 @@ def test_ai_dj_prehold_releases_on_skip_and_wait_timeout():
     clock = _FakeClock()
     service = RoomService(FakeSearchProvider(), clock=clock, rng=random.Random(8))
     service.tv_supports_ai_dj = lambda _room: True
+    service.ai_dj_announcement_ready = lambda _room: True
 
     def start_room():
         room = service.create_room()
@@ -1140,10 +1219,13 @@ def test_tv_websocket_dj_state_holds_timer(ai_dj_env):
         f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1&device_tts=1"
     ) as ws:
         _add_song(client, code, guest_token)
+        room = app.state.service.rooms[code]
+        result = _seed_announcement_cache(app, room)
+        assert result
+        _restart_phase_with_cached_clip(app, room, "INTRO")
         announcement = _wait_for(
             lambda: _tv_state(client, code, tv_token)["room"]["dj_announcement"]
         )
-        room = app.state.service.rooms[code]
         assert room.dj_waiting is True
         ws.send_json({"type": "dj_state", "id": announcement["id"], "state": "started"})
         _wait_for(lambda: room.dj_holding)
@@ -3505,20 +3587,23 @@ def test_ai_dj_fish_rate_limit_uses_short_cooldown_without_disabling(tmp_path):
     )
     with TestClient(app) as client:
         code, pin, tv_token, guest_token = _setup_room(client)
-        _set_ai_dj(client, code, pin, True)
         with client.websocket_connect(
             f"/ws/rooms/{code}?role=tv&token={tv_token}&ai_dj=1"
         ):
             _add_song(client, code, guest_token)
+            # Enable mid-countdown so Fish synthesis starts; rate limits still
+            # enter the short cooldown path without disabling the room.
+            _set_ai_dj(client, code, pin, True)
             room = app.state.service.rooms[code]
-            assert room.dj_waiting is True
             assert synth.started.wait(2.0)
+            assert room.dj_waiting is False
+            assert room.countdown_deadline is not None
             app.state.ai_dj._note_provider_error(
                 "fish", FishTtsError("429 Too Many Requests", status_code=429)
             )
             assert app.state.ai_dj.provider_quota_blocked("fish") is True
             assert app.state.ai_dj.provider_available("fish") is False
-            _wait_for(lambda: not room.dj_waiting and room.countdown_deadline is not None)
+            time.sleep(0.4)
             assert room.settings.ai_dj_enabled is True
             assert room.dj_announcement is None
             app.state.ai_dj._provider_blocked_until["fish"] = time.monotonic() - 1

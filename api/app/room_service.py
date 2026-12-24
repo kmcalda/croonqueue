@@ -177,6 +177,7 @@ class Room:
     dj_waiting: bool = False
     dj_wait_started_at: float | None = None
     dj_wait_expired: bool = False
+    dj_skip_announcement: bool = False
     dj_announcement_ready_at: float | None = None
     dj_holding: bool = False
     dj_hold_started_at: float | None = None
@@ -202,6 +203,7 @@ class RoomService:
         self._rate_hits: dict[str, deque[float]] = defaultdict(deque)
         self.ai_dj_provider_available: Callable[[str], bool] | None = None
         self.tv_supports_ai_dj: Callable[[Room], bool] | None = None
+        self.ai_dj_announcement_ready: Callable[[Room], bool] | None = None
 
     # ------------------------------------------------------------------ rooms
     def create_room(self) -> Room:
@@ -875,6 +877,7 @@ class RoomService:
         room.dj_waiting = False
         room.dj_wait_started_at = None
         room.dj_wait_expired = False
+        room.dj_skip_announcement = False
         room.dj_announcement_ready_at = None
         room.dj_holding = False
         room.dj_hold_started_at = None
@@ -987,7 +990,7 @@ class RoomService:
             return self._release_dj_wait(room, now)
         return False
 
-    def _should_wait_for_dj(self, room: Room, phase: str) -> bool:
+    def _ai_dj_phase_active(self, room: Room, phase: str) -> bool:
         if not room.settings.ai_dj_enabled or room.muted:
             return False
         mode = room.settings.ai_dj_phases or "both"
@@ -1002,6 +1005,14 @@ class RoomService:
             self.tv_supports_ai_dj is not None
             and self.tv_supports_ai_dj(room)
         )
+
+    def _should_wait_for_dj(self, room: Room, phase: str) -> bool:
+        if not self._ai_dj_phase_active(room, phase):
+            return False
+        ready = self.ai_dj_announcement_ready
+        if ready is None:
+            return False
+        return bool(ready(room))
 
     def _countdown_seconds(self, room: Room, phase: str) -> int:
         if phase == "NEXT":
@@ -1049,6 +1060,7 @@ class RoomService:
             room.dj_waiting = False
             room.dj_wait_started_at = None
             room.dj_announcement_ready_at = None
+            room.dj_skip_announcement = self._ai_dj_phase_active(room, phase)
         room.outbox.append({"type": "command", "command": "stop"})
         room.dirty = True
 
@@ -1107,6 +1119,7 @@ class RoomService:
             room.dj_waiting = False
             room.dj_wait_started_at = None
             room.dj_announcement_ready_at = None
+            room.dj_skip_announcement = self._ai_dj_phase_active(room, "SCORE")
         room.playback_error = None
         self._record_history(room, room.now_playing, "completed", score)
         room.outbox.append({"type": "command", "command": "stop"})

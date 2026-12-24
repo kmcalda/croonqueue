@@ -1815,6 +1815,43 @@ class AiDjService:
             return target == "SCORE"
         return True
 
+    def announcement_ready(self, room: Any) -> bool:
+        """Whether this phase's announcement is already cached/preloaded.
+
+        Device Voice needs no network synthesis and is always ready. Online
+        providers are ready only when the prewarmed clip is already cached.
+        """
+        if not self.available:
+            return False
+        song = getattr(room, "now_playing", None)
+        phase = getattr(room, "phase", None)
+        if song is None or phase not in DJ_PHASES or not self._phase_allowed(room):
+            return False
+        provider, language, style, gender = self._room_settings(room)
+        device_mode = (
+            provider == DEVICE_PROVIDER
+            and self.device_enabled
+            and language in PROVIDER_LANGUAGES[DEVICE_PROVIDER]
+        )
+        if device_mode:
+            return True
+        provider_id, synth = self.resolve_synthesizer(provider, language)
+        if provider_id is None or synth is None:
+            return False
+        text = build_announcement_text(
+            phase,
+            song.title,
+            song.added_by,
+            room.score,
+            language=language,
+            style=style,
+            sequence=song.added_order,
+        )
+        clip_id = self._clip_id(
+            text, phase, provider_id, synth, language, style, gender
+        )
+        return self.get_clip(clip_id) is not None
+
     def ensure_room(self, room: Any) -> None:
         if not self.available:
             return
@@ -1857,6 +1894,10 @@ class AiDjService:
             room.dj_key = None
             room.dirty = True
             self._notify_generation_failed(room)
+            return
+        if getattr(room, "dj_skip_announcement", False):
+            if existing is not None:
+                self._cancel_task(room.code)
             return
         eligible = (
             bool(room.settings.ai_dj_enabled)
