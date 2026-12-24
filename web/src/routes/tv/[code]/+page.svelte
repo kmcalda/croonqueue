@@ -395,6 +395,22 @@
 		window.addEventListener('pagehide', pauseTvOnLeave);
 		document.addEventListener('fullscreenchange', syncFullscreen);
 		document.addEventListener('webkitfullscreenchange', syncFullscreen);
+		const orientationQuery = window.matchMedia('(orientation: landscape)');
+		const coarsePointerQuery = window.matchMedia('(pointer: coarse)');
+		let lastLandscape = orientationQuery.matches;
+		const handleOrientationChange = () => {
+			const landscape = orientationQuery.matches;
+			if (landscape === lastLandscape) return;
+			lastLandscape = landscape;
+			if (!coarsePointerQuery.matches) return;
+			if (landscape) void tryAutoFullscreenOnLandscape();
+			else void exitFullscreenOnPortrait();
+		};
+		if (typeof orientationQuery.addEventListener === 'function') {
+			orientationQuery.addEventListener('change', handleOrientationChange);
+		} else if (typeof orientationQuery.addListener === 'function') {
+			orientationQuery.addListener(handleOrientationChange);
+		}
 		syncFullscreen();
 
 		return () => {
@@ -419,6 +435,11 @@
 			window.removeEventListener('pagehide', pauseTvOnLeave);
 			document.removeEventListener('fullscreenchange', syncFullscreen);
 			document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+			if (typeof orientationQuery.removeEventListener === 'function') {
+				orientationQuery.removeEventListener('change', handleOrientationChange);
+			} else if (typeof orientationQuery.removeListener === 'function') {
+				orientationQuery.removeListener(handleOrientationChange);
+			}
 			if (localNoticeTimer) clearTimeout(localNoticeTimer);
 			clearCountdownExit();
 			clearActivityToasts();
@@ -807,6 +828,38 @@
 			}
 		} catch {
 			showLocalNotice('Could not toggle full screen.');
+		}
+	}
+
+	async function tryAutoFullscreenOnLandscape() {
+		if (fatal) return;
+		const doc = document as Document & { webkitFullscreenElement?: Element | null };
+		if (document.fullscreenElement || doc.webkitFullscreenElement) return;
+		const root = document.documentElement as HTMLElement & {
+			webkitRequestFullscreen?: () => Promise<void> | void;
+		};
+		try {
+			if (document.documentElement.requestFullscreen) {
+				await document.documentElement.requestFullscreen();
+			} else if (root.webkitRequestFullscreen) {
+				await root.webkitRequestFullscreen();
+			}
+		} catch {
+			// Orientation changes aren't user gestures in most mobile browsers.
+		}
+	}
+
+	async function exitFullscreenOnPortrait() {
+		const doc = document as Document & {
+			webkitFullscreenElement?: Element | null;
+			webkitExitFullscreen?: () => Promise<void> | void;
+		};
+		if (!document.fullscreenElement && !doc.webkitFullscreenElement) return;
+		try {
+			if (document.exitFullscreen) await document.exitFullscreen();
+			else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+		} catch {
+			// Ignore exit failures.
 		}
 	}
 
