@@ -84,13 +84,13 @@ class CroonQueueApi(
     suspend fun hostCommand(
         serverUrl: String,
         roomCode: String,
-        hostPin: String,
+        tvToken: String,
         command: String,
     ) {
         request(
             url = "$serverUrl/api/rooms/$roomCode/host/command",
             method = "POST",
-            headers = mapOf("X-Host-Pin" to hostPin),
+            headers = mapOf("X-TV-Token" to tvToken),
             body = json.encodeToString(HostCommandBody(command)),
         )
     }
@@ -98,13 +98,13 @@ class CroonQueueApi(
     suspend fun setMuted(
         serverUrl: String,
         roomCode: String,
-        hostPin: String,
+        tvToken: String,
         muted: Boolean,
     ) {
         request(
             url = "$serverUrl/api/rooms/$roomCode/host/command",
             method = "POST",
-            headers = mapOf("X-Host-Pin" to hostPin),
+            headers = mapOf("X-TV-Token" to tvToken),
             body = json.encodeToString(MutedCommandBody(command = "set_muted", muted = muted)),
         )
     }

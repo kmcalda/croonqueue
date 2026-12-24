@@ -361,6 +361,21 @@ def test_admin_block_host_login_disconnects_and_restores(
     )
     assert command.status_code == 403
 
+    tv_muted = client.post(
+        f"/api/rooms/{code}/host/command",
+        json={"command": "set_muted", "muted": False},
+        headers={"X-TV-Token": tv_token},
+    )
+    assert tv_muted.status_code == 200
+    assert tv_muted.json()["muted"] is False
+    tv_forbidden = client.post(
+        f"/api/rooms/{code}/host/command",
+        json={"command": "set_lock", "locked": True},
+        headers={"X-TV-Token": tv_token},
+    )
+    assert tv_forbidden.status_code == 403
+    assert "host access" in tv_forbidden.json()["error"].lower()
+
     with client.websocket_connect(
         f"/ws/rooms/{code}?role=host&token={new_pin}"
     ) as blocked_ws:

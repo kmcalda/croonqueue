@@ -788,7 +788,7 @@ private fun WaitingScreen(
                             )
                         } else {
                             PillLabel(
-                                text = "Host controls disabled by admin",
+                                text = "Host panel disabled by admin",
                                 color = Color(0xFFFCA5A5),
                                 compact = compact,
                             )

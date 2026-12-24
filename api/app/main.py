@@ -86,6 +86,14 @@ from .search import InnerTubeSearchProvider, SearchProvider
 logger = logging.getLogger("croonqueue.main")
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 DJ_CLIP_ID_RE = re.compile(r"^[0-9a-f]{16,64}$")
+TV_PLAYER_COMMANDS = {
+    "play",
+    "pause",
+    "continue",
+    "skip",
+    "stop",
+    "set_muted",
+}
 
 STATIC_DIR_DEFAULT = Path(__file__).resolve().parents[2] / "web" / "build"
 
@@ -708,7 +716,14 @@ def create_app(
         code: str, body: HostCommand, request: Request
     ) -> RoomSnapshot:
         room = service.require_room(code)
-        service.require_host(room, _host_pin(request))
+        tv_token = _tv_token(request)
+        if tv_token is not None:
+            service.require_tv(room, tv_token)
+            command_name = (body.command or "").strip().lower()
+            if command_name not in TV_PLAYER_COMMANDS:
+                raise RoomError("This command requires host access", 403)
+        else:
+            service.require_host(room, _host_pin(request))
         service.handle_host_command(room, body)
         await hub.broadcast_room(room.code)
         return service.snapshot_for(room, host=True)

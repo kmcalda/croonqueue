@@ -428,12 +428,11 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleMute() {
-        val pin = _ui.value.hostPin.ifBlank { _ui.value.room?.host_pin.orEmpty() }
-        if (pin.isBlank() || activeCode.isBlank()) return
+        if (activeToken.isBlank() || activeCode.isBlank()) return
         val nextMuted = !(_ui.value.room?.muted ?: false)
         viewModelScope.launch {
             try {
-                api.setMuted(activeServer, activeCode, pin, nextMuted)
+                api.setMuted(activeServer, activeCode, activeToken, nextMuted)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -455,11 +454,10 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun sendHostCommand(command: String) {
-        val pin = _ui.value.hostPin.ifBlank { _ui.value.room?.host_pin.orEmpty() }
-        if (pin.isBlank() || activeCode.isBlank()) return
+        if (activeToken.isBlank() || activeCode.isBlank()) return
         viewModelScope.launch {
             try {
-                api.hostCommand(activeServer, activeCode, pin, command)
+                api.hostCommand(activeServer, activeCode, activeToken, command)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
