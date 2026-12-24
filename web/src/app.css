@@ -4766,6 +4766,12 @@ select.input option {
 		font-size: clamp(1.25rem, 4.5vh, 1.65rem);
 	}
 
+	/* Save vertical room in phone landscape: keep the count and Play button only. */
+	.tv-page.idle .tv-waiting .tv-queue-ready .tv-queue-turns,
+	.tv-page.idle .tv-waiting .tv-queue-ready > .tiny.muted {
+		display: none;
+	}
+
 	.tv-page.idle .tv-waiting .tv-qr-card {
 		gap: 0.4rem;
 		padding: 0.55rem;
