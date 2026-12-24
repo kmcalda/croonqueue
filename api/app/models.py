@@ -96,6 +96,7 @@ class RoomSnapshot(BaseModel):
     guest_count: int = 0
     max_guests: int = 20
     guests: list[GuestInfo] | None = None
+    host_login_enabled: bool = True
     host_pin: str | None = None
     tv_connected: bool = False
     host_connected: bool = False
@@ -195,9 +196,13 @@ class HostCommand(BaseModel):
     ai_dj_phases: str | None = None
 
 
+class HostLoginRequest(BaseModel):
+    enabled: bool
+
+
 class HostState(BaseModel):
     room: RoomSnapshot
-    host_pin: str
+    host_pin: str | None = None
     join_url: str
     tv_connected: bool = False
     host_connected: bool = False

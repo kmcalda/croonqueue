@@ -326,7 +326,7 @@
 			.getTvState(code, token)
 			.then((state) => {
 				if (cancelled) return;
-				hostPin = state.host_pin;
+				hostPin = state.host_pin ?? '';
 				joinUrl = state.join_url;
 				directPlaybackEnabled = state.direct_playback !== false;
 				browserResolverEnabled = state.browser_resolver !== false;
@@ -557,6 +557,10 @@
 
 	async function toggleMute() {
 		if (!room || fatal) return;
+		if (!hostPin) {
+			showLocalNotice('Host controls are disabled by admin', 2000);
+			return;
+		}
 		const next = !tvMuted;
 		tvMuted = next;
 		applyMuteState();
@@ -565,7 +569,6 @@
 		} else {
 			showLocalNotice(soundUnlocked ? 'Sound on' : 'Sound on — tap to enable sound', 1600);
 		}
-		if (!hostPin) return;
 		const token = ++muteRequestToken;
 		pendingMuteValue = next;
 		pendingMuteUntil = Date.now() + 2500;
@@ -668,7 +671,11 @@
 	}
 
 	async function runPlayerCommand(command: 'play' | 'pause' | 'skip' | 'stop') {
-		if (tvBusy || !hostPin) return;
+		if (tvBusy) return;
+		if (!hostPin) {
+			showLocalNotice('Host controls are disabled by admin', 2000);
+			return;
+		}
 		tvBusy = true;
 		try {
 			await api.hostCommand(code, hostPin, { command });
@@ -793,7 +800,11 @@
 			const next = message.room;
 			const previousPhase = currentPhase;
 			const hadRoom = room !== null;
-			if (typeof next.host_pin === 'string' && next.host_pin) hostPin = next.host_pin;
+			if (next.host_login_enabled === false) {
+				hostPin = '';
+			} else if (typeof next.host_pin === 'string' && next.host_pin) {
+				hostPin = next.host_pin;
+			}
 			room = next;
 			syncMuteFromServer(Boolean(next.muted), hadRoom);
 			currentPhase = next.phase;
@@ -2598,7 +2609,9 @@
 						<div class="small muted" style="word-break: break-all">{joinLink}</div>
 						<div class="row-wrap">
 							<span class="pill"><Icon name="users" size={14} /> {room.guest_count}/{room.max_guests} guests</span>
-							{#if room.host_connected}
+							{#if room.host_login_enabled === false}
+								<span class="pill red"><Icon name="lock" size={14} /> Host login off</span>
+							{:else if room.host_connected}
 								<span class="pill green"><Icon name="lock" size={14} /> Host panel active</span>
 							{:else}
 								<span class="pill"><Icon name="lock" size={14} /> Host PIN <strong style="letter-spacing: 0.12em">{hostPin}</strong></span>
@@ -2610,9 +2623,13 @@
 								<span class="pill yellow">Reconnecting…</span>
 							{/if}
 						</div>
-						<div class="small muted">
-							Host panel: {hostPanelLink}
-						</div>
+						{#if room.host_login_enabled === false}
+							<div class="small muted">Host controls are disabled by admin.</div>
+						{:else}
+							<div class="small muted">
+								Host panel: {hostPanelLink}
+							</div>
+						{/if}
 					</div>
 					<div class="tv-qr-card">
 						{#if room.settings.qr_visible}
@@ -2631,9 +2648,15 @@
 								</div>
 							</div>
 						{/if}
-						<div class="small muted">
-							Open <strong>{hostPanelLink}</strong> on your phone or laptop for host controls.
-						</div>
+						{#if room.host_login_enabled === false}
+							<div class="small muted">
+								Admin has disabled host panel login for this room.
+							</div>
+						{:else}
+							<div class="small muted">
+								Open <strong>{hostPanelLink}</strong> on your phone or laptop for host controls.
+							</div>
+						{/if}
 					</div>
 				</div>
 			{/if}

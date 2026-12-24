@@ -507,7 +507,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                 token = token,
                 room = state.room,
                 joinUrl = state.join_url.takeIf { it.isNotBlank() } ?: deriveJoinUrl(base, code),
-                hostPin = state.host_pin,
+                hostPin = state.host_pin.orEmpty(),
                 hostConnected = state.host_connected,
             )
         } catch (e: CancellationException) {
@@ -648,7 +648,11 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(
                         room = room,
                         hostConnected = room.host_connected,
-                        hostPin = room.host_pin?.takeIf { pin -> pin.isNotBlank() } ?: state.hostPin,
+                        hostPin = if (!room.host_login_enabled) {
+                            ""
+                        } else {
+                            room.host_pin?.takeIf { pin -> pin.isNotBlank() } ?: state.hostPin
+                        },
                         countdownHold = when {
                             holdTransition -> true
                             room.phase != "PLAYBACK" -> false

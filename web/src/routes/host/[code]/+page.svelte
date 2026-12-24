@@ -41,6 +41,7 @@
 	let pinInput = $state('');
 	let authChecked = $state(false);
 	let authed = $state(false);
+	let hostLoginDisabled = $state(false);
 	let room = $state<RoomSnapshot | null>(null);
 	let hostPinDisplay = $state('');
 	let joinUrl = $state('');
@@ -274,6 +275,7 @@
 		pinInput = '';
 		authChecked = false;
 		authed = false;
+		hostLoginDisabled = false;
 		room = null;
 		hostPinDisplay = '';
 		joinUrl = '';
@@ -304,7 +306,7 @@
 			const state = await api.getHostState(targetCode, candidate);
 			if (loadToken !== null && loadToken !== authLoadToken) return;
 			pin = candidate;
-			hostPinDisplay = state.host_pin;
+			hostPinDisplay = state.host_pin ?? '';
 			joinUrl = state.join_url;
 			tvConnected = state.tv_connected;
 			directPlaybackEnabled = state.direct_playback !== false;
@@ -312,6 +314,7 @@
 			aiDjAvailable = state.ai_dj_available === true;
 			aiDjCapabilities = state.ai_dj_capabilities ?? null;
 			room = state.room;
+			hostLoginDisabled = false;
 			authed = true;
 			setHostPin(targetCode, candidate);
 			connectSocket(candidate, targetCode);
@@ -320,6 +323,10 @@
 			if (err instanceof api.ApiError && err.status === 401) {
 				clearHostPin(targetCode);
 				error = 'That PIN is not correct. Use the PIN shown on the TV screen.';
+			} else if (err instanceof api.ApiError && err.status === 403) {
+				clearHostPin(targetCode);
+				hostLoginDisabled = true;
+				error = '';
 			} else {
 				error = err instanceof Error ? err.message : 'Could not open host panel';
 			}
@@ -364,12 +371,17 @@
 				onFatal: (closeCode) => {
 					authed = false;
 					clearHostPin(code);
-					error =
-						closeCode === 4404
-							? 'This room has ended or the server restarted.'
-							: closeCode === 4409
-								? 'Host panel is already active on another device.'
-								: 'Host session is no longer valid. Enter the PIN again.';
+					if (closeCode === 4403) {
+						hostLoginDisabled = true;
+						error = '';
+					} else {
+						error =
+							closeCode === 4404
+								? 'This room has ended or the server restarted.'
+								: closeCode === 4409
+									? 'Host panel is already active on another device.'
+									: 'Host session is no longer valid. Enter the PIN again.';
+					}
 				}
 			}
 		);
@@ -776,7 +788,17 @@
 				<p>Room <strong class="code-text">{code}</strong></p>
 				<RoomCodeChanger {code} onchange={(next) => goto(`/host/${next}`)} />
 			</div>
-			{#if !authChecked}
+			{#if hostLoginDisabled}
+				<div class="card stack">
+					<div class="card-title">
+						<span class="row"><Icon name="lock" size={16} /> Host login blocked</span>
+					</div>
+					<p class="small muted">
+						Host panel access for this room has been turned off by the admin. Ask the room admin
+						to turn host login back on. Admin controls remain available.
+					</p>
+				</div>
+			{:else if !authChecked}
 				<div class="card empty"><span class="spinner"></span> Checking host access…</div>
 			{:else}
 				<div class="card stack">

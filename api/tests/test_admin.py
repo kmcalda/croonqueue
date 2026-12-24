@@ -61,6 +61,12 @@ def test_admin_github_oauth_gate(admin_client: TestClient, monkeypatch):
     }
     assert client.get("/api/admin/overview").status_code == 401
     assert client.get("/api/admin/rooms/ABC123").status_code == 401
+    assert (
+        client.post(
+            "/api/admin/rooms/ABC123/host-login", json={"enabled": False}
+        ).status_code
+        == 401
+    )
 
     state = _start_login(client)
     bad_state = client.get(
@@ -297,6 +303,120 @@ def test_admin_disabled_without_oauth_config(tmp_path, monkeypatch):
             == 503
         )
         assert client.get("/api/admin/overview").status_code == 503
+
+def test_admin_block_host_login_disconnects_and_restores(
+    admin_client: TestClient, monkeypatch
+):
+    client = admin_client
+    _login_as_kmcalda(client, monkeypatch)
+    created = client.post("/api/rooms").json()
+    code = created["code"]
+    old_pin = created["host_pin"]
+    tv_token = created["tv_token"]
+    assert created["room"]["host_login_enabled"] is True
+
+    with client.websocket_connect(
+        f"/ws/rooms/{code}?role=host&token={old_pin}"
+    ) as host_ws:
+        first = host_ws.receive_json()
+        assert first["type"] == "snapshot"
+        assert first["room"]["host_login_enabled"] is True
+        assert first["room"]["host_pin"] == old_pin
+
+        blocked = client.post(
+            f"/api/admin/rooms/{code}/host-login", json={"enabled": False}
+        )
+        assert blocked.status_code == 200
+        body = blocked.json()
+        new_pin = body["host_pin"]
+        assert new_pin != old_pin
+        assert body["room"]["host_login_enabled"] is False
+        assert body["room"]["host_pin"] is None
+        assert body["host_connected"] is False
+        assert body["connections"]["host"] == 0
+        assert body["host_url"].endswith(f"/host/{code}#pin={new_pin}")
+
+        saw_error = False
+        with pytest.raises(WebSocketDisconnect) as exc:
+            for _ in range(5):
+                message = host_ws.receive_json()
+                if message.get("type") == "error":
+                    assert "disabled" in str(message.get("error", "")).lower()
+                    saw_error = True
+        assert saw_error
+        assert exc.value.code == 4403
+
+    summary = client.get("/api/admin/overview").json()["rooms"][0]
+    assert summary["host_login_enabled"] is False
+    for candidate in (old_pin, new_pin):
+        state = client.get(
+            f"/api/rooms/{code}/host/state", headers={"X-Host-Pin": candidate}
+        )
+        assert state.status_code == 403
+        assert "disabled" in state.json()["error"].lower()
+    command = client.post(
+        f"/api/rooms/{code}/host/command",
+        json={"command": "set_muted", "muted": True},
+        headers={"X-Host-Pin": new_pin},
+    )
+    assert command.status_code == 403
+
+    with client.websocket_connect(
+        f"/ws/rooms/{code}?role=host&token={new_pin}"
+    ) as blocked_ws:
+        error_message = blocked_ws.receive_json()
+        assert error_message["type"] == "error"
+        assert "disabled" in error_message["error"].lower()
+        with pytest.raises(WebSocketDisconnect) as exc:
+            blocked_ws.receive_json()
+        assert exc.value.code == 4403
+
+    assert client.get(f"/api/admin/rooms/{code}/host-qr.svg").status_code == 409
+
+    tv_state = client.get(
+        f"/api/rooms/{code}/tv/state", headers={"X-TV-Token": tv_token}
+    )
+    assert tv_state.status_code == 200
+    tv_body = tv_state.json()
+    assert tv_body["host_pin"] is None
+    assert tv_body["room"]["host_pin"] is None
+    assert tv_body["room"]["host_login_enabled"] is False
+
+    admin_muted = client.post(
+        f"/api/admin/rooms/{code}/command",
+        json={"command": "set_muted", "muted": True},
+    )
+    assert admin_muted.status_code == 200
+    assert admin_muted.json()["room"]["muted"] is True
+
+    enabled = client.post(
+        f"/api/admin/rooms/{code}/host-login", json={"enabled": True}
+    )
+    assert enabled.status_code == 200
+    enabled_body = enabled.json()
+    assert enabled_body["room"]["host_login_enabled"] is True
+    assert enabled_body["room"]["host_pin"] == new_pin
+    assert enabled_body["host_pin"] == new_pin
+
+    assert (
+        client.get(
+            f"/api/rooms/{code}/host/state", headers={"X-Host-Pin": old_pin}
+        ).status_code
+        == 401
+    )
+    state = client.get(
+        f"/api/rooms/{code}/host/state", headers={"X-Host-Pin": new_pin}
+    )
+    assert state.status_code == 200
+    assert state.json()["host_pin"] == new_pin
+    assert state.json()["room"]["host_pin"] == new_pin
+    assert client.get(f"/api/admin/rooms/{code}/host-qr.svg").status_code == 200
+    tv_restored = client.get(
+        f"/api/rooms/{code}/tv/state", headers={"X-TV-Token": tv_token}
+    ).json()
+    assert tv_restored["host_pin"] == new_pin
+    assert tv_restored["room"]["host_pin"] == new_pin
+
 
 def test_admin_join_approval_controls(admin_client: TestClient, monkeypatch):
     client = admin_client

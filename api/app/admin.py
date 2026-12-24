@@ -210,6 +210,7 @@ class AdminRoomSummary(BaseModel):
     guest_count: int = 0
     max_guests: int = 20
     muted: bool = False
+    host_login_enabled: bool = True
     tv_connected: bool = False
     host_connected: bool = False
     tv_connections: int = 0

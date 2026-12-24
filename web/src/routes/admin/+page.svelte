@@ -51,6 +51,7 @@
 	const activeDetail = $derived(
 		selectedCode && detail && detail.code === selectedCode ? detail : null
 	);
+	const hostLoginEnabled = $derived(activeDetail?.room.host_login_enabled !== false);
 	const aiDjCapabilities = $derived(activeDetail?.ai_dj_capabilities ?? null);
 	const aiDjProvider = $derived(activeDetail?.room.settings.ai_dj_provider ?? 'fish');
 	const aiDjLanguage = $derived(activeDetail?.room.settings.ai_dj_language ?? 'taglish');
@@ -370,6 +371,38 @@
 			command: 'set_strict_join',
 			strict_join: !activeDetail.room.settings.strict_join
 		});
+	}
+
+	async function toggleHostLogin() {
+		if (!selectedCode || busy || !activeDetail) return;
+		const code = selectedCode;
+		if (hostLoginEnabled) {
+			pendingConfirm = {
+				title: `Block host login for room ${code}?`,
+				message:
+					'This disconnects the active host panel and rotates the host PIN. Admin controls remain available. You can turn host login back on later.',
+				confirmLabel: 'Block host login',
+				action: () => setHostLogin(code, false)
+			};
+			confirmOpen = true;
+			return;
+		}
+		await setHostLogin(code, true);
+	}
+
+	async function setHostLogin(code: string, enabled: boolean) {
+		busy = true;
+		error = '';
+		try {
+			const updated = await api.adminSetHostLogin(code, enabled);
+			if (selectedCode === code) applyDetail(updated);
+			applyOverview(await api.adminOverview());
+			showToast(enabled ? 'Host login enabled' : 'Host login blocked · host PIN rotated');
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'Could not update host login';
+		} finally {
+			busy = false;
+		}
 	}
 
 	async function toggleAiDj() {
@@ -754,6 +787,7 @@
 											})}
 										</span>
 										{#if item.muted}<span class="pill red"><Icon name="volume-off" size={12} /> Muted</span>{/if}
+										{#if item.host_login_enabled === false}<span class="pill red"><Icon name="lock" size={12} /> Host blocked</span>{/if}
 										<span class="mini-conn" class:on={item.tv_connected}>TV</span>
 										<span class="mini-conn" class:on={item.host_connected}>Host</span>
 										<span class="mini-conn" class:on={item.guest_connections > 0}>Guests {item.guest_connections}</span>
@@ -806,30 +840,37 @@
 					<div class="card-title">
 						<span class="row"><Icon name="lock" size={16} /> Host invite</span>
 					</div>
-					<div class="admin-invite-grid">
-						<div class="qr-frame">
-							<img
-								src={`/api/admin/rooms/${encodeURIComponent(
-									activeDetail.code
-								)}/host-qr.svg#${encodeURIComponent(activeDetail.host_pin)}`}
-								alt={`QR code to open the host panel for room ${activeDetail.code}`}
-							/>
+					{#if hostLoginEnabled}
+						<div class="admin-invite-grid">
+							<div class="qr-frame">
+								<img
+									src={`/api/admin/rooms/${encodeURIComponent(
+										activeDetail.code
+									)}/host-qr.svg#${encodeURIComponent(activeDetail.host_pin)}`}
+									alt={`QR code to open the host panel for room ${activeDetail.code}`}
+								/>
+							</div>
+							<div class="admin-invite-info">
+								<div class="small muted">Scan to open the host panel.</div>
+								<div class="tiny muted">Includes the current host PIN.</div>
+							</div>
 						</div>
-						<div class="admin-invite-info">
-							<div class="small muted">Scan to open the host panel.</div>
-							<div class="tiny muted">Includes the current host PIN.</div>
+						<div class="admin-host-link">
+							<div class="row spread">
+								<span class="small muted row"><Icon name="lock" size={14} /> Host link</span>
+								<button type="button" class="btn btn-ghost btn-small icon-label" onclick={copyHostLink}>
+									<Icon name={copiedHostLink ? 'check' : 'copy'} size={13} />
+									{copiedHostLink ? 'Copied!' : 'Copy link'}
+								</button>
+							</div>
+							<div class="tiny muted break-all">{activeDetail.host_url}</div>
 						</div>
-					</div>
-					<div class="admin-host-link">
-						<div class="row spread">
-							<span class="small muted row"><Icon name="lock" size={14} /> Host link</span>
-							<button type="button" class="btn btn-ghost btn-small icon-label" onclick={copyHostLink}>
-								<Icon name={copiedHostLink ? 'check' : 'copy'} size={13} />
-								{copiedHostLink ? 'Copied!' : 'Copy link'}
-							</button>
+					{:else}
+						<div class="empty">
+							<div class="empty-icon"><Icon name="lock" size={24} /></div>
+							Host login is blocked for this room. Turn it back on to reveal the host invite.
 						</div>
-						<div class="tiny muted break-all">{activeDetail.host_url}</div>
-					</div>
+					{/if}
 				</section>
 			{/if}
 			</div>
@@ -870,6 +911,9 @@
 						</span>
 						<span class="pill" class:green={activeDetail.connections.tv > 0}>TV</span>
 						<span class="pill" class:green={activeDetail.connections.host > 0}>Host</span>
+						{#if !hostLoginEnabled}
+							<span class="pill red"><Icon name="lock" size={12} /> Host login blocked</span>
+						{/if}
 						<span class="pill" class:green={activeDetail.connections.guest > 0}>
 							Guest sockets {activeDetail.connections.guest}
 						</span>
@@ -1017,6 +1061,30 @@
 					<section class="admin-invite-card stack">
 						<div class="toggle-row">
 							<div>
+								<div class="strong small">Host login</div>
+								<div class="tiny muted">
+									{#if hostLoginEnabled}
+										Allow the host panel to open with the current host PIN
+									{:else}
+										Host panel access is blocked. Admin controls remain available.
+									{/if}
+								</div>
+							</div>
+							<button
+								type="button"
+								class="switch"
+								class:on={hostLoginEnabled}
+								aria-label="Toggle host login"
+								aria-pressed={hostLoginEnabled}
+								onclick={toggleHostLogin}
+								disabled={busy}
+							></button>
+						</div>
+					</section>
+
+					<section class="admin-invite-card stack">
+						<div class="toggle-row">
+							<div>
 								<div class="strong small">AI DJ</div>
 								<div class="tiny muted">
 									{#if activeDetail.ai_dj_available !== false}
@@ -1146,22 +1214,26 @@
 						</div>
 						<div class="row spread admin-host-row">
 							<span class="small muted row"><Icon name="lock" size={14} /> Host PIN</span>
-							<div class="admin-pin-actions">
-								<button type="button" class="pin-copy" onclick={copyPin} title="Copy host PIN">
-									<span class="pin-display">{copiedPin ? 'Copied!' : activeDetail.host_pin}</span>
-									<Icon name={copiedPin ? 'check' : 'copy'} size={14} />
-								</button>
-								{#if activeDetail.connections.host > 0}
-									<button
-										type="button"
-										class="btn btn-danger btn-small icon-label"
-										onclick={askKickHost}
-										disabled={busy}
-									>
-										<Icon name="logout" size={13} /> Kick host
+							{#if hostLoginEnabled}
+								<div class="admin-pin-actions">
+									<button type="button" class="pin-copy" onclick={copyPin} title="Copy host PIN">
+										<span class="pin-display">{copiedPin ? 'Copied!' : activeDetail.host_pin}</span>
+										<Icon name={copiedPin ? 'check' : 'copy'} size={14} />
 									</button>
-								{/if}
-							</div>
+									{#if activeDetail.connections.host > 0}
+										<button
+											type="button"
+											class="btn btn-danger btn-small icon-label"
+											onclick={askKickHost}
+											disabled={busy}
+										>
+											<Icon name="logout" size={13} /> Kick host
+										</button>
+									{/if}
+								</div>
+							{:else}
+								<span class="pill red"><Icon name="lock" size={12} /> Blocked</span>
+							{/if}
 						</div>
 						<div class="row spread">
 							<span class="small muted row"><Icon name="qr" size={14} /> Join link</span>
@@ -1318,30 +1390,37 @@
 						<div class="card-title">
 							<span class="row"><Icon name="lock" size={16} /> Host invite</span>
 						</div>
-						<div class="admin-invite-grid">
-							<div class="qr-frame">
-								<img
-									src={`/api/admin/rooms/${encodeURIComponent(
-										activeDetail.code
-									)}/host-qr.svg#${encodeURIComponent(activeDetail.host_pin)}`}
-									alt={`QR code to open the host panel for room ${activeDetail.code}`}
-								/>
+						{#if hostLoginEnabled}
+							<div class="admin-invite-grid">
+								<div class="qr-frame">
+									<img
+										src={`/api/admin/rooms/${encodeURIComponent(
+											activeDetail.code
+										)}/host-qr.svg#${encodeURIComponent(activeDetail.host_pin)}`}
+										alt={`QR code to open the host panel for room ${activeDetail.code}`}
+									/>
+								</div>
+								<div class="admin-invite-info">
+									<div class="small muted">Scan to open the host panel.</div>
+									<div class="tiny muted">Includes the current host PIN.</div>
+								</div>
 							</div>
-							<div class="admin-invite-info">
-								<div class="small muted">Scan to open the host panel.</div>
-								<div class="tiny muted">Includes the current host PIN.</div>
+							<div class="admin-host-link">
+								<div class="row spread">
+									<span class="small muted row"><Icon name="lock" size={14} /> Host link</span>
+									<button type="button" class="btn btn-ghost btn-small icon-label" onclick={copyHostLink}>
+										<Icon name={copiedHostLink ? 'check' : 'copy'} size={13} />
+										{copiedHostLink ? 'Copied!' : 'Copy link'}
+									</button>
+								</div>
+								<div class="tiny muted break-all">{activeDetail.host_url}</div>
 							</div>
-						</div>
-						<div class="admin-host-link">
-							<div class="row spread">
-								<span class="small muted row"><Icon name="lock" size={14} /> Host link</span>
-								<button type="button" class="btn btn-ghost btn-small icon-label" onclick={copyHostLink}>
-									<Icon name={copiedHostLink ? 'check' : 'copy'} size={13} />
-									{copiedHostLink ? 'Copied!' : 'Copy link'}
-								</button>
+						{:else}
+							<div class="empty">
+								<div class="empty-icon"><Icon name="lock" size={24} /></div>
+								Host login is blocked for this room. Turn it back on to reveal the host invite.
 							</div>
-							<div class="tiny muted break-all">{activeDetail.host_url}</div>
-						</div>
+						{/if}
 					</section>
 					{:else if roomTab === 'queue'}
 					<section class="admin-invite-card stack">

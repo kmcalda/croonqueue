@@ -56,6 +56,7 @@ from .models import (
     DirectStreamsResponse,
     EmbeddableResponse,
     HostCommand,
+    HostLoginRequest,
     HostState,
     JoinPendingResponse,
     JoinRequest,
@@ -648,7 +649,7 @@ def create_app(
         service.require_host(room, _host_pin(request))
         return HostState(
             room=service.snapshot_for(room, host=True),
-            host_pin=room.host_pin,
+            host_pin=room.host_pin if room.host_login_enabled else None,
             join_url=_join_url(request, room.code),
             tv_connected=hub.tv_connected(room.code),
             host_connected=hub.host_connected(room.code),
@@ -763,7 +764,7 @@ def create_app(
         service.require_tv(room, _tv_token(request))
         return HostState(
             room=service.snapshot_for(room, tv=True),
-            host_pin=room.host_pin,
+            host_pin=room.host_pin if room.host_login_enabled else None,
             join_url=_join_url(request, room.code),
             tv_connected=hub.tv_connected(room.code),
             host_connected=hub.host_connected(room.code),
@@ -913,6 +914,7 @@ def create_app(
             guest_count=len(room.guests),
             max_guests=MAX_GUESTS,
             muted=room.muted,
+            host_login_enabled=room.host_login_enabled,
             tv_connected=counts.tv > 0,
             host_connected=counts.host > 0,
             tv_connections=counts.tv,
@@ -1072,6 +1074,8 @@ def create_app(
     async def admin_host_qr(code: str, request: Request) -> Response:
         _require_admin(request)
         room = service.require_room(code)
+        if not room.host_login_enabled:
+            raise RoomError("Host login is disabled", 409)
         invite_url = _host_invite_url(request, room.code, room.host_pin)
         return Response(
             content=_qr_svg(invite_url),
@@ -1157,6 +1161,23 @@ def create_app(
         await hub.broadcast_room(room.code)
         return _admin_room_detail(room, request)
 
+    @app.post("/api/admin/rooms/{code}/host-login", response_model=AdminRoomDetail)
+    async def admin_set_host_login(
+        code: str, body: HostLoginRequest, request: Request
+    ) -> AdminRoomDetail:
+        _require_admin(request)
+        room = service.require_room(code)
+        service.set_host_login(room, body.enabled)
+        if not body.enabled:
+            await hub.disconnect_role(
+                room.code,
+                "host",
+                close_code=4403,
+                reason="Host login is disabled by admin",
+            )
+        await hub.broadcast_room(room.code)
+        return _admin_room_detail(room, request)
+
     @app.delete("/api/admin/rooms/{code}", status_code=204)
     async def admin_end_room(code: str, request: Request) -> Response:
         _require_admin(request)
@@ -1197,7 +1218,7 @@ def create_app(
                 return
         except RoomError as exc:
             await websocket.send_json({"type": "error", "error": exc.message})
-            await websocket.close(code=4401)
+            await websocket.close(code=4403 if exc.code == 403 else 4401)
             return
 
         if role == "host" and hub.host_connected(room.code):

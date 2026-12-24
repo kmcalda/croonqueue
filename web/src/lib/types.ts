@@ -99,6 +99,7 @@ export interface RoomSnapshot {
 	guest_count: number;
 	max_guests: number;
 	guests?: GuestInfo[] | null;
+	host_login_enabled?: boolean;
 	host_pin?: string | null;
 	tv_connected: boolean;
 	host_connected?: boolean;
@@ -201,7 +202,7 @@ export interface ResolvedStreamsResult {
 
 export interface HostState {
 	room: RoomSnapshot;
-	host_pin: string;
+	host_pin?: string | null;
 	join_url: string;
 	tv_connected: boolean;
 	direct_playback: boolean;
@@ -291,6 +292,7 @@ export interface AdminRoomSummary {
 	guest_count: number;
 	max_guests: number;
 	muted: boolean;
+	host_login_enabled?: boolean;
 	tv_connected: boolean;
 	host_connected: boolean;
 	tv_connections: number;

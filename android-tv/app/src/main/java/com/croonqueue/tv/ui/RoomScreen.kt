@@ -781,10 +781,18 @@ private fun WaitingScreen(
                         Spacer(Modifier.height(if (compact) 7.dp else 14.dp))
                         WaitingPills(room, ui, compact)
                         Spacer(Modifier.height(if (compact) 5.dp else 10.dp))
-                        HostPanelPill(
-                            hostUrl = "${ui.serverUrl}/host/${room.code}",
-                            compact = compact,
-                        )
+                        if (room.host_login_enabled) {
+                            HostPanelPill(
+                                hostUrl = "${ui.serverUrl}/host/${room.code}",
+                                compact = compact,
+                            )
+                        } else {
+                            PillLabel(
+                                text = "Host controls disabled by admin",
+                                color = Color(0xFFFCA5A5),
+                                compact = compact,
+                            )
+                        }
                     }
                     Spacer(Modifier.width(if (compact) 18.dp else 44.dp))
                     QrJoinCard(
@@ -839,7 +847,13 @@ private fun WaitingPills(
             color = Color.White.copy(alpha = 0.86f),
             compact = compact,
         )
-        if (ui.hostConnected) {
+        if (!room.host_login_enabled) {
+            PillLabel(
+                text = "Host login off",
+                color = Color(0xFFFCA5A5),
+                compact = compact,
+            )
+        } else if (ui.hostConnected) {
             PillLabel(
                 text = "Host panel active",
                 color = Color(0xFF4ADE80),

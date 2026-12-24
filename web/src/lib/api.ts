@@ -448,6 +448,16 @@ export function adminKickHost(code: string): Promise<AdminRoomDetail> {
 	});
 }
 
+export function adminSetHostLogin(code: string, enabled: boolean): Promise<AdminRoomDetail> {
+	return request<AdminRoomDetail>(
+		`/api/admin/rooms/${encodeURIComponent(code)}/host-login`,
+		{
+			method: 'POST',
+			body: JSON.stringify({ enabled })
+		}
+	);
+}
+
 export function adminApproveJoin(code: string, requestId: string): Promise<AdminRoomDetail> {
 	return request<AdminRoomDetail>(
 		`/api/admin/rooms/${encodeURIComponent(code)}/join-requests/${encodeURIComponent(requestId)}/approve`,

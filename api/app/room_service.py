@@ -145,6 +145,7 @@ class Room:
     code: str
     host_pin: str
     tv_token: str
+    host_login_enabled: bool = True
     settings: RoomSettings = field(default_factory=RoomSettings)
     guests: dict[str, Guest] = field(default_factory=dict)  # token -> Guest
     join_requests: dict[str, PendingJoin] = field(default_factory=dict)
@@ -249,6 +250,8 @@ class RoomService:
         return guest
 
     def require_host(self, room: Room, pin: str | None) -> None:
+        if not room.host_login_enabled:
+            raise RoomError("Host login is disabled by admin", 403)
         if not pin or not secrets.compare_digest(pin, room.host_pin):
             raise RoomError("Host PIN required", 401)
 
@@ -347,7 +350,10 @@ class RoomService:
             guest_count=len(room.guests),
             max_guests=MAX_GUESTS,
             guests=guests,
-            host_pin=room.host_pin if (host or tv) else None,
+            host_login_enabled=room.host_login_enabled,
+            host_pin=(
+                room.host_pin if (host or tv) and room.host_login_enabled else None
+            ),
             can_skip=can_skip,
             playback=room.playback,
             playback_position_ms=room.playback_position_ms,
@@ -841,6 +847,14 @@ class RoomService:
         room.host_pin = pin
         room.dirty = True
         return pin
+
+    def set_host_login(self, room: Room, enabled: bool) -> None:
+        if room.host_login_enabled == enabled:
+            return
+        room.host_login_enabled = enabled
+        if not enabled:
+            self.rotate_host_pin(room)
+        room.dirty = True
 
     def host_clear_queue(self, room: Room) -> None:
         room.queue.clear()

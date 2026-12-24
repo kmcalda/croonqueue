@@ -67,6 +67,7 @@ data class RoomSnapshot(
     val muted: Boolean = false,
     val guest_count: Int = 0,
     val max_guests: Int = 20,
+    val host_login_enabled: Boolean = true,
     val host_pin: String? = null,
     val tv_connected: Boolean = false,
     val host_connected: Boolean = false,
@@ -96,7 +97,7 @@ data class CreateRoomResponse(
 @Serializable
 data class HostState(
     val room: RoomSnapshot = RoomSnapshot(),
-    val host_pin: String = "",
+    val host_pin: String? = null,
     val join_url: String = "",
     val tv_connected: Boolean = false,
     val host_connected: Boolean = false,
