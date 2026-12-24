@@ -383,6 +383,18 @@ export function hostCommand(
 	);
 }
 
+export function tvHostCommand(
+	code: string,
+	tvToken: string,
+	command: HostCommand
+): Promise<RoomSnapshot> {
+	return request<RoomSnapshot>(
+		`/api/rooms/${encodeURIComponent(code)}/host/command`,
+		{ method: 'POST', body: JSON.stringify(command) },
+		{ 'X-TV-Token': tvToken }
+	);
+}
+
 export function hostApproveJoin(
 	code: string,
 	pin: string,

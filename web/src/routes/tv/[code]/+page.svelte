@@ -73,7 +73,7 @@
 	let lastCountdownPhase = '';
 	let lastCountdownSong = '';
 
-	let tvToken = '';
+	let tvToken = $state('');
 	let socket: RoomSocket | null = null;
 	let player: any = null;
 	let playerInitializing = false;
@@ -557,8 +557,8 @@
 
 	async function toggleMute() {
 		if (!room || fatal) return;
-		if (!hostPin) {
-			showLocalNotice('Host controls are disabled by admin', 2000);
+		if (!tvToken) {
+			showLocalNotice('TV session is unavailable', 2000);
 			return;
 		}
 		const next = !tvMuted;
@@ -573,7 +573,7 @@
 		pendingMuteValue = next;
 		pendingMuteUntil = Date.now() + 2500;
 		try {
-			await api.hostCommand(code, hostPin, { command: 'set_muted', muted: next });
+			await api.tvHostCommand(code, tvToken, { command: 'set_muted', muted: next });
 			if (token === muteRequestToken) pendingMuteValue = null;
 		} catch (err) {
 			if (token !== muteRequestToken) return;
@@ -598,7 +598,7 @@
 		if (event.code === 'Space' || event.key === ' ') {
 			if (!room || !showPlayback) return;
 			event.preventDefault();
-			if (!hostPin || tvBusy) return;
+			if (!tvToken || tvBusy) return;
 			void runPlayerCommand(room.playback === 'PAUSED' ? 'play' : 'pause');
 			return;
 		}
@@ -672,13 +672,13 @@
 
 	async function runPlayerCommand(command: 'play' | 'pause' | 'skip' | 'stop') {
 		if (tvBusy) return;
-		if (!hostPin) {
-			showLocalNotice('Host controls are disabled by admin', 2000);
+		if (!tvToken) {
+			showLocalNotice('TV session is unavailable', 2000);
 			return;
 		}
 		tvBusy = true;
 		try {
-			await api.hostCommand(code, hostPin, { command });
+			await api.tvHostCommand(code, tvToken, { command });
 		} catch (err) {
 			showLocalNotice(err instanceof Error ? err.message : 'Could not send player command');
 		} finally {
@@ -2592,7 +2592,7 @@
 									class="btn btn-primary btn-block icon-label"
 									style="margin-top: 0.2rem"
 									onclick={() => runPlayerCommand('play')}
-									disabled={tvBusy || !hostPin}
+									disabled={tvBusy || !tvToken}
 								>
 									<Icon name="play" size={16} /> Play queued songs
 								</button>
@@ -2624,7 +2624,7 @@
 							{/if}
 						</div>
 						{#if room.host_login_enabled === false}
-							<div class="small muted">Host controls are disabled by admin.</div>
+							<div class="small muted">Host panel disabled by admin. TV controls stay available.</div>
 						{:else}
 							<div class="small muted">
 								Host panel: {hostPanelLink}
@@ -2650,7 +2650,7 @@
 						{/if}
 						{#if room.host_login_enabled === false}
 							<div class="small muted">
-								Admin has disabled host panel login for this room.
+								Admin has disabled host panel login for this room. TV controls remain available.
 							</div>
 						{:else}
 							<div class="small muted">

@@ -8,7 +8,30 @@ export interface SocketHandlers {
 	onFatal?: (code: number, reason: string) => void;
 }
 
-const FATAL_CODES = new Set([4400, 4401, 4404, 4409]);
+const FATAL_CODES = new Set([4400, 4401, 4403, 4404, 4409]);
+
+function fatalCodeForServerError(message: string): number {
+	const lower = message.toLowerCase();
+	if (
+		lower.includes('room not found') ||
+		lower.includes('room does not exist') ||
+		lower.includes('room no longer exists')
+	) {
+		return 4404;
+	}
+	if (lower.includes('host login is disabled')) return 4403;
+	if (lower.includes('already active')) return 4409;
+	if (
+		lower.includes('session') ||
+		lower.includes('not authorized') ||
+		lower.includes('invalid pin') ||
+		lower.includes('host pin') ||
+		lower.includes('join the room first')
+	) {
+		return 4401;
+	}
+	return 4400;
+}
 
 export class RoomSocket {
 	private ws: WebSocket | null = null;
@@ -54,26 +77,21 @@ export class RoomSocket {
 			if (payload && typeof payload === 'object') {
 				const message = payload as WsMessage;
 				if (message.type === 'room_closed') {
-					if (this.stopped) return;
-					this.stopped = true;
-					this.stopPing();
-					if (this.reconnectTimer !== null) {
-						clearTimeout(this.reconnectTimer);
-						this.reconnectTimer = null;
-					}
-					const active = this.ws;
-					this.ws = null;
 					const reason =
 						typeof message.reason === 'string' && message.reason
 							? message.reason
 							: 'Room ended';
-					this.handlers.onStatus?.('closed');
-					this.handlers.onFatal?.(4404, reason);
-					try {
-						active?.close();
-					} catch {
-						// ignore
-					}
+					this.fail(4404, reason, socket);
+					return;
+				}
+				if (message.type === 'error') {
+					const text =
+						typeof message.error === 'string' ? message.error.trim() : '';
+					this.fail(
+						fatalCodeForServerError(text),
+						text || 'Connection closed',
+						socket
+					);
 					return;
 				}
 				this.handlers.onMessage(message);
@@ -87,9 +105,7 @@ export class RoomSocket {
 				return;
 			}
 			if (FATAL_CODES.has(event.code)) {
-				this.stopped = true;
-				this.handlers.onStatus?.('closed');
-				this.handlers.onFatal?.(event.code, event.reason || '');
+				this.fail(event.code, event.reason || '', null);
 				return;
 			}
 			this.scheduleReconnect();
@@ -97,6 +113,24 @@ export class RoomSocket {
 		socket.onerror = () => {
 			// onclose handles reconnect/fatal reporting.
 		};
+	}
+
+	private fail(code: number, reason: string, activeSocket: WebSocket | null): void {
+		if (this.stopped) return;
+		this.stopped = true;
+		this.stopPing();
+		if (this.reconnectTimer !== null) {
+			clearTimeout(this.reconnectTimer);
+			this.reconnectTimer = null;
+		}
+		this.ws = null;
+		try {
+			activeSocket?.close();
+		} catch {
+			// ignore
+		}
+		this.handlers.onStatus?.('closed');
+		this.handlers.onFatal?.(code, reason);
 	}
 
 	private startPing(): void {
