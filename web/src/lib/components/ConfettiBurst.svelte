@@ -17,6 +17,7 @@
 	const DURATION_MS = 2500;
 	const MAX_CANVAS_DPR = 1.5;
 	const MAX_CANVAS_PIXELS = 1_200_000;
+	const FADE_OUT_MS = 350;
 
 	let canvas: HTMLCanvasElement | null = $state(null);
 
@@ -64,6 +65,10 @@
 		const draw = (progress: number) => {
 			context.clearRect(0, 0, width, height);
 			if (progress <= 0) return;
+			const fadeOut = Math.min(
+				1,
+				((1 - progress) * DURATION_MS) / FADE_OUT_MS
+			);
 			for (const piece of pieces) {
 				const y = height * ((((progress * piece.speed + piece.phase) % 1) * 1.1) - 0.05);
 				const x =
@@ -73,7 +78,7 @@
 				context.save();
 				context.translate(x, y);
 				context.rotate((piece.spin * progress * Math.PI) / 180);
-				context.globalAlpha = fade;
+				context.globalAlpha = fade * fadeOut;
 				context.fillStyle = piece.color;
 				context.fillRect(-piece.size / 2, -piece.size / 4, piece.size, piece.size * 0.55);
 				context.restore();
@@ -82,13 +87,14 @@
 
 		let startTime = 0;
 		const frame = (now: number) => {
-			const progress = Math.min(1, (now - startTime) / DURATION_MS);
-			draw(progress);
-			if (progress < 1) {
-				frameId = requestAnimationFrame(frame);
-			} else {
+			const elapsed = now - startTime;
+			if (elapsed >= DURATION_MS) {
+				context.clearRect(0, 0, width, height);
 				frameId = null;
+				return;
 			}
+			draw(elapsed / DURATION_MS);
+			frameId = requestAnimationFrame(frame);
 		};
 
 		resize();
