@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import math
 import random
 import re
@@ -57,13 +58,17 @@ MAX_HISTORY = 50
 MAX_PENDING_JOIN_REQUESTS = 30
 JOIN_REQUEST_TTL_SECONDS = 300
 JOIN_DECISION_TTL_SECONDS = 120
+logger = logging.getLogger("croonqueue.room_service")
+
 INTRO_SECONDS = 10
 NEXT_SECONDS = 5
 AI_DJ_INTRO_SECONDS = 5
 AI_DJ_NEXT_SECONDS = 3
 SCORE_SECONDS = 5
-DJ_HOLD_MAX_SECONDS = 10.0
-DJ_WAIT_MAX_SECONDS = 6.0
+# Hold long enough for the longest 15-25 word TTS clips to finish naturally
+# (including Fish Audio's slower delivery/silence) before resuming the timer.
+DJ_HOLD_MAX_SECONDS = 25.0
+DJ_WAIT_MAX_SECONDS = 10.0
 DJ_GENERATION_WAIT_MAX_SECONDS = 12.0
 CURSOR_TTL_SECONDS = 600
 SEARCH_WINDOW_SECONDS = 60.0
@@ -1457,6 +1462,11 @@ class RoomService:
                 ready_at = room.dj_announcement_ready_at
                 if now - ready_at < DJ_WAIT_MAX_SECONDS:
                     return
+                logger.warning(
+                    "AI DJ TV-start grace timed out for room %s after %.1fs; resuming countdown",
+                    room.code,
+                    now - ready_at,
+                )
                 self._release_dj_wait(room, now)
             else:
                 started = room.dj_wait_started_at
@@ -1465,11 +1475,21 @@ class RoomService:
                     and now - started < DJ_GENERATION_WAIT_MAX_SECONDS
                 ):
                     return
+                logger.warning(
+                    "AI DJ generation wait timed out for room %s after %ss; resuming countdown",
+                    room.code,
+                    DJ_GENERATION_WAIT_MAX_SECONDS,
+                )
                 self._release_dj_wait(room, now)
         if room.dj_holding:
             started = room.dj_hold_started_at
             if started is not None and now - started < DJ_HOLD_MAX_SECONDS:
                 return
+            logger.warning(
+                "AI DJ hold timed out for room %s after %.1fs; resuming countdown",
+                room.code,
+                DJ_HOLD_MAX_SECONDS,
+            )
             self._release_dj_hold(room, now)
         if room.countdown_paused or room.countdown_deadline is None:
             return

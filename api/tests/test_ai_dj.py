@@ -815,6 +815,23 @@ def test_ai_dj_prehold_releases_on_skip_and_wait_timeout():
     assert room.dj_holding is False
     assert room.countdown_deadline == pytest.approx(deadline_before)
 
+    # Long Fish Audio clips can run past the old 10s cap; the countdown must
+    # stay pre-held until the TV reports finished, then start at full length.
+    room, _ = start_room()
+    room.dj_announcement = DjAnnouncement(id="h" * 32, phase="INTRO", text="long")
+    assert service.on_tv_dj_state(room, "h" * 32, "started") is True
+    assert room.dj_holding is True
+    clock.advance(12.0)
+    service.tick()
+    assert room.dj_holding is True
+    assert room.countdown_deadline is None
+    assert room.countdown_remaining == pytest.approx(AI_DJ_INTRO_SECONDS)
+    assert service.on_tv_dj_state(room, "h" * 32, "finished") is True
+    assert room.dj_holding is False
+    assert room.countdown_deadline == pytest.approx(
+        clock.now + AI_DJ_INTRO_SECONDS
+    )
+
     # A stuck TV cannot hold a started announcement forever.
     room, _ = start_room()
     room.dj_announcement = DjAnnouncement(id="g" * 32, phase="INTRO", text="stuck")
