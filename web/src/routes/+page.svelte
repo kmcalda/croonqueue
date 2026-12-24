@@ -72,9 +72,7 @@
 
 	const joinModeAvailable = $derived(!activeGuest);
 	const effectiveActionMode = $derived(joinModeAvailable ? actionMode : 'host');
-	const showActionCard = $derived(
-		!checkingSession && !(activeGuest && (activeTv || activeHost))
-	);
+	const showActionCard = $derived(!checkingSession && !activeTv && !activeHost);
 	const compactLandingQuery =
 		'(max-width: 640px), (max-width: 950px) and (max-height: 520px) and (orientation: landscape)';
 	let compactLanding = $state(
@@ -626,34 +624,6 @@
 									</button>
 								</div>
 							</form>
-						{:else if activeTv}
-							<div class="action-panel">
-								<button
-									type="button"
-									class="btn btn-primary btn-block btn-large icon-label"
-									onclick={resumeTvRoom}
-								>
-									<Icon name="tv" size={18} /> Resume active room
-								</button>
-								<div class="small muted">
-									Room {activeTv.code} is already active on this browser. End it above to start
-									another room.
-								</div>
-							</div>
-						{:else if activeHost}
-							<div class="action-panel">
-								<button
-									type="button"
-									class="btn btn-primary btn-block btn-large icon-label"
-									onclick={resumeHostPanel}
-								>
-									<Icon name="settings" size={18} /> Resume active room
-								</button>
-								<div class="small muted">
-									Room {activeHost.code} is already active on this browser. End it above to start
-									another room.
-								</div>
-							</div>
 						{:else}
 							<div class="action-panel">
 								<button
