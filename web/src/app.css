@@ -4707,7 +4707,17 @@ select.input option {
 	}
 
 	.landing .landing-badges {
-		display: none;
+		display: flex;
+		justify-content: flex-start;
+		flex-wrap: wrap;
+		gap: 0.3rem;
+		margin-top: 0.05rem;
+	}
+
+	.landing .feature-chip {
+		gap: 0.28rem;
+		padding: 0.24rem 0.42rem;
+		font-size: 0.62rem;
 	}
 
 	.landing-actions {
