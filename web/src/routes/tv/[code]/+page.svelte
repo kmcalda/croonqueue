@@ -192,7 +192,7 @@
 	const scoreFinal = $derived(room?.score ?? 0);
 	const scoreSongKey = $derived(room?.now_playing?.id ?? room?.now_playing?.video_id ?? '');
 	const showPlayback = $derived(!!room && room.phase === 'PLAYBACK' && !showCountdownHold);
-	const playbackForAmbient = $derived(room?.phase === 'PLAYBACK');
+	const playbackForAmbient = $derived(room?.phase === 'PLAYBACK' || room?.phase === 'SCORE');
 	const showIframeLayer = $derived(!!room && engine === 'iframe' && room.phase === 'PLAYBACK');
 	const showDirectLayer = $derived(!!room && engine === 'direct' && room.phase === 'PLAYBACK');
 	const countdownTotal = $derived(Math.max(1, room?.countdown_total ?? 10));
@@ -253,9 +253,9 @@
 	});
 
 	$effect(() => {
-		// The full-screen ambient canvas is hidden behind the opaque player
-		// layer while a song is playing; stop its animation during playback so
-		// it does not compete with the YouTube iframe or direct video decode.
+		// The full-screen ambient canvas is hidden behind the opaque player or
+		// score overlay; stop its animation there so it does not compete with
+		// video decode, score animations, or the confetti canvas.
 		if (!playbackForAmbient) return;
 		setAmbientPaused('tv-playback', true);
 		return () => setAmbientPaused('tv-playback', false);

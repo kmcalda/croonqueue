@@ -15,6 +15,8 @@
 	const PIECES = 64;
 	const DELAY_MS = 2300;
 	const DURATION_MS = 2500;
+	const MAX_CANVAS_DPR = 1.5;
+	const MAX_CANVAS_PIXELS = 1_200_000;
 
 	let canvas: HTMLCanvasElement | null = $state(null);
 
@@ -42,14 +44,21 @@
 
 		const resize = () => {
 			if (!canvas) return;
-			const dpr = Math.min(window.devicePixelRatio || 1, 2);
 			width = window.innerWidth;
 			height = window.innerHeight;
-			canvas.width = Math.max(1, Math.round(width * dpr));
-			canvas.height = Math.max(1, Math.round(height * dpr));
+			const maxDprForBudget = Math.sqrt(
+				MAX_CANVAS_PIXELS / Math.max(1, width * height)
+			);
+			const scale = Math.min(
+				window.devicePixelRatio || 1,
+				MAX_CANVAS_DPR,
+				maxDprForBudget
+			);
+			canvas.width = Math.max(1, Math.round(width * scale));
+			canvas.height = Math.max(1, Math.round(height * scale));
 			canvas.style.width = `${width}px`;
 			canvas.style.height = `${height}px`;
-			context.setTransform(dpr, 0, 0, dpr, 0, 0);
+			context.setTransform(scale, 0, 0, scale, 0, 0);
 		};
 
 		const draw = (progress: number) => {
