@@ -389,8 +389,8 @@
 		);
 		socket.connect();
 
-		window.addEventListener('pointermove', revealHud);
-		window.addEventListener('pointerdown', revealHud);
+		window.addEventListener('pointermove', handleWindowPointerMove);
+		window.addEventListener('click', handlePlayerSurfaceClick, true);
 		window.addEventListener('keydown', handleWindowKeydown);
 		window.addEventListener('pagehide', pauseTvOnLeave);
 		document.addEventListener('fullscreenchange', syncFullscreen);
@@ -413,8 +413,8 @@
 			clearScoreEffects();
 			stopScoreSounds();
 			clearHudTimer();
-			window.removeEventListener('pointermove', revealHud);
-			window.removeEventListener('pointerdown', revealHud);
+			window.removeEventListener('pointermove', handleWindowPointerMove);
+			window.removeEventListener('click', handlePlayerSurfaceClick, true);
 			window.removeEventListener('keydown', handleWindowKeydown);
 			window.removeEventListener('pagehide', pauseTvOnLeave);
 			document.removeEventListener('fullscreenchange', syncFullscreen);
@@ -545,6 +545,40 @@
 		void api.pauseTvRoom(code, tvToken).catch(() => {
 			// Leaving the page; the server keeps the last known playback state on failure.
 		});
+	}
+
+	function handleWindowPointerMove(event: PointerEvent) {
+		if (event.pointerType === 'touch') return;
+		revealHud();
+	}
+
+	function hideHudNow() {
+		const active = document.activeElement;
+		if (active instanceof HTMLElement && active.closest('.tv-controls, .tv-corner-actions')) {
+			active.blur();
+		}
+		clearHudTimer();
+		hudPointerHeld = false;
+		hudFocusHeld = false;
+		hudVisible = false;
+	}
+
+	function handlePlayerSurfaceClick(event: MouseEvent) {
+		if (!showPlayback) return;
+		const target = event.target;
+		if (!(target instanceof Element)) return;
+		if (
+			target.closest(
+				'button, a, input, select, textarea, dialog, .tv-controls, .tv-corner-actions, .tv-upnext, .tv-overlay'
+			)
+		) {
+			return;
+		}
+		if (hudVisible) {
+			hideHudNow();
+		} else {
+			revealHud();
+		}
 	}
 
 	function revealHud() {

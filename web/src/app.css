@@ -867,6 +867,7 @@ img {
 	left: 0;
 	inset: 0;
 	overflow: hidden;
+	touch-action: manipulation;
 	background: transparent;
 	color: white;
 }
