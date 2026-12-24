@@ -757,7 +757,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleSocketFatal(code: Int, reason: String) {
-        if (endingRoom || _ui.value.screen != TvScreen.Room) return
+        if (endingRoom || activeCode.isBlank() || _ui.value.screen != TvScreen.Room) return
         val message = when (code) {
             4404 -> "This room has ended or the server restarted."
             4401 -> "TV session is no longer valid. Start a new room."

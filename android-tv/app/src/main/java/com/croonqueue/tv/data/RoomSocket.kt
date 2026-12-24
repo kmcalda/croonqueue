@@ -67,9 +67,28 @@ class RoomSocket(
         reconnectJob = null
         val active = socket
         socket = null
-        active?.close(1000, "TV closed")
+        try {
+            active?.close(1000, "TV closed")
+        } catch (_: Exception) {
+        }
         listener?.onStatus(Status.CLOSED)
         scope.cancel()
+    }
+
+    private fun fail(code: Int, reason: String, activeSocket: WebSocket?) {
+        if (stopped) return
+        stopped = true
+        stopPing()
+        reconnectJob?.cancel()
+        reconnectJob = null
+        socket = null
+        retry = 0
+        try {
+            activeSocket?.close(1000, null)
+        } catch (_: Exception) {
+        }
+        listener?.onStatus(Status.CLOSED)
+        listener?.onFatal(code, reason)
     }
 
     private fun open() {
@@ -101,17 +120,36 @@ class RoomSocket(
                             ?.contentOrNull
                             ?.takeIf { it.isNotBlank() }
                             ?: "Room ended"
-                        stopped = true
-                        stopPing()
-                        currentListener.onStatus(Status.CLOSED)
-                        currentListener.onFatal(4404, reason)
-                        webSocket.close(1000, null)
+                        fail(4404, reason, webSocket)
+                        return
+                    }
+                    if (type == "error") {
+                        val message = (payload["error"] as? JsonPrimitive)
+                            ?.contentOrNull
+                            ?.trim()
+                            .orEmpty()
+                        fail(
+                            fatalCodeForServerError(message),
+                            message.ifBlank { "Room connection closed" },
+                            webSocket,
+                        )
                         return
                     }
                     currentListener.onMessage(payload)
                 }
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    if (webSocket !== socket) {
+                        try {
+                            webSocket.close(1000, null)
+                        } catch (_: Exception) {
+                        }
+                        return
+                    }
+                    if (code in FATAL_CODES) {
+                        fail(code, reason, webSocket)
+                        return
+                    }
                     webSocket.close(1000, null)
                 }
 
@@ -138,9 +176,7 @@ class RoomSocket(
             return
         }
         if (code in FATAL_CODES) {
-            stopped = true
-            currentListener.onStatus(Status.CLOSED)
-            currentListener.onFatal(code, reason)
+            fail(code, reason, null)
             return
         }
         currentListener.onStatus(Status.CONNECTING)
@@ -170,5 +206,18 @@ class RoomSocket(
 
     private companion object {
         val FATAL_CODES = setOf(4400, 4401, 4404, 4409)
+
+        fun fatalCodeForServerError(message: String): Int {
+            val lower = message.lowercase()
+            return when {
+                "room not found" in lower ||
+                    "room does not exist" in lower ||
+                    "room no longer exists" in lower -> 4404
+                "session" in lower ||
+                    "not authorized" in lower ||
+                    "invalid pin" in lower -> 4401
+                else -> 4400
+            }
+        }
     }
 }
