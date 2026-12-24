@@ -75,6 +75,29 @@
 	const showActionCard = $derived(
 		!checkingSession && !(activeGuest && (activeTv || activeHost))
 	);
+	const compactLandingQuery =
+		'(max-width: 640px), (max-width: 950px) and (max-height: 520px) and (orientation: landscape)';
+	let compactLanding = $state(
+		typeof window !== 'undefined' && window.matchMedia(compactLandingQuery).matches
+	);
+
+	onMount(() => {
+		const query = window.matchMedia(compactLandingQuery);
+		const sync = () => (compactLanding = query.matches);
+		sync();
+		if (typeof query.addEventListener === 'function') {
+			query.addEventListener('change', sync);
+		} else if (typeof query.addListener === 'function') {
+			query.addListener(sync);
+		}
+		return () => {
+			if (typeof query.removeEventListener === 'function') {
+				query.removeEventListener('change', sync);
+			} else if (typeof query.removeListener === 'function') {
+				query.removeListener(sync);
+			}
+		};
+	});
 
 	function toggleActionMode() {
 		if (!joinModeAvailable) return;
@@ -520,115 +543,148 @@
 				</div>
 			{/if}
 
-			{#if checkingSession}
-				<div class="card landing-start-card empty">
-					<span class="spinner"></span> Checking active sessions…
-				</div>
-			{:else if showActionCard}
-				<div class="card landing-action-card stack">
-					<div class="action-card-head">
-						<div class="action-card-title-row">
-							<span class="feature-icon">
-								<Icon name={effectiveActionMode === 'join' ? 'mic' : 'tv'} size={20} />
-							</span>
-							<h2 class="action-card-title">
-								{effectiveActionMode === 'join' ? 'Join a room' : 'Host a room'}
-							</h2>
-						</div>
-						{#if joinModeAvailable}
-							<button
-								type="button"
-								class="action-mode-switch"
-								class:host={effectiveActionMode === 'host'}
-								onclick={toggleActionMode}
-								aria-label={effectiveActionMode === 'join'
-									? 'Switch to hosting a room'
-									: 'Switch to joining a room'}
-								title={effectiveActionMode === 'join'
-									? 'Switch to Host a room'
-									: 'Switch to Join a room'}
-							>
-								<Icon name="swap" size={18} />
-							</button>
-						{/if}
+			{#if compactLanding}
+				{#if checkingSession}
+					<div class="card landing-start-card empty">
+						<span class="spinner"></span> Checking active sessions…
 					</div>
-
-					{#if effectiveActionMode === 'join'}
-						<form
-							class="action-panel"
-							onsubmit={(event) => {
-								event.preventDefault();
-								joinAsGuest();
-							}}
-						>
-							<label class="action-field-label" for="landing-room-code">
-								6-character room code
-							</label>
-							<input
-								id="landing-room-code"
-								class="input code-input"
-								value={code}
-								oninput={onCodeInput}
-								placeholder="ABC123"
-								maxlength="6"
-								autocapitalize="characters"
-								autocomplete="off"
-								enterkeyhint="go"
-								spellcheck="false"
-								aria-label="Room code"
-							/>
-							<div class="tiny muted">Enter the code shown on the TV.</div>
-							<div class="action-button-row">
-								<button
-									type="submit"
-									class="btn btn-primary grow icon-label"
-									disabled={code.length !== 6}
-								>
-									<Icon name="mic" size={16} /> Join as guest
-								</button>
+				{:else if showActionCard}
+					<div class="card landing-action-card stack">
+						<div class="action-card-head">
+							<div class="action-card-title-row">
+								<span class="feature-icon">
+									<Icon name={effectiveActionMode === 'join' ? 'mic' : 'tv'} size={20} />
+								</span>
+								<h2 class="action-card-title">
+									{effectiveActionMode === 'join' ? 'Join a room' : 'Host a room'}
+								</h2>
+							</div>
+							{#if joinModeAvailable}
 								<button
 									type="button"
-									class="btn grow icon-label"
-									onclick={openHost}
-									disabled={code.length !== 6}
+									class="action-mode-switch"
+									class:host={effectiveActionMode === 'host'}
+									onclick={toggleActionMode}
+									aria-label={effectiveActionMode === 'join'
+										? 'Switch to hosting a room'
+										: 'Switch to joining a room'}
+									title={effectiveActionMode === 'join'
+										? 'Switch to Host a room'
+										: 'Switch to Join a room'}
 								>
-									<Icon name="settings" size={16} /> Host panel
+									<Icon name="swap" size={18} />
 								</button>
-							</div>
-						</form>
-					{:else if activeTv}
-						<div class="action-panel">
-							<button
-								type="button"
-								class="btn btn-primary btn-block btn-large icon-label"
-								onclick={resumeTvRoom}
-							>
-								<Icon name="tv" size={18} /> Resume active room
-							</button>
-							<div class="small muted">
-								Room {activeTv.code} is already active on this browser. End it above to start another
-								room.
-							</div>
+							{/if}
 						</div>
-					{:else if activeHost}
-						<div class="action-panel">
-							<button
-								type="button"
-								class="btn btn-primary btn-block btn-large icon-label"
-								onclick={resumeHostPanel}
+
+						{#if effectiveActionMode === 'join'}
+							<form
+								class="action-panel"
+								onsubmit={(event) => {
+									event.preventDefault();
+									joinAsGuest();
+								}}
 							>
-								<Icon name="settings" size={18} /> Resume active room
-							</button>
-							<div class="small muted">
-								Room {activeHost.code} is already active on this browser. End it above to start another
-								room.
+								<label class="action-field-label" for="landing-room-code">
+									6-character room code
+								</label>
+								<input
+									id="landing-room-code"
+									class="input code-input"
+									value={code}
+									oninput={onCodeInput}
+									placeholder="ABC123"
+									maxlength="6"
+									autocapitalize="characters"
+									autocomplete="off"
+									enterkeyhint="go"
+									spellcheck="false"
+									aria-label="Room code"
+								/>
+								<div class="tiny muted">Enter the code shown on the TV.</div>
+								<div class="action-button-row">
+									<button
+										type="submit"
+										class="btn btn-primary grow icon-label"
+										disabled={code.length !== 6}
+									>
+										<Icon name="mic" size={16} /> Join as guest
+									</button>
+									<button
+										type="button"
+										class="btn grow icon-label"
+										onclick={openHost}
+										disabled={code.length !== 6}
+									>
+										<Icon name="settings" size={16} /> Host panel
+									</button>
+								</div>
+							</form>
+						{:else if activeTv}
+							<div class="action-panel">
+								<button
+									type="button"
+									class="btn btn-primary btn-block btn-large icon-label"
+									onclick={resumeTvRoom}
+								>
+									<Icon name="tv" size={18} /> Resume active room
+								</button>
+								<div class="small muted">
+									Room {activeTv.code} is already active on this browser. End it above to start
+									another room.
+								</div>
 							</div>
+						{:else if activeHost}
+							<div class="action-panel">
+								<button
+									type="button"
+									class="btn btn-primary btn-block btn-large icon-label"
+									onclick={resumeHostPanel}
+								>
+									<Icon name="settings" size={18} /> Resume active room
+								</button>
+								<div class="small muted">
+									Room {activeHost.code} is already active on this browser. End it above to start
+									another room.
+								</div>
+							</div>
+						{:else}
+							<div class="action-panel">
+								<button
+									type="button"
+									class="btn btn-primary btn-block btn-large icon-label"
+									onclick={startRoom}
+									disabled={creating}
+								>
+									{#if creating}<span class="spinner"></span> Starting room…{:else}
+										<Icon name="tv" size={18} /> Start a karaoke room
+									{/if}
+								</button>
+								<div class="small muted">
+									Creates a room on this browser, shows a QR code for guests, and plays karaoke
+									videos directly on this screen.
+								</div>
+							</div>
+						{/if}
+					</div>
+				{/if}
+			{:else}
+				{#if !activeTv && !activeHost}
+					{#if checkingSession}
+						<div class="card landing-start-card empty">
+							<span class="spinner"></span> Checking active sessions…
 						</div>
 					{:else}
-						<div class="action-panel">
+						<div class="card landing-start-card stack">
+							<div class="start-card-head">
+								<span class="feature-icon"><Icon name="tv" size={21} /></span>
+								<div>
+									<div class="eyebrow">Big screen / TV</div>
+									<h2>Host the party</h2>
+								</div>
+							</div>
 							<button
-								type="button"
-								class="btn btn-primary btn-block btn-large icon-label"
+								class="btn btn-primary btn-block btn-large"
 								onclick={startRoom}
 								disabled={creating}
 							>
@@ -638,11 +694,50 @@
 							</button>
 							<div class="small muted">
 								Creates a room on this browser, shows a QR code for guests, and plays karaoke videos
-								directly on this screen.
+								directly on the big screen.
 							</div>
 						</div>
 					{/if}
-				</div>
+				{/if}
+
+				{#if !checkingSession && !activeTv && !activeHost && !activeGuest}
+					<div class="divider">or use a room code</div>
+
+					<div class="card stack">
+						<div class="row spread">
+							<span class="resume-card-type">
+								<span class="resume-icon guest-card-icon"><Icon name="mic" size={17} /></span>
+								<span class="eyebrow">Join a room</span>
+							</span>
+							<span class="tiny muted">6-character code</span>
+						</div>
+						<input
+							class="input code-input"
+							value={code}
+							oninput={onCodeInput}
+							placeholder="ABC123"
+							maxlength="6"
+							autocapitalize="characters"
+							autocomplete="off"
+							enterkeyhint="go"
+							spellcheck="false"
+							aria-label="Room code"
+						/>
+						<div class="tiny muted">Enter the room code shown on the big screen.</div>
+						<div class="row">
+							<button
+								class="btn btn-primary grow icon-label"
+								onclick={joinAsGuest}
+								disabled={code.length !== 6}
+							>
+								<Icon name="mic" size={16} /> Join as guest
+							</button>
+							<button class="btn grow icon-label" onclick={openHost} disabled={code.length !== 6}>
+								<Icon name="settings" size={16} /> Host panel
+							</button>
+						</div>
+					</div>
+				{/if}
 			{/if}
 
 			{#if error}
