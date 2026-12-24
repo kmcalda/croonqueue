@@ -2804,6 +2804,48 @@ def test_fish_tts_provider_request_style_and_cache_identity():
     ) == "fish:s3-pro-free:default:taglish:roast:male:SCORE"
 
 
+def test_fish_tts_adds_galing_pronunciation_dictionary():
+    mp3 = b"ID3fish-mp3-data"
+    payloads: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.read().decode("utf-8")))
+        return httpx.Response(
+            200, content=mp3, headers={"content-type": "audio/mpeg"}
+        )
+
+    async def run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            synth = FishTtsSynthesizer(
+                api_key="fish-key", model="s3-pro-free", client=client
+            )
+            await synth.synthesize(
+                "Cool lang, ang galing talaga.", language="taglish", style="chill"
+            )
+            await synth.synthesize(
+                "Pwede pa galingan sa susunod.", language="taglish", style="chill"
+            )
+
+    asyncio.run(run())
+    assert len(payloads) == 2
+    dictionary = payloads[0]["pronunciation_dictionary"]
+    assert dictionary == [
+        {
+            "items": [dict(item) for item in ai_dj.FISH_PRONUNCIATION_ITEMS]
+        }
+    ]
+    items = dictionary[0]["items"]
+    assert {
+        "key": "ang galing",
+        "value": "ang GA-ling",
+        "type": "alias",
+        "case_sensitive": False,
+    } in items
+    assert "pronunciation_dictionary" not in payloads[1]
+
+
 def test_fish_tts_provider_omits_empty_voice_and_retries_transient(monkeypatch):
     mp3 = b"\xff\xf3fish-mp3-data"
     calls: list[dict[str, object]] = []

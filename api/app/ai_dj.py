@@ -156,6 +156,57 @@ FISH_STYLE_DIRECTIONS = {
     "roast": ("[sarcastic, confident, mocking]", 1.02),
 }
 
+FISH_PRONUNCIATION_ITEMS = (
+    {
+        "key": "ang galing",
+        "value": "ang GA-ling",
+        "type": "alias",
+        "case_sensitive": False,
+    },
+    {
+        "key": "at galing",
+        "value": "at GA-ling",
+        "type": "alias",
+        "case_sensitive": False,
+    },
+    {
+        "key": "galing mo",
+        "value": "GA-ling mo",
+        "type": "alias",
+        "case_sensitive": False,
+    },
+    {
+        "key": "galing talaga",
+        "value": "GA-ling talaga",
+        "type": "alias",
+        "case_sensitive": False,
+    },
+    {
+        "key": "galing!",
+        "value": "GA-ling!",
+        "type": "alias",
+        "case_sensitive": False,
+    },
+    {
+        "key": "galing.",
+        "value": "GA-ling.",
+        "type": "alias",
+        "case_sensitive": False,
+    },
+    {
+        "key": "galing,",
+        "value": "GA-ling,",
+        "type": "alias",
+        "case_sensitive": False,
+    },
+    {
+        "key": "galing?",
+        "value": "GA-ling?",
+        "type": "alias",
+        "case_sensitive": False,
+    },
+)
+
 EDGE_TTS_OUTPUT_FORMAT = "audio-24khz-96kbitrate-mono-mp3"
 EDGE_TTS_MAX_ATTEMPTS = 2
 EDGE_TTS_RETRY_DELAY_SECONDS = 0.25
@@ -1299,6 +1350,13 @@ class FishTtsSynthesizer:
         }
         if self.voice_id:
             payload["reference_id"] = self.voice_id
+        lowered_text = text.lower()
+        if language == "taglish" and any(
+            item["key"] in lowered_text for item in FISH_PRONUNCIATION_ITEMS
+        ):
+            payload["pronunciation_dictionary"] = [
+                {"items": [dict(item) for item in FISH_PRONUNCIATION_ITEMS]}
+            ]
 
         for attempt in range(1, FISH_MAX_ATTEMPTS + 1):
             try:
