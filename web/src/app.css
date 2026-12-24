@@ -4739,8 +4739,8 @@ select.input option {
 @media (max-width: 950px) and (max-height: 520px) and (orientation: landscape) {
 	.tv-page.idle .tv-waiting {
 		align-items: flex-start;
-		padding: calc(2.85rem + env(safe-area-inset-top, 0px)) max(0.9rem, env(safe-area-inset-right, 0px))
-			max(0.55rem, env(safe-area-inset-bottom, 0px)) max(0.9rem, env(safe-area-inset-left, 0px));
+		padding: max(0.55rem, env(safe-area-inset-top, 0px)) max(0.9rem, env(safe-area-inset-right, 0px))
+			calc(3.95rem + env(safe-area-inset-bottom, 0px)) max(0.9rem, env(safe-area-inset-left, 0px));
 	}
 
 	.tv-page.idle .tv-waiting-inner {
@@ -4802,25 +4802,6 @@ select.input option {
 	.tv-page.idle .tv-waiting .qr-hidden-box {
 		min-height: 0;
 		padding: 0.35rem;
-	}
-
-	/* Keep waiting-screen actions clear of the QR card. */
-	.tv-page.idle .tv-corner-actions {
-		top: max(0.5rem, env(safe-area-inset-top, 0px));
-		right: max(0.65rem, env(safe-area-inset-right, 0px));
-		bottom: auto;
-		gap: 0.4rem;
-	}
-
-	.tv-page.idle .tv-corner-actions .tv-icon-btn {
-		width: 2.35rem;
-		height: 2.35rem;
-	}
-
-	.tv-page.idle .tv-corner-actions .sound-unlock {
-		min-height: 2.35rem;
-		padding: 0.42rem 0.8rem;
-		font-size: 0.78rem;
 	}
 }
 
