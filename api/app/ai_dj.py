@@ -268,7 +268,7 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "hype": (
             "Let's go! [[short-pause]] Si {name} na ang susunod na kakanta ng {title}! Ipakita mo ang galing mo, huwag mahiya sa buong barangay!",
-            "Mga ka-party, ready na ba kayo?! [[gasp]] Susunod na si {name} at ang kanyang kantang {title}! Lakasan ang energy, buong inuman ang makakasaksi ngayon!",
+            "Mga ka-party, ready na ba kayo?! [[gasp]] Susunod na si {name} at ang kanyang kantang {title}! Lakasan ang energy, buong inuman ang makakasaksi nito ngayon!",
             "Lakasan ang energy! [[short-pause]] Si {name} ang kakanta ng {title}! [[emphasis:Todo-birit]] tayo ngayon, huwag magpahuli sa hype ng mga tropa!",
             "Handa na ba ang lahat?! [[gasp]] Si {name} na ang kakanta ng {title}! Sigawan na natin, tara na sa dance floor at kantahan!",
             "Palakpakan natin si {name} para sa kantang {title}! [[short-pause]] Ipakita ang full energy, mga tropa, huwag magpatalo sa hype!",
@@ -284,7 +284,7 @@ COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
             "Chill lang tayo, si {name} na ang susunod na kakanta ng {title}. [[short-pause]] Take your time, walang nagmamadali dito sa inuman.",
             "Handa na si {name} para sa kantang {title}. [[short-pause]] Just go with the flow, okay lang 'yan, walang pressure, basta masaya tayo!",
             "Isang smooth na performance mula kay {name} para sa kantang {title}. [[sigh]] Take it easy, relax lang, at huminga bago umabot sa koro.",
-            "Oras na para kay {name} at sa kantang {title}. [[short-pause]] Relax, huminga, at kumanta mula sa puso, dahan-dahan lang sa bawat linya.",
+            "Oras na para kay {name} at para sa kantang {title}. [[short-pause]] Relax, huminga, at kumanta mula sa puso, dahan-dahan lang sa bawat linya.",
         ),
         "roast": (
             "Oh, eto na si {name} at ang kantang {title}. [[chuckle]] Sana pumasok ang nota ngayon... hindi lang ang confidence mo!",
@@ -369,7 +369,7 @@ SCORE_LINES: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
         "hype": {
             "high": (
                 "Yes! [[laugh]] Grabe ang galing talaga! [[short-pause]] Tuloy-tuloy lang ang birit, buong barangay ang sisigaw sa gabi nating ito!",
-                "Woohoo! [[gasp]] Solid! Sigaw na, buong party! Ipakita ang birit na inaabangan ng mga tropa ngayong gabi!",
+                "Woohoo! [[gasp]] Solid! Sumigaw na ang buong party! Ipakita ang birit na inaabangan ng mga tropa ngayong gabi!",
                 "Grabe, you nailed it! [[short-pause]] Buong party sumisigaw para sa'yo ngayon! [[emphasis:Todo-birit]] ka, huwag mong sayangin ang energy!",
                 "Yes yes yes! [[laugh]] Ang bongga ng performance na 'yan! Lakasan pa ang boses at ipakita ang galing sa buong videokehan!",
                 "Champion vibes talaga! [[short-pause]] Ituloy mo 'yan! Buong barangay ang humahanga sa birit mo ngayong gabi!",
@@ -385,7 +385,7 @@ SCORE_LINES: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
                 "Okay lang 'yan! [[short-pause]] Basta masaya tayo! Lakasan pa ang energy sa susunod at huwag mahiyang kumanta sa harap ng tropa!",
                 "Keep going! [[chuckle]] Next round, mas mataas pa! Huwag sumuko, mahalaga ang lakas ng loob sa videokehan!",
                 "Don't worry! [[short-pause]] Basta't buhay ang party, tuloy lang! Konting sigaw pa ng barkada, bumalik ang energy sa susunod na kanta!",
-                "Nice try! [[sigh]] Next song, mas sisigla pa tayo! Lakasan ang boses at sigaw, baka sakaling masungkit na ang perfect sa susunod!",
+                "Nice try! [[sigh]] Next song, mas sisigla pa tayo! Lakasan ang boses at sumigaw, baka sakaling masungkit na ang perfect sa susunod!",
                 "Okay lang! [[short-pause]] Mahalaga ang lakas ng loob at energy! Buong tropa sumusuporta pa rin, kaya todo-birit ulit sa susunod na kanta!",
             ),
         },
