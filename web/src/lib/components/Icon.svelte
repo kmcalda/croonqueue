@@ -65,6 +65,11 @@
 		<path d="M3 17h3.5c1.8 0 3.2-1.6 4.5-4" />
 		<path d="M14 7h1c2.4 0 3.8 1.5 5 4" />
 		<path d="m18 4 3 3-3 3" />
+	{:else if name === 'swap'}
+		<path d="M4 8h14" />
+		<path d="m15 5 3 3-3 3" />
+		<path d="M20 16H6" />
+		<path d="m9 13-3 3 3 3" />
 	{:else if name === 'trash'}
 		<path d="M4 7h16" />
 		<path d="M9 7V4h6v3" />
