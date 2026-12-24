@@ -3897,14 +3897,6 @@ select.input option {
 	gap: 0.55rem;
 }
 
-.action-field-label {
-	color: var(--muted);
-	font-size: 0.7rem;
-	font-weight: 750;
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
-}
-
 .landing-action-card .code-input {
 	margin-top: 0;
 }

@@ -589,9 +589,6 @@
 									joinAsGuest();
 								}}
 							>
-								<label class="action-field-label" for="landing-room-code">
-									6-character room code
-								</label>
 								<input
 									id="landing-room-code"
 									class="input code-input"
