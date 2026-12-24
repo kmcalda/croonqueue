@@ -61,6 +61,9 @@
 	let iframeFirst = $state(false);
 	let hudVisible = $state(true);
 	let hudTimer: ReturnType<typeof setTimeout> | null = null;
+	let hudPointerHeld = false;
+	let hudFocusHeld = false;
+	let lastHudPlaybackKey = '';
 	let tvBusy = $state(false);
 	let isFullscreen = $state(false);
 	let leavePauseSent = false;
@@ -123,6 +126,7 @@
 	let displayClockTimer: ReturnType<typeof setInterval> | null = null;
 	const PREFETCH_TTL_MS = 180_000;
 	const PREFETCH_DEBOUNCE_MS = 750;
+	const HUD_HIDE_DELAY_MS = 6000;
 	const AI_DJ_SCORE_VOLUME_SCALE = 0.7;
 	const embeddableByVideo = new Map<string, boolean>();
 	const pendingEmbeddable = new Set<string>();
@@ -226,16 +230,20 @@
 	const visibleNotice = $derived(room?.notice || localNotice);
 
 	$effect(() => {
-		if (showPlayback) {
-			if (room?.playback === 'PAUSED') {
-				hudVisible = true;
-				clearHudTimer();
-			} else {
-				hudVisible = false;
-				clearHudTimer();
-			}
-		} else {
+		const playbackState = room?.playback ?? '';
+		const hudKey = `${showPlayback}:${playbackState}`;
+		if (hudKey === lastHudPlaybackKey) return;
+		lastHudPlaybackKey = hudKey;
+		if (!showPlayback) {
+			hudPointerHeld = false;
+			hudFocusHeld = false;
 			hudVisible = true;
+			clearHudTimer();
+		} else if (playbackState === 'PAUSED') {
+			hudVisible = true;
+			clearHudTimer();
+		} else {
+			hudVisible = false;
 			clearHudTimer();
 		}
 	});
@@ -483,11 +491,52 @@
 
 	function scheduleHudHide() {
 		clearHudTimer();
-		if (!showPlayback || room?.playback === 'PAUSED') return;
+		if (
+			!showPlayback ||
+			room?.playback === 'PAUSED' ||
+			hudPointerHeld ||
+			hudFocusHeld
+		) {
+			return;
+		}
 		hudTimer = setTimeout(() => {
 			hudTimer = null;
 			hudVisible = false;
-		}, 3200);
+		}, HUD_HIDE_DELAY_MS);
+	}
+
+	function handleHudPointerEnter(event: PointerEvent) {
+		if (event.pointerType === 'touch') return;
+		hudPointerHeld = true;
+		clearHudTimer();
+	}
+
+	function handleHudPointerLeave(event: PointerEvent) {
+		if (event.pointerType === 'touch') return;
+		hudPointerHeld = false;
+		scheduleHudHide();
+	}
+
+	function handleHudFocusIn(event: FocusEvent) {
+		hudVisible = true;
+		const target = event.target;
+		let keyboardFocus = false;
+		if (target instanceof HTMLElement) {
+			try {
+				keyboardFocus = target.matches(':focus-visible');
+			} catch {
+				keyboardFocus = true;
+			}
+		}
+		if (keyboardFocus) {
+			hudFocusHeld = true;
+			clearHudTimer();
+		}
+	}
+
+	function handleHudFocusOut() {
+		hudFocusHeld = false;
+		scheduleHudHide();
 	}
 
 	function pauseTvOnLeave() {
@@ -2490,8 +2539,10 @@
 			class:hud-hidden={!hudVisible}
 			role="group"
 			aria-label="Player controls"
-			onpointerenter={clearHudTimer}
-			onpointerleave={scheduleHudHide}
+			onpointerenter={handleHudPointerEnter}
+			onpointerleave={handleHudPointerLeave}
+			onfocusin={handleHudFocusIn}
+			onfocusout={handleHudFocusOut}
 		>
 			{#if room.playback === 'PAUSED'}
 				<button
