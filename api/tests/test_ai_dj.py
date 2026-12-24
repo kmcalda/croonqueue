@@ -3074,7 +3074,7 @@ def test_ai_dj_edge_provider_generates_mp3_clip(tmp_path):
         )
 
 
-def test_fish_tts_provider_request_style_and_cache_identity():
+def test_fish_tts_provider_request_style_and_cache_identity(monkeypatch):
     mp3 = b"ID3fish-mp3-data"
     calls: list[dict[str, object]] = []
 
@@ -3141,12 +3141,20 @@ def test_fish_tts_provider_request_style_and_cache_identity():
         phase="INTRO", language="taglish", style="hype", gender="female"
     ) == "fish:s3-pro-free:voice-123:taglish:hype:female:INTRO"
 
+    monkeypatch.delenv("AI_DJ_FISH_VOICE_ID", raising=False)
+    monkeypatch.delenv("AI_DJ_FISH_VOICE_ID_FEMALE", raising=False)
+    monkeypatch.delenv("AI_DJ_FISH_VOICE_ID_MALE", raising=False)
     default_synth = FishTtsSynthesizer(api_key="fish-key")
     assert default_synth.model == "s3-pro-free"
     assert default_synth.voice_id == ""
+    assert default_synth._voice_id_for("female") == "f46cadeb479e4a8bbd0a883ba8b61782"
+    assert default_synth._voice_id_for("male") == "5e28d508502b4231aacbdb03f9c9291f"
     assert default_synth.cache_identity(
         phase="SCORE", language="taglish", style="roast", gender="male"
-    ) == "fish:s3-pro-free:default:taglish:roast:male:SCORE"
+    ) == (
+        "fish:s3-pro-free:5e28d508502b4231aacbdb03f9c9291f:"
+        "taglish:roast:male:SCORE"
+    )
 
 
 def test_fish_tts_phase_aware_directions_and_scoped_emphasis():
@@ -3283,7 +3291,7 @@ def test_fish_tts_adds_galing_pronunciation_dictionary():
     assert "pronunciation_dictionary" not in payloads[1]
 
 
-def test_fish_tts_provider_omits_empty_voice_and_retries_transient(monkeypatch):
+def test_fish_tts_provider_uses_default_voice_and_retries_transient(monkeypatch):
     mp3 = b"\xff\xf3fish-mp3-data"
     calls: list[dict[str, object]] = []
 
@@ -3307,7 +3315,7 @@ def test_fish_tts_provider_omits_empty_voice_and_retries_transient(monkeypatch):
     monkeypatch.setattr(ai_dj, "FISH_RETRY_DELAY_SECONDS", 0.0)
     assert asyncio.run(run()) == mp3
     assert len(calls) == 2
-    assert "reference_id" not in calls[1]
+    assert calls[1]["reference_id"] == ai_dj.DEFAULT_FISH_VOICE_IDS["male"]
 
 
 def test_fish_tts_provider_errors_and_availability(monkeypatch):
@@ -3389,9 +3397,27 @@ def test_fish_tts_gender_specific_voice_ids():
 
 
 def test_fish_tts_voice_env_precedence(monkeypatch):
+    for name in (
+        "AI_DJ_FISH_VOICE_ID",
+        "AI_DJ_FISH_VOICE_ID_FEMALE",
+        "AI_DJ_FISH_VOICE_ID_MALE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    synth = FishTtsSynthesizer(api_key="fish-key")
+    assert synth._voice_id_for("female") == ai_dj.DEFAULT_FISH_VOICE_IDS["female"]
+    assert synth._voice_id_for("male") == ai_dj.DEFAULT_FISH_VOICE_IDS["male"]
+
+    # Legacy shared env from the old female-only setup pins female while male
+    # still gets its built-in voice.
+    monkeypatch.setenv(
+        "AI_DJ_FISH_VOICE_ID", ai_dj.DEFAULT_FISH_VOICE_IDS["female"]
+    )
+    synth = FishTtsSynthesizer(api_key="fish-key")
+    assert synth._voice_id_for("female") == ai_dj.DEFAULT_FISH_VOICE_IDS["female"]
+    assert synth._voice_id_for("male") == ai_dj.DEFAULT_FISH_VOICE_IDS["male"]
+
+    # A custom shared voice still applies to both genders.
     monkeypatch.setenv("AI_DJ_FISH_VOICE_ID", "shared")
-    monkeypatch.delenv("AI_DJ_FISH_VOICE_ID_FEMALE", raising=False)
-    monkeypatch.delenv("AI_DJ_FISH_VOICE_ID_MALE", raising=False)
     synth = FishTtsSynthesizer(api_key="fish-key")
     assert synth._voice_id_for("female") == "shared"
     assert synth._voice_id_for("male") == "shared"

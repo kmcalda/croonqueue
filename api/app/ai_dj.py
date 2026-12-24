@@ -56,6 +56,11 @@ DEFAULT_GEMINI_MODEL = "gemini-3.8-flash-tts"
 DEFAULT_GEMINI_VOICE = "Kore"
 DEFAULT_CLOUDFLARE_MODEL = "@cf/deepgram/aura-2-en"
 DEFAULT_FISH_MODEL = "s3-pro-free"
+# Public Fish Voice Library voices selected for CroonQueue's Taglish DJ.
+DEFAULT_FISH_VOICE_IDS = {
+    "female": "f46cadeb479e4a8bbd0a883ba8b61782",  # Lively Filipino
+    "male": "5e28d508502b4231aacbdb03f9c9291f",  # Jogie
+}
 DEFAULT_PROVIDER = "fish"
 DEFAULT_LANGUAGE = "taglish"
 FISH_API_URL = "https://api.fish.audio/v1/tts"
@@ -1413,21 +1418,32 @@ class FishTtsSynthesizer:
             voice_id or os.environ.get("AI_DJ_FISH_VOICE_ID") or ""
         ).strip()
         self.voice_id = shared_voice
+        shared_by_gender = {"female": shared_voice, "male": shared_voice}
+        if shared_voice:
+            # A legacy shared env holding one of the built-in voices (the old
+            # single female setup) only pins that gender so the other gender
+            # still gets its own built-in voice. Other shared IDs apply to both.
+            for gender, default_voice_id in DEFAULT_FISH_VOICE_IDS.items():
+                if shared_voice == default_voice_id:
+                    other = "male" if gender == "female" else "female"
+                    shared_by_gender[other] = ""
         self.voice_ids = {
             "female": (
                 voice_id_female
                 or os.environ.get("AI_DJ_FISH_VOICE_ID_FEMALE")
-                or shared_voice
+                or shared_by_gender["female"]
+                or DEFAULT_FISH_VOICE_IDS["female"]
             ).strip(),
             "male": (
                 voice_id_male
                 or os.environ.get("AI_DJ_FISH_VOICE_ID_MALE")
-                or shared_voice
+                or shared_by_gender["male"]
+                or DEFAULT_FISH_VOICE_IDS["male"]
             ).strip(),
         }
         self.voice = (
-            f"fish:{self.model}:{self.voice_ids['female'] or 'default'}:"
-            f"{self.voice_ids['male'] or 'default'}"
+            f"fish:{self.model}:{self.voice_ids['female']}:"
+            f"{self.voice_ids['male']}"
         )
         self._client = client
 
