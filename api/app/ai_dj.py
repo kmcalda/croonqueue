@@ -1400,6 +1400,8 @@ class FishTtsSynthesizer:
         api_key: str | None = None,
         model: str | None = None,
         voice_id: str | None = None,
+        voice_id_female: str | None = None,
+        voice_id_male: str | None = None,
         *,
         client: httpx.AsyncClient | None = None,
     ):
@@ -1407,11 +1409,30 @@ class FishTtsSynthesizer:
         self.model = (
             model or os.environ.get("AI_DJ_FISH_MODEL") or DEFAULT_FISH_MODEL
         ).strip() or DEFAULT_FISH_MODEL
-        self.voice_id = (
+        shared_voice = (
             voice_id or os.environ.get("AI_DJ_FISH_VOICE_ID") or ""
         ).strip()
-        self.voice = f"fish:{self.model}:{self.voice_id or 'default'}"
+        self.voice_id = shared_voice
+        self.voice_ids = {
+            "female": (
+                voice_id_female
+                or os.environ.get("AI_DJ_FISH_VOICE_ID_FEMALE")
+                or shared_voice
+            ).strip(),
+            "male": (
+                voice_id_male
+                or os.environ.get("AI_DJ_FISH_VOICE_ID_MALE")
+                or shared_voice
+            ).strip(),
+        }
+        self.voice = (
+            f"fish:{self.model}:{self.voice_ids['female'] or 'default'}:"
+            f"{self.voice_ids['male'] or 'default'}"
+        )
         self._client = client
+
+    def _voice_id_for(self, gender: str) -> str:
+        return self.voice_ids.get(gender, self.voice_id)
 
     def cache_identity(
         self,
@@ -1421,8 +1442,9 @@ class FishTtsSynthesizer:
         style: str,
         gender: str,
     ) -> str:
+        voice_id = self._voice_id_for(gender) or "default"
         return (
-            f"fish:{self.model}:{self.voice_id or 'default'}:"
+            f"fish:{self.model}:{voice_id}:"
             f"{language}:{style}:{gender}:{phase}"
         )
 
@@ -1489,8 +1511,9 @@ class FishTtsSynthesizer:
             "normalize": True,
             "prosody": {"speed": speed, "volume": 0},
         }
-        if self.voice_id:
-            payload["reference_id"] = self.voice_id
+        voice_id = self._voice_id_for(gender)
+        if voice_id:
+            payload["reference_id"] = voice_id
         lowered_text = text.lower()
         if language == "taglish" and any(
             item["key"] in lowered_text for item in FISH_PRONUNCIATION_ITEMS

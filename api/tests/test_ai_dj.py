@@ -3351,6 +3351,64 @@ def test_fish_tts_provider_errors_and_availability(monkeypatch):
     assert fish.voice_id == "fish-voice"
 
 
+def test_fish_tts_gender_specific_voice_ids():
+    mp3 = b"ID3fish-mp3-data"
+    payloads: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.read().decode("utf-8")))
+        return httpx.Response(
+            200, content=mp3, headers={"content-type": "audio/mpeg"}
+        )
+
+    async def run() -> FishTtsSynthesizer:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            synth = FishTtsSynthesizer(
+                api_key="fish-key",
+                model="s3-pro-free",
+                voice_id="shared-voice",
+                voice_id_female="female-voice",
+                voice_id_male="male-voice",
+                client=client,
+            )
+            await synth.synthesize("Hi", gender="female")
+            await synth.synthesize("Hi", gender="male")
+            return synth
+
+    synth = asyncio.run(run())
+    assert payloads[0]["reference_id"] == "female-voice"
+    assert payloads[1]["reference_id"] == "male-voice"
+    assert "female-voice" in synth.cache_identity(
+        phase="INTRO", language="taglish", style="hype", gender="female"
+    )
+    assert "male-voice" in synth.cache_identity(
+        phase="SCORE", language="taglish", style="roast", gender="male"
+    )
+
+
+def test_fish_tts_voice_env_precedence(monkeypatch):
+    monkeypatch.setenv("AI_DJ_FISH_VOICE_ID", "shared")
+    monkeypatch.delenv("AI_DJ_FISH_VOICE_ID_FEMALE", raising=False)
+    monkeypatch.delenv("AI_DJ_FISH_VOICE_ID_MALE", raising=False)
+    synth = FishTtsSynthesizer(api_key="fish-key")
+    assert synth._voice_id_for("female") == "shared"
+    assert synth._voice_id_for("male") == "shared"
+
+    monkeypatch.setenv("AI_DJ_FISH_VOICE_ID_FEMALE", "female-env")
+    monkeypatch.setenv("AI_DJ_FISH_VOICE_ID_MALE", "male-env")
+    synth = FishTtsSynthesizer(api_key="fish-key")
+    assert synth._voice_id_for("female") == "female-env"
+    assert synth._voice_id_for("male") == "male-env"
+    assert synth.cache_identity(
+        phase="INTRO", language="taglish", style="chill", gender="female"
+    ) == "fish:s3-pro-free:female-env:taglish:chill:female:INTRO"
+    assert synth.cache_identity(
+        phase="NEXT", language="taglish", style="hype", gender="male"
+    ) == "fish:s3-pro-free:male-env:taglish:hype:male:NEXT"
+
+
 def test_ai_dj_fish_provider_default_generates_mp3_clip(tmp_path):
     mp3 = b"ID3fish-mp3-data"
     synth = FakeSynthesizer(mp3)
