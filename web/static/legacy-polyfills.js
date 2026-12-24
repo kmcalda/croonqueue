@@ -432,7 +432,9 @@
 	if (d && d.documentElement) {
 		var supports = function (property, value) {
 			try {
-				return !!(w.CSS && w.CSS.supports && w.CSS.supports(property, value));
+				if (!w.CSS || !w.CSS.supports) return false;
+				if (arguments.length < 2) return !!w.CSS.supports(property);
+				return !!w.CSS.supports(property, value);
 			} catch (e) {
 				return false;
 			}
