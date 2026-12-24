@@ -67,7 +67,7 @@ DEFAULT_CHANNELS = 1
 MAX_CLIPS = 128
 MAX_PREWARM_ATTEMPTS = 256
 SYNTH_TIMEOUT_SECONDS = 12.0
-PREWARM_WINDOW_MS = 30_000
+PREWARM_WINDOW_MS = 60_000
 DJ_PHASES = {"INTRO", "NEXT", "SCORE"}
 
 PROVIDERS = ("gemini", "cloudflare", "edge", "fish")
@@ -1369,8 +1369,8 @@ class FishTtsSynthesizer:
     """Fish Audio S3 Pro (free tier by default) via the Fish REST API."""
 
     default_audio_format = "mp3"
-    # Fish's free model can take ~10-15s+ for a longer expressive line.
-    synthesis_timeout_seconds = 25.0
+    # Fish's free model can take 20s+ for a longer expressive line.
+    synthesis_timeout_seconds = 30.0
 
     def __init__(
         self,

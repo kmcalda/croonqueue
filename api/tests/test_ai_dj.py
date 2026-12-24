@@ -2278,7 +2278,7 @@ def test_inline_tags_render_only_for_fish_and_gemini():
         "short-pause": "<short pause>",
         "long-pause": "<long pause>",
     }
-    assert FishTtsSynthesizer.synthesis_timeout_seconds == 25.0
+    assert FishTtsSynthesizer.synthesis_timeout_seconds == 30.0
     assert FishTtsSynthesizer.synthesis_timeout_seconds > ai_dj.SYNTH_TIMEOUT_SECONDS
     assert DJ_GENERATION_WAIT_MAX_SECONDS > FishTtsSynthesizer.synthesis_timeout_seconds
     assert ai_dj._render_inline_tags("a [[unknown-tag]] b", "fish") == "a  b"
