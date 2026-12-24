@@ -26,6 +26,7 @@ from app.ai_dj import (
     GeminiTtsError,
     GeminiTtsSynthesizer,
     build_announcement_text,
+    build_provider_announcement_text,
     resolve_ai_dj_style,
 )
 from app.main import create_app
@@ -193,11 +194,26 @@ def test_ai_dj_defaults_off_and_generates_countdown_announcement(ai_dj_env):
     assert announcement["phase"] == "INTRO"
     assert "Alice" in announcement["text"]
     assert result["title"].replace(" #1", "") in announcement["text"] or "hello" in announcement["text"]
-    assert synth.texts == [announcement["text"]]
     room = _app.state.service.rooms[code]
     resolved_style = resolve_ai_dj_style(room, "INTRO", room.now_playing)
     assert resolved_style in ai_dj.STYLES
     assert synth.calls[-1]["style"] == resolved_style
+    expected_synth_text = build_provider_announcement_text(
+        "INTRO",
+        room.now_playing.title,
+        room.now_playing.added_by,
+        None,
+        language="taglish",
+        style=resolved_style,
+        sequence=room.now_playing.added_order,
+        provider="gemini",
+    )
+    assert synth.texts == [expected_synth_text]
+    assert any(
+        tag in expected_synth_text for tag in ai_dj.GEMINI_INLINE_TAG_MAP.values()
+    )
+    assert "[[" not in announcement["text"]
+    assert "<chuckle>" not in announcement["text"]
     assert len(announcement["id"]) == 32
 
     guest_snapshot = client.get(
@@ -612,6 +628,59 @@ def test_gemini_tts_provider_wraps_pcm_as_wav():
         assert reader.getframerate() == 24000
         assert reader.getnframes() == 2
         assert reader.readframes(2) == pcm
+
+
+def test_gemini_tts_provider_keeps_inline_vocal_tags():
+    pcm = b"\x01\x00\xff\x7f"
+    encoded = base64.b64encode(pcm).decode("ascii")
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["json"] = json.loads(request.read().decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "inlineData": {
+                                        "mimeType": "audio/L16;rate=24000;channels=1",
+                                        "data": encoded,
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    async def run() -> bytes:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            synth = GeminiTtsSynthesizer(
+                api_key="test-key",
+                model="gemini-3.8-flash-tts",
+                voice_name="Kore",
+                client=client,
+            )
+            return await synth.synthesize(
+                "Cool lang, ang galing talaga. <chuckle> Solid!",
+                phase="SCORE",
+                language="taglish",
+                style="chill",
+                gender="female",
+            )
+
+    audio = asyncio.run(run())
+    assert audio[:4] == b"RIFF"
+    payload = captured["json"]
+    part = payload["contents"][0]["parts"][0]
+    assert part["text"] == "Cool lang, ang galing talaga. <chuckle> Solid!"
+    assert "style" in part["speechMetadata"]
 
 
 def test_gemini_tts_provider_surfaces_http_error():
@@ -2153,17 +2222,137 @@ def test_announcement_template_packs_cover_languages_and_styles():
 def test_taglish_countdown_lines_follow_tts_word_limit():
     for style in ("sarcastic", "hype", "chill", "roast"):
         for line in ai_dj.COUNTDOWN_LINES["taglish"][style]:
-            rendered = line.format(name="Maya", title="Song")
-            word_count = len(rendered.split())
-            assert 15 <= word_count <= 25, (style, word_count, rendered)
+            assert "[[" in line
+            clean_line = ai_dj._normalize_spoken_punctuation(
+                ai_dj._render_inline_tags(line.format(name="Maya", title="Song"), None)
+            )
+            word_count = len(clean_line.split())
+            assert 15 <= word_count <= 25, (style, word_count, clean_line)
+            assert "[[" not in clean_line and "]]" not in clean_line
+            assert "<" not in clean_line and ">" not in clean_line
 
 
 def test_taglish_score_lines_follow_tts_word_limit():
     for style in ("sarcastic", "hype", "chill", "roast"):
         for tier in ("high", "mid", "low"):
             for line in ai_dj.SCORE_LINES["taglish"][style][tier]:
-                word_count = len(line.split())
-                assert 15 <= word_count <= 25, (style, tier, word_count, line)
+                assert "[[" in line
+                clean_line = ai_dj._normalize_spoken_punctuation(
+                    ai_dj._render_inline_tags(line, None)
+                )
+                word_count = len(clean_line.split())
+                assert 15 <= word_count <= 25, (style, tier, word_count, clean_line)
+                assert "[[" not in clean_line and "]]" not in clean_line
+                assert "<" not in clean_line and ">" not in clean_line
+
+
+def test_inline_tags_render_only_for_fish_and_gemini():
+    raw = (
+        "Hello [[chuckle]] world [[emphasis:talaga]]! "
+        "[[sigh]] [[short-pause]] [[long-pause]] [[gasp]] [[laugh]]"
+    )
+    assert ai_dj._render_inline_tags(raw, "fish") == (
+        "Hello [chuckling] world <emphasis>talaga</emphasis>! "
+        "[sighing] [break] [long-break] [gasping] [laughing]"
+    )
+    assert ai_dj._render_inline_tags(raw, "gemini") == (
+        "Hello <chuckle> world TALAGA! "
+        "<sigh> <short pause> <long pause> <gasp> <laugh>"
+    )
+    for provider in ("edge", "cloudflare", "device", "auto", None):
+        clean = ai_dj._normalize_spoken_punctuation(
+            ai_dj._render_inline_tags(raw, provider)
+        )
+        assert clean == "Hello world talaga!"
+    assert ai_dj._render_inline_tags("a [[unknown-tag]] b", "fish") == "a  b"
+    assert ai_dj._render_inline_tags("a [[emphasis:]] b", "gemini") == "a  b"
+
+
+def test_build_provider_announcement_text_renders_tags_per_provider():
+    clean = build_announcement_text(
+        "INTRO",
+        "Tyla - IS IT",
+        "Alex",
+        None,
+        language="taglish",
+        style="sarcastic",
+        sequence=0,
+    )
+    assert "Pakinggan natin" in clean
+    fish_text = build_provider_announcement_text(
+        "INTRO",
+        "Tyla - IS IT",
+        "Alex",
+        None,
+        language="taglish",
+        style="sarcastic",
+        sequence=0,
+        provider="fish",
+    )
+    gemini_text = build_provider_announcement_text(
+        "INTRO",
+        "Tyla - IS IT",
+        "Alex",
+        None,
+        language="taglish",
+        style="sarcastic",
+        sequence=0,
+        provider="gemini",
+    )
+    assert "[chuckling]" in fish_text
+    assert "<chuckle>" in gemini_text
+    assert "[[" not in fish_text and "[[" not in gemini_text
+    for provider in ("edge", "cloudflare", "device", "auto", None):
+        assert (
+            build_provider_announcement_text(
+                "INTRO",
+                "Tyla - IS IT",
+                "Alex",
+                None,
+                language="taglish",
+                style="sarcastic",
+                sequence=0,
+                provider=provider,
+            )
+            == clean
+        )
+    # Explicit emphasis maps to scoped Fish tags and CAPS for Gemini.
+    emphasis_sequence = next(
+        sequence
+        for sequence in range(len(ai_dj.COUNTDOWN_LINES["taglish"]["hype"]))
+        if "Todo-birit"
+        in build_announcement_text(
+            "INTRO",
+            "Tyla - IS IT",
+            "Alex",
+            None,
+            language="taglish",
+            style="hype",
+            sequence=sequence,
+        )
+    )
+    fish_emphasis = build_provider_announcement_text(
+        "INTRO",
+        "Tyla - IS IT",
+        "Alex",
+        None,
+        language="taglish",
+        style="hype",
+        sequence=emphasis_sequence,
+        provider="fish",
+    )
+    gemini_emphasis = build_provider_announcement_text(
+        "INTRO",
+        "Tyla - IS IT",
+        "Alex",
+        None,
+        language="taglish",
+        style="hype",
+        sequence=emphasis_sequence,
+        provider="gemini",
+    )
+    assert "<emphasis>Todo-birit</emphasis>" in fish_emphasis
+    assert "TODO-BIRIT" in gemini_emphasis
 
 
 def test_announcement_text_normalizes_nonstandard_pause_punctuation():
@@ -2881,6 +3070,38 @@ def test_fish_tts_phase_aware_directions_and_scoped_emphasis():
     ]
 
 
+def test_fish_tts_does_not_double_wrap_explicit_emphasis():
+    mp3 = b"ID3fish-mp3-data"
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.read().decode("utf-8"))
+        sent.append(payload["text"])
+        return httpx.Response(
+            200, content=mp3, headers={"content-type": "audio/mpeg"}
+        )
+
+    async def run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler)
+        ) as client:
+            synth = FishTtsSynthesizer(
+                api_key="fish-key", model="s3-pro-free", client=client
+            )
+            await synth.synthesize(
+                "<emphasis>Grabe</emphasis> ang galing <emphasis>talaga</emphasis>!",
+                phase="SCORE",
+                language="taglish",
+                style="hype",
+            )
+
+    asyncio.run(run())
+    assert sent == [
+        "[excited, thrilled, celebratory] <emphasis>Grabe</emphasis> ang galing <emphasis>talaga</emphasis>!"
+    ]
+    assert "<emphasis><emphasis>" not in sent[0]
+
+
 def test_fish_tts_adds_galing_pronunciation_dictionary():
     mp3 = b"ID3fish-mp3-data"
     payloads: list[dict[str, object]] = []
@@ -3024,9 +3245,23 @@ def test_ai_dj_fish_provider_default_generates_mp3_clip(tmp_path):
         assert result["title"].replace(" #1", "") in announcement["text"]
         room = app.state.service.rooms[code]
         expected_style = resolve_ai_dj_style(room, "INTRO", room.now_playing)
+        expected_synth_text = build_provider_announcement_text(
+            "INTRO",
+            room.now_playing.title,
+            room.now_playing.added_by,
+            None,
+            language="taglish",
+            style=expected_style,
+            sequence=room.now_playing.added_order,
+            provider="fish",
+        )
         assert synth.calls[-1]["phase"] == "INTRO"
         assert synth.calls[-1]["language"] == "taglish"
         assert synth.calls[-1]["style"] == expected_style
+        assert synth.calls[-1]["text"] == expected_synth_text
+        assert "[[" not in announcement["text"]
+        assert "[chuckling]" not in announcement["text"]
+        assert "<emphasis>" not in announcement["text"]
 
         clip = client.get(
             f"/api/rooms/{code}/dj/{announcement['id']}.mp3",

@@ -172,7 +172,8 @@ FISH_PHASE_DIRECTIONS = {
 }
 
 FISH_EMPHASIS_RE = re.compile(
-    r"\b(talaga|grabe|solid|bongga)\b", re.IGNORECASE
+    r"(?<!<emphasis>)\b(talaga|grabe|solid|bongga)\b(?!</emphasis>)",
+    re.IGNORECASE,
 )
 
 FISH_PRONUNCIATION_ITEMS = (
@@ -256,44 +257,44 @@ _WHITESPACE_RE = re.compile(r"\s+")
 COUNTDOWN_LINES: dict[str, dict[str, tuple[str, ...]]] = {
     "taglish": {
         "sarcastic": (
-            "Oh wow, si {name} na naman ang susunod na kakanta ng {title}. Sige, taya na tayo kung tatama ang tono ngayon!",
-            "Next up si {name} para sa kantang {title}. Good luck... huwag masyadong kampante, baka pumiyok ka diyan sa unang verse!",
-            "Ayan na si {name} para sa kantang {title}. Handa na ba ang boses mo, o confidence lang ang dala mo ngayong gabi?",
-            "Eto na si {name}, at ang {title} naman ang susunod na birit. Sana hindi maputol ang hininga mo sa koro!",
-            "Pakinggan natin si {name} sa kantang {title}. Sana swak ang tono ngayong gabi, hindi 'yung puro sigaw lang!",
-            "Susunod na kakanta si {name} ng kantang {title}. Tandaan ang lyrics... hindi lang porma ang kailangan dito sa videokehan!",
-            "Tara, bigyan natin ng spotlight si {name} sa kantang {title}. Ipakita mo kung sino ka, pero huwag kalimutan ang lyrics sa songbook!",
-            "Bantay-bantay lang, si {name} na ang kakanta ng {title}. Moment mo na... huwag lang masyadong kampante, baka makalimutan ang second verse!",
+            "Oh wow, [[chuckle]] si {name} na naman ang susunod na kakanta ng {title}. Sige, [[short-pause]] taya na tayo kung tatama ang tono ngayon!",
+            "Next up si {name} para sa kantang {title}. Good luck... [[chuckle]] huwag masyadong kampante, baka pumiyok ka diyan sa unang verse!",
+            "Ayan na si {name} para sa kantang {title}. [[short-pause]] Handa na ba ang boses mo, o confidence lang ang dala mo ngayong gabi?",
+            "Eto na si {name}, at ang {title} naman ang susunod na birit. [[sigh]] Sana hindi maputol ang hininga mo sa koro!",
+            "Pakinggan natin si {name} sa kantang {title}. [[chuckle]] Sana swak ang tono ngayong gabi, hindi 'yung puro sigaw lang!",
+            "Susunod na kakanta si {name} ng kantang {title}. Tandaan ang lyrics... [[short-pause]] hindi lang porma ang kailangan dito sa videokehan!",
+            "Tara, bigyan natin ng spotlight si {name} sa kantang {title}. [[chuckle]] Ipakita mo kung sino ka, pero huwag kalimutan ang lyrics sa songbook!",
+            "Bantay-bantay lang, si {name} na ang kakanta ng {title}. Moment mo na... [[chuckle]] huwag lang masyadong kampante, baka makalimutan ang second verse!",
         ),
         "hype": (
-            "Let's go! Si {name} na ang susunod na kakanta ng {title}! Ipakita mo ang galing mo, huwag mahiya sa buong barangay!",
-            "Mga ka-party, ready na ba kayo?! Susunod na si {name} at ang kanyang kantang {title}! Lakasan ang energy, buong inuman ang makakasaksi ngayon!",
-            "Lakasan ang energy! Si {name} ang kakanta ng {title}! Todo-birit tayo ngayon, huwag magpahuli sa hype ng mga tropa!",
-            "Handa na ba ang lahat?! Si {name} na ang kakanta ng {title}! Sigawan na natin, tara na sa dance floor at kantahan!",
-            "Palakpakan natin si {name} para sa kantang {title}! Ipakita ang full energy, mga tropa, huwag magpatalo sa hype!",
-            "Next up, si {name} with {title}! Buksan na ang dance floor, kantahan na at ang lahat ay sumigaw!",
-            "Balik ang party vibes! Susunod na si {name} at ang kanyang kantang {title}! Let's make some noise, mga tropa, todo na 'to!",
-            "All eyes on {name}! Susunod na ang kantang {title}! Kantahan na natin, ipakita ang birit na inaabangan ng buong barangay!",
+            "Let's go! [[short-pause]] Si {name} na ang susunod na kakanta ng {title}! Ipakita mo ang galing mo, huwag mahiya sa buong barangay!",
+            "Mga ka-party, ready na ba kayo?! [[gasp]] Susunod na si {name} at ang kanyang kantang {title}! Lakasan ang energy, buong inuman ang makakasaksi ngayon!",
+            "Lakasan ang energy! [[short-pause]] Si {name} ang kakanta ng {title}! [[emphasis:Todo-birit]] tayo ngayon, huwag magpahuli sa hype ng mga tropa!",
+            "Handa na ba ang lahat?! [[gasp]] Si {name} na ang kakanta ng {title}! Sigawan na natin, tara na sa dance floor at kantahan!",
+            "Palakpakan natin si {name} para sa kantang {title}! [[short-pause]] Ipakita ang full energy, mga tropa, huwag magpatalo sa hype!",
+            "Next up, si {name} with {title}! [[short-pause]] Buksan na ang dance floor, kantahan na at ang lahat ay sumigaw!",
+            "Balik ang party vibes! [[gasp]] Susunod na si {name} at ang kanyang kantang {title}! Let's make some noise, mga tropa, todo na 'to!",
+            "All eyes on {name}! [[short-pause]] Susunod na ang kantang {title}! Kantahan na natin, ipakita ang birit na inaabangan ng buong barangay!",
         ),
         "chill": (
-            "Relax lang, si {name} ang susunod na kakanta ng {title}. Dahan-dahan lang, huminga muna, at enjoyin ang kanta.",
-            "Next up si {name} with {title}. Smooth lang tayo, walang pressure, basta kumanta ka mula sa puso.",
-            "Okay lang, huminga muna, {name}. {title} ang susunod na kanta, chill lang at huwag masyadong mag-isip, kanta lang.",
-            "Dahan-dahan lang, {name}. {title} ang kakantahin mo, feel mo lang ang kanta at huwag magmadali.",
-            "Chill lang tayo, si {name} na ang susunod na kakanta ng {title}. Take your time, walang nagmamadali dito sa inuman.",
-            "Handa na si {name} para sa kantang {title}. Just go with the flow, okay lang 'yan, walang pressure, basta masaya tayo!",
-            "Isang smooth na performance mula kay {name} para sa kantang {title}. Take it easy, relax lang, at huminga bago umabot sa koro.",
-            "Oras na para kay {name} at sa kantang {title}. Relax, huminga, at kumanta mula sa puso, dahan-dahan lang sa bawat linya.",
+            "Relax lang, si {name} ang susunod na kakanta ng {title}. [[short-pause]] Dahan-dahan lang, huminga muna, at enjoyin ang kanta.",
+            "Next up si {name} with {title}. [[short-pause]] Smooth lang tayo, walang pressure, basta kumanta ka mula sa puso.",
+            "Okay lang, huminga muna, {name}. [[sigh]] {title} ang susunod na kanta, chill lang at huwag masyadong mag-isip, kanta lang.",
+            "Dahan-dahan lang, {name}. [[short-pause]] {title} ang kakantahin mo, feel mo lang ang kanta at huwag magmadali.",
+            "Chill lang tayo, si {name} na ang susunod na kakanta ng {title}. [[short-pause]] Take your time, walang nagmamadali dito sa inuman.",
+            "Handa na si {name} para sa kantang {title}. [[short-pause]] Just go with the flow, okay lang 'yan, walang pressure, basta masaya tayo!",
+            "Isang smooth na performance mula kay {name} para sa kantang {title}. [[sigh]] Take it easy, relax lang, at huminga bago umabot sa koro.",
+            "Oras na para kay {name} at sa kantang {title}. [[short-pause]] Relax, huminga, at kumanta mula sa puso, dahan-dahan lang sa bawat linya.",
         ),
         "roast": (
-            "Oh, eto na si {name} at ang kantang {title}. Sana pumasok ang nota ngayon... hindi lang ang confidence mo!",
-            "Aba, si {name} ang susubok sa kantang {title}. Good luck... kailangan mo talaga 'yan, lalo na't may pulutan sa handaan!",
-            "Narito na si {name} para sa kantang {title}. Sana ready ang tonsils mo... hindi lang ang confidence at kapal ng mukha!",
-            "Si {name} ang susunod na kakanta ng {title}. Baka naman ngayon tumama na ang tono... o pumiyok na naman?",
-            "Next up, si {name} at ang kantang {title}. Mikropono, ikaw na ang bahala diyan... baka kailangan mo ng milagro ngayong gabi!",
-            "Handa na ba kayo? Si {name} na ang kakanta ng {title}. Sana maganda ang ending... baka maputol ang hininga sa birit!",
-            "Eto na ang moment ni {name} sa kantang {title}. Pikit-mata na lang tayo at makinig... baka sakaling may himala sa koro!",
-            "Si {name} ang susubok sa kantang {title}. Ang lakas ng loob... sana kasing lakas din ng boses mo, lalo na sa huling koro!",
+            "Oh, eto na si {name} at ang kantang {title}. [[chuckle]] Sana pumasok ang nota ngayon... hindi lang ang confidence mo!",
+            "Aba, si {name} ang susubok sa kantang {title}. Good luck... [[chuckle]] kailangan mo talaga 'yan, lalo na't may pulutan sa handaan!",
+            "Narito na si {name} para sa kantang {title}. [[chuckle]] Sana ready ang tonsils mo... hindi lang ang confidence at kapal ng mukha!",
+            "Si {name} ang susunod na kakanta ng {title}. [[chuckle]] Baka naman ngayon tumama na ang tono... o pumiyok na naman?",
+            "Next up, si {name} at ang kantang {title}. Mikropono, ikaw na ang bahala diyan... [[sigh]] baka kailangan mo ng milagro ngayong gabi!",
+            "Handa na ba kayo? [[short-pause]] Si {name} na ang kakanta ng {title}. Sana maganda ang ending... baka maputol ang hininga sa birit!",
+            "Eto na ang moment ni {name} sa kantang {title}. [[short-pause]] Pikit-mata na lang tayo at makinig... baka sakaling may himala sa koro!",
+            "Si {name} ang susubok sa kantang {title}. Ang lakas ng loob... [[chuckle]] sana kasing lakas din ng boses mo, lalo na sa huling koro!",
         ),
     },
     "english": {
@@ -344,94 +345,94 @@ SCORE_LINES: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
     "taglish": {
         "sarcastic": {
             "high": (
-                "Aba, ayos ah! May autotune ka ba, o sadyang maganda lang talaga ang tono mo ngayong gabi?",
-                "Grabe, akalain mo 'yon? Hindi lang confidence ang meron ka, may talento ka pala talaga!",
-                "Wow, may talento pala talaga, hindi lang lakas ng loob! Sana nga hindi lang ngayon?",
-                "Okay, baka kailangan na nating mag-alala sa career mo! Ang galing e, parang hindi ka nagkakamali ng nota ngayong gabi.",
-                "Shesh, ang lakas ng dating, parang propesyonal! Pero huwag kang masyadong mayabang... baka mawala ang autotune mo bukas.",
+                "Aba, ayos ah! [[chuckle]] May autotune ka ba, o sadyang maganda lang [[emphasis:talaga]] ang tono mo ngayong gabi?",
+                "Grabe, akalain mo 'yon? [[short-pause]] Hindi lang confidence ang meron ka, may [[emphasis:talento]] ka pala [[emphasis:talaga]]!",
+                "Wow, may talento pala talaga, hindi lang lakas ng loob! [[chuckle]] Sana nga hindi lang ngayon?",
+                "Okay, baka kailangan na nating mag-alala sa career mo! [[chuckle]] Ang galing e, parang hindi ka nagkakamali ng nota ngayong gabi.",
+                "Shesh, ang lakas ng dating, parang propesyonal! [[laugh]] Pero huwag kang masyadong mayabang... baka mawala ang autotune mo bukas.",
             ),
             "mid": (
-                "Okay na 'yan, pang-videoke level. Next time, tamang nota? Medyo may pag-asa pa naman ang birit mo.",
-                "Okay naman! Konting practice pa, baka maging peligro pa ang boses mo sa buong barangay.",
-                "Hindi pa pang-concert, pero pwede nang ipakita sa barkada. Basta huwag masyadong mayabang kapag may pumalakpak.",
-                "Medyo okay, konting practice pa, malapit na sa eksena. Huwag lang sumuko agad kapag may pumiyok na nota.",
-                "Nakaraos naman, may pag-asa pang tumaas. Basta't huwag kalimutan ang lyrics at huwag masyadong magmadali sa bawat linya.",
+                "Okay na 'yan, pang-videoke level. [[short-pause]] Next time, tamang nota? Medyo may pag-asa pa naman ang birit mo.",
+                "Okay naman! [[chuckle]] Konting practice pa, baka maging peligro pa ang boses mo sa buong barangay.",
+                "Hindi pa pang-concert, pero pwede nang ipakita sa barkada. [[short-pause]] Basta huwag masyadong mayabang kapag may pumalakpak.",
+                "Medyo okay, konting practice pa, malapit na sa eksena. [[chuckle]] Huwag lang sumuko agad kapag may pumiyok na nota.",
+                "Nakaraos naman, may pag-asa pang tumaas. [[short-pause]] Basta't huwag kalimutan ang lyrics at huwag masyadong magmadali sa bawat linya.",
             ),
             "low": (
-                "Okay lang 'yan, at least sumubok ka! Huwag ka lang masyadong mag-alala, may next song pa naman sa songbook.",
-                "Okay lang, buhay pa naman ang videoke, try again! Basta huwag lang masyadong lumakas ang loob, baka lumakas pa ang piyok mo.",
-                "Basta nakapasok ka pa rin sa eksena. Okay lang kahit may konting sablay, basta't hindi masyadong masakit sa tenga.",
-                "Okay lang, hindi naman 'to audition sa concert. Basta't nagsaya tayo sa inuman at may natutunan kang konting tono ngayong gabi.",
-                "Next time, piliin muna ang kantang kaya, bago ang tapang! Baka naman kasi masyadong mahirap ang kanta para sa lalamunan mo ngayon.",
+                "Okay lang 'yan, at least sumubok ka! [[sigh]] Huwag ka lang masyadong mag-alala, may next song pa naman sa songbook.",
+                "Okay lang, buhay pa naman ang videoke, try again! [[chuckle]] Basta huwag lang masyadong lumakas ang loob, baka lumakas pa ang piyok mo.",
+                "Basta nakapasok ka pa rin sa eksena. [[short-pause]] Okay lang kahit may konting sablay, basta't hindi masyadong masakit sa tenga.",
+                "Okay lang, hindi naman 'to audition sa concert. [[sigh]] Basta't nagsaya tayo sa inuman at may natutunan kang konting tono ngayong gabi.",
+                "Next time, piliin muna ang kantang kaya, bago ang tapang! [[chuckle]] Baka naman kasi masyadong mahirap ang kanta para sa lalamunan mo ngayon.",
             ),
         },
         "hype": {
             "high": (
-                "Yes! Grabe ang galing talaga! Tuloy-tuloy lang ang birit, buong barangay ang sigaw sa gabi nating ito!",
-                "Woohoo! Solid! Sigaw na, buong party! Ipakita ang birit na inaabangan ng mga tropa ngayong gabi!",
-                "Grabe, you nailed it! Buong party sumisigaw para sa'yo ngayon! Todo-birit ka, huwag mong sayangin ang energy!",
-                "Yes yes yes! Ang bongga ng performance na 'yan! Lakasan pa ang boses at ipakita ang galing sa buong videokehan!",
-                "Champion vibes talaga! Ituloy mo 'yan! Buong barangay ang humahanga sa birit mo ngayong gabi!",
+                "Yes! [[laugh]] Grabe ang galing talaga! [[short-pause]] Tuloy-tuloy lang ang birit, buong barangay ang sigaw sa gabi nating ito!",
+                "Woohoo! [[gasp]] Solid! Sigaw na, buong party! Ipakita ang birit na inaabangan ng mga tropa ngayong gabi!",
+                "Grabe, you nailed it! [[short-pause]] Buong party sumisigaw para sa'yo ngayon! [[emphasis:Todo-birit]] ka, huwag mong sayangin ang energy!",
+                "Yes yes yes! [[laugh]] Ang bongga ng performance na 'yan! Lakasan pa ang boses at ipakita ang galing sa buong videokehan!",
+                "Champion vibes talaga! [[short-pause]] Ituloy mo 'yan! Buong barangay ang humahanga sa birit mo ngayong gabi!",
             ),
             "mid": (
-                "Nice one! Palakasin pa natin sa susunod! Konting polish pa at todo-birit, papunta ka na sa top ng videokehan!",
-                "Good job! Malapit na sa perfect! Konting practice pa at lakasan ang boses, baka makuha mo na ang perfect sa susunod!",
-                "Great energy! Konting polish pa, perfect na! Buong tropa sumisigaw, kaya ituloy lang ang hype hanggang dulo!",
-                "Nice work! Papunta ka na sa top! Lakasan ang boses sa koro at ipakita sa buong inuman kung sino ka!",
-                "Solid effort! Ituloy lang ang hype! Konting birit pa at sigaw ng tropa, malapit ka nang maging champion ng gabi!",
+                "Nice one! [[short-pause]] Palakasin pa natin sa susunod! Konting polish pa at todo-birit, papunta ka na sa top ng videokehan!",
+                "Good job! [[chuckle]] Malapit na sa perfect! Konting practice pa at lakasan ang boses, baka makuha mo na ang perfect sa susunod!",
+                "Great energy! [[short-pause]] Konting polish pa, perfect na! Buong tropa sumisigaw, kaya ituloy lang ang hype hanggang dulo!",
+                "Nice work! [[gasp]] Papunta ka na sa top! Lakasan ang boses sa koro at ipakita sa buong inuman kung sino ka!",
+                "Solid effort! [[chuckle]] Ituloy lang ang hype! Konting birit pa at sigaw ng tropa, malapit ka nang maging champion ng gabi!",
             ),
             "low": (
-                "Okay lang 'yan! Basta masaya tayo! Lakasan pa ang energy sa susunod at huwag mahiyang kumanta sa harap ng tropa!",
-                "Keep going! Next round, mas mataas pa! Huwag sumuko, mahalaga ang lakas ng loob sa videokehan!",
-                "Don't worry! Basta't buhay ang party, tuloy lang! Konting sigaw pa ng barkada, bumalik ang energy sa susunod na kanta!",
-                "Nice try! Next song, mas sisigla pa tayo! Lakasan ang boses at sigaw, baka sakaling masungkit na ang perfect sa susunod!",
-                "Okay lang! Mahalaga ang lakas ng loob at energy! Buong tropa sumusuporta pa rin, kaya todo-birit ulit sa susunod na kanta!",
+                "Okay lang 'yan! [[short-pause]] Basta masaya tayo! Lakasan pa ang energy sa susunod at huwag mahiyang kumanta sa harap ng tropa!",
+                "Keep going! [[chuckle]] Next round, mas mataas pa! Huwag sumuko, mahalaga ang lakas ng loob sa videokehan!",
+                "Don't worry! [[short-pause]] Basta't buhay ang party, tuloy lang! Konting sigaw pa ng barkada, bumalik ang energy sa susunod na kanta!",
+                "Nice try! [[sigh]] Next song, mas sisigla pa tayo! Lakasan ang boses at sigaw, baka sakaling masungkit na ang perfect sa susunod!",
+                "Okay lang! [[short-pause]] Mahalaga ang lakas ng loob at energy! Buong tropa sumusuporta pa rin, kaya todo-birit ulit sa susunod na kanta!",
             ),
         },
         "chill": {
             "high": (
-                "Cool lang, ang galing talaga. Solid. Parang breezy lang ang dating ng birit mo ngayong gabi.",
-                "Nice and smooth. Parang breezy lang ang dating. Relaxed ka lang pero sakto pa rin ang bawat nota.",
-                "Smooth lang. Relaxed pero malakas ang dating. Huwag masyadong magmadali sa lyrics, feel mo lang ang kanta.",
-                "Ang galing. Chill lang pero quality ang performance. Basta't relax ka lang at huminga, kaya mo pang galingan sa susunod.",
-                "Solid. Walang stress, relax lang at galing. Parang nagkakape lang sa kanto habang kumakanta, ang smooth talaga.",
+                "Cool lang, ang galing talaga. [[short-pause]] Solid. Parang breezy lang ang dating ng birit mo ngayong gabi.",
+                "Nice and smooth. [[short-pause]] Parang breezy lang ang dating. Relaxed ka lang pero sakto pa rin ang bawat nota.",
+                "Smooth lang. [[sigh]] Relaxed pero malakas ang dating. Huwag masyadong magmadali sa lyrics, feel mo lang ang kanta.",
+                "Ang galing. [[short-pause]] Chill lang pero quality ang performance. Basta't relax ka lang at huminga, kaya mo pang galingan sa susunod.",
+                "Solid. [[sigh]] Walang stress, relax lang at galing. Parang nagkakape lang sa kanto habang kumakanta, ang smooth talaga.",
             ),
             "mid": (
-                "Relax lang, okay naman ang vibe. Konting tono pa at konting confidence, pwede mo nang galingan sa susunod.",
-                "Hindi masama. Chill lang tayo. Konting practice pa at konting timpla sa boses, ayos na 'yan sa videokehan.",
-                "Okay lang. Smooth ang vibes, pwede pa galingan. Basta't relaxed ka lang at huwag masyadong mag-isip, kanta lang nang kanta.",
-                "Chill performance. Basta relaxed at masaya. Konting tono pa at konting hiyaw, sakto na 'yan para sa inuman ngayong gabi.",
-                "Nice and easy. Papunta pa lang sa peak. Huwag magmadali, dahan-dahan lang sa bawat linya, at enjoyin ang kanta.",
+                "Relax lang, okay naman ang vibe. [[short-pause]] Konting tono pa at konting confidence, pwede mo nang galingan sa susunod.",
+                "Hindi masama. [[chuckle]] Chill lang tayo. Konting practice pa at konting timpla sa boses, ayos na 'yan sa videokehan.",
+                "Okay lang. [[sigh]] Smooth ang vibes, pwede pa galingan. Basta't relaxed ka lang at huwag masyadong mag-isip, kanta lang nang kanta.",
+                "Chill performance. [[short-pause]] Basta relaxed at masaya. Konting tono pa at konting hiyaw, sakto na 'yan para sa inuman ngayong gabi.",
+                "Nice and easy. [[short-pause]] Papunta pa lang sa peak. Huwag magmadali, dahan-dahan lang sa bawat linya, at enjoyin ang kanta.",
             ),
             "low": (
-                "Okay lang. Basta nag-enjoy tayo. Huwag masyadong mag-alala, next time ulit at mas chill pa tayo sa susunod.",
-                "Easy lang. Next time ulit. Basta't relax ka lang at huminga, walang pressure dito sa videokehan, kanta lang nang kanta.",
-                "Relax lang. Mahalaga, kumanta ka at nag-enjoy. Huwag masyadong mag-alala sa sablay, normal lang 'yan sa videoke.",
-                "Okay lang 'yan. Chill lang at huwag mag-alala. Konting practice pa at konting tono, pwede ka nang bumawi sa susunod.",
-                "Easy vibes lang. Next time, mas smooth pa. Basta't nagsaya tayo ngayong gabi, okay na 'yan sa amin.",
+                "Okay lang. [[sigh]] Basta nag-enjoy tayo. Huwag masyadong mag-alala, next time ulit at mas chill pa tayo sa susunod.",
+                "Easy lang. [[short-pause]] Next time ulit. Basta't relax ka lang at huminga, walang pressure dito sa videokehan, kanta lang nang kanta.",
+                "Relax lang. [[sigh]] Mahalaga, kumanta ka at nag-enjoy. Huwag masyadong mag-alala sa sablay, normal lang 'yan sa videoke.",
+                "Okay lang 'yan. [[short-pause]] Chill lang at huwag mag-alala. Konting practice pa at konting tono, pwede ka nang bumawi sa susunod.",
+                "Easy vibes lang. [[short-pause]] Next time, mas smooth pa. Basta't nagsaya tayo ngayong gabi, okay na 'yan sa amin.",
             ),
         },
         "roast": {
             "high": (
-                "Huy, grabe naman! Ang galing mo pala talaga... pero huwag kang masyadong mayabang, baka maubos ang swerte mo sa susunod na videokehan.",
-                "Uy, ang lakas ng dating! Parang hindi ka na nangangapa sa mikropono, ah... pero aminin mo, may tulong ba ang pulutan diyan?",
-                "Hala, sige! May ibubuga ka pala... pero huwag ka lang masyadong magyabang, baka mapansin ng kapitbahay na nagpapraktis ka sa banyo.",
-                "Aba, ayos ah! Hindi ka na sintunado ngayon... baka naman kasi malaki ang dala mong pulutan kaya gumanda ang boses mo.",
-                "O, di ba? Kaya mo pala kapag hindi ka masyadong nag-iinarte sa mikropono... pero huwag kang masanay, baka maubos ang chamba mo sa barangay.",
+                "Huy, grabe naman! [[chuckle]] Ang galing mo pala talaga... pero huwag kang masyadong mayabang, baka maubos ang swerte mo sa susunod na videokehan.",
+                "Uy, ang lakas ng dating! [[short-pause]] Parang hindi ka na nangangapa sa mikropono, ah... pero aminin mo, may tulong ba ang pulutan diyan?",
+                "Hala, sige! [[chuckle]] May ibubuga ka pala... pero huwag ka lang masyadong magyabang, baka mapansin ng kapitbahay na nagpapraktis ka sa banyo.",
+                "Aba, ayos ah! [[chuckle]] Hindi ka na sintunado ngayon... baka naman kasi malaki ang dala mong pulutan kaya gumanda ang boses mo.",
+                "O, di ba? [[chuckle]] Kaya mo pala kapag hindi ka masyadong nag-iinarte sa mikropono... pero huwag kang masanay, baka maubos ang chamba mo sa barangay.",
             ),
             "mid": (
-                "Hmm, pwede na, 'no? Hindi masyadong masakit sa tenga... pero huwag kang mag-alala, lasing na rin naman tayong lahat dito sa inuman.",
-                "Ay, sakto lang... parang kumanta ka sa videoke sa kanto na may magandang echo. Pwede pa galingan bago matapos ang gabi.",
-                "Sige, okay naman... hindi ka pa rin pang-concert, pero sa barangay fiesta, baka matabunan ka lang ng magandang sound system.",
-                "Medyo okay, eh... kulang pa ng kaunting tono at hiyaw, pero nandiyan na ang effort mo, kaya huwag ka munang mag-resign sa trabaho.",
-                "O, pwede na 'yan sa songbook... basta huwag ka lang masyadong magyabang, baka maalala ng buong barangay ang huling piyok mo.",
+                "Hmm, pwede na, 'no? [[short-pause]] Hindi masyadong masakit sa tenga... pero huwag kang mag-alala, lasing na rin naman tayong lahat dito sa inuman.",
+                "Ay, sakto lang... [[sigh]] parang kumanta ka sa videoke sa kanto na may magandang echo. Pwede pa galingan bago matapos ang gabi.",
+                "Sige, okay naman... [[chuckle]] hindi ka pa rin pang-concert, pero sa barangay fiesta, baka matabunan ka lang ng magandang sound system.",
+                "Medyo okay, eh... [[short-pause]] kulang pa ng kaunting tono at hiyaw, pero nandiyan na ang effort mo, kaya huwag ka munang mag-resign sa trabaho.",
+                "O, pwede na 'yan sa songbook... [[chuckle]] basta huwag ka lang masyadong magyabang, baka maalala ng buong barangay ang huling piyok mo.",
             ),
             "low": (
-                "Ay, ano 'yun?! Parang pumiyok ang mikropono... kumain ka muna ng pulutan at ibigay mo na ang songbook sa mga may boses.",
-                "Huy, ang lakas ng loob, eh... pero sa susunod, piliin mo ang kantang kaya ng lalamunan mo, hindi lang ng puso mo.",
-                "Grabe, kanya-kanya naman tayo ng laban... pero sa ngayon, talo muna tayo, kaya kanta na lang tayo nang sabay-sabay sa susunod.",
-                "Well, at least may natutunan tayong lahat... lalo na kaming nakinig, kaya next time, magbaon ka ng maraming tubig at konting kahihiyan.",
-                "Okay lang 'yan... basta huwag mo nang ulitin sa harap ng mga tao, lalo na sa may pulutan, baka maubos ang pasensya nila sa'yo.",
+                "Ay, ano 'yun?! [[gasp]] Parang pumiyok ang mikropono... [[short-pause]] kumain ka muna ng pulutan at ibigay mo na ang songbook sa mga may boses.",
+                "Huy, ang lakas ng loob, eh... [[chuckle]] pero sa susunod, piliin mo ang kantang kaya ng lalamunan mo, hindi lang ng puso mo.",
+                "Grabe, kanya-kanya naman tayo ng laban... [[sigh]] pero sa ngayon, talo muna tayo, kaya kanta na lang tayo nang sabay-sabay sa susunod.",
+                "Well, at least may natutunan tayong lahat... [[chuckle]] lalo na kaming nakinig, kaya next time, magbaon ka ng maraming tubig at konting kahihiyan.",
+                "Okay lang 'yan... [[sigh]] basta huwag mo nang ulitin sa harap ng mga tao, lalo na sa may pulutan, baka maubos ang pasensya nila sa'yo.",
             ),
         },
     },
@@ -606,6 +607,54 @@ def _normalize_spoken_punctuation(text: str) -> str:
     return normalized
 
 
+INLINE_TAG_RE = re.compile(r"\[\[([a-z-]+)(?::([^\]]*))?\]\]", re.IGNORECASE)
+
+FISH_INLINE_TAG_MAP = {
+    "chuckle": "[chuckling]",
+    "laugh": "[laughing]",
+    "sigh": "[sighing]",
+    "gasp": "[gasping]",
+    "short-pause": "[break]",
+    "long-pause": "[long-break]",
+}
+
+GEMINI_INLINE_TAG_MAP = {
+    "chuckle": "<chuckle>",
+    "laugh": "<laugh>",
+    "sigh": "<sigh>",
+    "gasp": "<gasp>",
+    "short-pause": "<short pause>",
+    "long-pause": "<long pause>",
+}
+
+
+def _render_inline_tags(text: str, provider: str | None = None) -> str:
+    """Translate canonical [[tag]] markers for a TTS provider.
+
+    Fish and Gemini get provider-specific vocal/emphasis tags; every other
+    provider (and clean announcement text) gets plain spoken words only.
+    """
+
+    def replace(match: re.Match[str]) -> str:
+        name = match.group(1).lower()
+        argument = (match.group(2) or "").strip()
+        if name == "emphasis":
+            if not argument:
+                return ""
+            if provider == "fish":
+                return f"<emphasis>{argument}</emphasis>"
+            if provider == "gemini":
+                return argument.upper()
+            return argument
+        if provider == "fish":
+            return FISH_INLINE_TAG_MAP.get(name, "")
+        if provider == "gemini":
+            return GEMINI_INLINE_TAG_MAP.get(name, "")
+        return ""
+
+    return INLINE_TAG_RE.sub(replace, text)
+
+
 def _pick_concrete_style(seed: str) -> str:
     digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()
     return STYLES[int(digest[:8], 16) % len(STYLES)]
@@ -629,7 +678,7 @@ def resolve_ai_dj_style(
     return _pick_concrete_style(f"style:{room_code}:{phase}:{song_id}")
 
 
-def build_announcement_text(
+def _render_announcement_template(
     phase: str,
     title: str,
     queued_by: str,
@@ -663,7 +712,7 @@ def build_announcement_text(
             16,
         )
         index = (base + int(sequence)) % len(lines)
-        return _normalize_spoken_punctuation(lines[index])
+        return lines[index]
     lines = COUNTDOWN_LINES[language][style]
     base = int(
         hashlib.sha256(f"countdown:{language}:{style}".encode("utf-8")).hexdigest()[:8],
@@ -671,9 +720,53 @@ def build_announcement_text(
     )
     index = (base + int(sequence)) % len(lines)
     template = lines[index]
-    return _normalize_spoken_punctuation(
-        template.format(name=name, title=spoken_title)
+    return template.format(name=name, title=spoken_title)
+
+
+def build_announcement_text(
+    phase: str,
+    title: str,
+    queued_by: str,
+    score: int | None,
+    *,
+    language: str = "english",
+    style: str = "sarcastic",
+    sequence: int = 0,
+) -> str:
+    raw = _render_announcement_template(
+        phase,
+        title,
+        queued_by,
+        score,
+        language=language,
+        style=style,
+        sequence=sequence,
     )
+    return _normalize_spoken_punctuation(_render_inline_tags(raw, None))
+
+
+def build_provider_announcement_text(
+    phase: str,
+    title: str,
+    queued_by: str,
+    score: int | None,
+    *,
+    language: str = "english",
+    style: str = "sarcastic",
+    sequence: int = 0,
+    provider: str | None = None,
+) -> str:
+    raw = _render_announcement_template(
+        phase,
+        title,
+        queued_by,
+        score,
+        language=language,
+        style=style,
+        sequence=sequence,
+    )
+    rendered = _render_inline_tags(raw, provider)
+    return _normalize_spoken_punctuation(rendered)
 
 
 def pcm_to_wav(
@@ -1729,6 +1822,20 @@ class AiDjService:
                     style=style,
                     sequence=song.added_order,
                 )
+                synth_text = (
+                    text
+                    if device_mode
+                    else build_provider_announcement_text(
+                        room.phase,
+                        song.title,
+                        song.added_by,
+                        room.score,
+                        language=language,
+                        style=style,
+                        sequence=song.added_order,
+                        provider=provider_id,
+                    )
+                )
                 if device_mode:
                     clip_id = hashlib.sha256(
                         f"device:{key}:{text}".encode("utf-8")
@@ -1747,6 +1854,7 @@ class AiDjService:
                             room,
                             key,
                             text,
+                            synth_text=synth_text,
                             phase=room.phase,
                             provider_id=provider_id,
                             synth=synth,
@@ -1788,8 +1896,19 @@ class AiDjService:
                     style=next_style,
                     sequence=upcoming.added_order,
                 )
+                next_synth_text = build_provider_announcement_text(
+                    "NEXT",
+                    upcoming.title,
+                    upcoming.added_by,
+                    None,
+                    language=language,
+                    style=next_style,
+                    sequence=upcoming.added_order,
+                    provider=provider_id,
+                )
                 self._ensure_prewarm(
                     next_text,
+                    synth_text=next_synth_text,
                     phase="NEXT",
                     provider_id=provider_id,
                     synth=synth,
@@ -1809,8 +1928,19 @@ class AiDjService:
                 style=score_style,
                 sequence=song.added_order,
             )
+            score_synth_text = build_provider_announcement_text(
+                "SCORE",
+                song.title,
+                song.added_by,
+                room.planned_score,
+                language=language,
+                style=score_style,
+                sequence=song.added_order,
+                provider=provider_id,
+            )
             self._ensure_prewarm(
                 score_text,
+                synth_text=score_synth_text,
                 phase="SCORE",
                 provider_id=provider_id,
                 synth=synth,
@@ -1823,6 +1953,7 @@ class AiDjService:
         self,
         text: str,
         *,
+        synth_text: str | None = None,
         phase: str,
         provider_id: str,
         synth: TtsSynthesizer,
@@ -1844,6 +1975,7 @@ class AiDjService:
             self._prewarm_clip(
                 clip_id,
                 text,
+                synth_text=synth_text,
                 phase=phase,
                 provider_id=provider_id,
                 synth=synth,
@@ -1860,6 +1992,7 @@ class AiDjService:
         clip_id: str,
         text: str,
         *,
+        synth_text: str | None = None,
         phase: str,
         provider_id: str,
         synth: TtsSynthesizer,
@@ -1872,7 +2005,7 @@ class AiDjService:
                 return
             data = await asyncio.wait_for(
                 synth.synthesize(
-                    text,
+                    synth_text or text,
                     phase=phase,
                     language=language,
                     style=style,
@@ -1906,6 +2039,7 @@ class AiDjService:
         key: str,
         text: str,
         *,
+        synth_text: str | None = None,
         phase: str,
         provider_id: str,
         synth: TtsSynthesizer,
@@ -1921,7 +2055,7 @@ class AiDjService:
             if clip is None:
                 data = await asyncio.wait_for(
                     synth.synthesize(
-                        text,
+                        synth_text or text,
                         phase=phase,
                         language=language,
                         style=style,
