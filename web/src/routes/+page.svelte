@@ -549,13 +549,13 @@
 						<span class="spinner"></span> Checking active sessions…
 					</div>
 				{:else if showActionCard}
-					<div class="card landing-action-card stack">
+					<div class="card landing-action-card stack" class:host-mode={effectiveActionMode === 'host'}>
 						<div class="action-card-head">
 							<div class="action-card-title-row">
-								<span class="feature-icon">
-									<Icon name={effectiveActionMode === 'join' ? 'mic' : 'tv'} size={20} />
+								<span class="action-card-icon" class:host={effectiveActionMode === 'host'}>
+									<Icon name={effectiveActionMode === 'join' ? 'mic' : 'tv'} size={18} />
 								</span>
-								<h2 class="action-card-title">
+								<h2 class="action-card-title" class:host={effectiveActionMode === 'host'}>
 									{effectiveActionMode === 'join' ? 'Join a room' : 'Host a room'}
 								</h2>
 							</div>
