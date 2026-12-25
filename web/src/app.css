@@ -4905,6 +4905,11 @@ select.input option {
 	.tv-page .tv-overlay:not(.score-overlay) .tv-stage-info .small {
 		font-size: 0.72rem;
 	}
+
+	/* Keep the playback end-panel QR to just the QR and "Scan to join" on phones. */
+	.tv-page .tv-upnext.join-panel .tv-upnext-scan .strong + .tiny.muted {
+		display: none;
+	}
 }
 
 /* Compact phone portrait TV waiting screen */
@@ -4992,6 +4997,11 @@ select.input option {
 		min-height: 2.4rem;
 		padding: 0.45rem 0.72rem;
 		font-size: 0.75rem;
+	}
+
+	/* Keep the playback end-panel QR to just the QR and "Scan to join" on phones. */
+	.tv-page .tv-upnext.join-panel .tv-upnext-scan .strong + .tiny.muted {
+		display: none;
 	}
 }
 
