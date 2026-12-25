@@ -18,6 +18,13 @@ android-tv/*.iml
 android-tv/**/*.iml
 android-tv/.kotlin/
 
+# Android signing (never commit release keys)
+android-tv/keystore/
+*.jks
+*.jks.base64
+*.keystore
+*.keystore.base64
+
 # Local config
 .env
 .env.*

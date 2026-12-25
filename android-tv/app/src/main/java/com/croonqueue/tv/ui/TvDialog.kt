@@ -269,39 +269,45 @@ internal fun TvDialogButton(
     danger: Boolean = false,
     compact: Boolean = false,
     iconRes: Int? = null,
+    enabled: Boolean = true,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(if (compact) 13.dp else 15.dp)
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.03f else 1f,
+        targetValue = if (focused && enabled) 1.03f else 1f,
         animationSpec = tween(durationMillis = 140),
         label = "dialog-button-scale",
     )
     val background = when {
+        !enabled -> Brush.horizontalGradient(listOf(Color(0xFF4B3D63), Color(0xFF3D3152)))
         danger -> Brush.horizontalGradient(listOf(Color(0xFFE5484D), Color(0xFFB91C1C)))
         primary -> Brush.horizontalGradient(listOf(DialogPink, DialogPurple))
         else -> Brush.horizontalGradient(listOf(Color(0xFF33224D), Color(0xFF281A3E)))
     }
     Button(
         onClick = onClick,
+        enabled = enabled,
         shape = shape,
         contentPadding = PaddingValues(0.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
             contentColor = Color.White,
+            disabledContainerColor = Color.Transparent,
+            disabledContentColor = Color.White.copy(alpha = 0.55f),
         ),
         modifier = modifier
             .height(if (compact) 44.dp else 52.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                alpha = if (enabled) 1f else 0.72f
             }
             .background(background, shape)
             .onFocusChanged { focused = it.isFocused }
             .border(
                 BorderStroke(
-                    width = if (focused) 2.dp else 1.dp,
-                    color = if (focused) Color.White else Color.White.copy(alpha = 0.22f),
+                    width = if (focused && enabled) 2.dp else 1.dp,
+                    color = if (focused && enabled) Color.White else Color.White.copy(alpha = 0.22f),
                 ),
                 shape,
             ),

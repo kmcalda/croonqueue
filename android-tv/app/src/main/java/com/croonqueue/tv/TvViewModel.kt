@@ -37,6 +37,9 @@ import com.croonqueue.tv.data.normalizeServerUrl
 import com.croonqueue.tv.player.NewPipePlaybackResolver
 import com.croonqueue.tv.player.PublicInvidiousResolver
 import com.croonqueue.tv.player.ResolvedMedia
+import com.croonqueue.tv.update.ApkInstaller
+import com.croonqueue.tv.update.UpdateCheckState
+import com.croonqueue.tv.update.UpdateDownloadState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +55,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
@@ -105,6 +109,9 @@ data class TvUiState(
     val canGoBackFromSetup: Boolean = false,
     val activityToasts: List<ActivityEvent> = emptyList(),
     val djSpeaking: Boolean = false,
+    val updateState: UpdateCheckState = UpdateCheckState.Checking,
+    val updateDialogVisible: Boolean = false,
+    val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
 )
 
 class TvViewModel(application: Application) : AndroidViewModel(application) {
@@ -113,6 +120,8 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private val api: CroonQueueApi = container.api
     private val resolver: NewPipePlaybackResolver = container.playbackResolver
     private val publicFallback = PublicInvidiousResolver()
+    private val updateChecker = container.updateChecker
+    private val updateDownloader = container.updateDownloader
 
     private val _ui = MutableStateFlow(TvUiState())
     val ui: StateFlow<TvUiState> = _ui.asStateFlow()
@@ -151,6 +160,7 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
     private var deviceTts: TextToSpeech? = null
     private var deviceTtsReady = false
     private var pendingDeviceSpeech: PendingDeviceSpeech? = null
+    private var updateDownloadJob: Job? = null
 
     private companion object {
         const val RESOLUTION_CACHE_TTL_MS = 5 * 60 * 1000L
@@ -165,20 +175,131 @@ class TvViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val stored = settings.read()
             val base = stored.serverUrl
-            if (base.isNullOrBlank()) {
-                _ui.value = TvUiState(screen = TvScreen.Setup, serverUrl = DEFAULT_SERVER_URL)
-            } else if (!stored.roomCode.isNullOrBlank() && !stored.tvToken.isNullOrBlank()) {
-                _ui.value = TvUiState(
-                    screen = TvScreen.Loading,
-                    serverUrl = base,
-                    busy = true,
-                    hasSavedSession = true,
-                    savedRoomCode = stored.roomCode,
-                )
-                loadSavedRoom(base, stored.roomCode, stored.tvToken)
-            } else {
-                _ui.value = TvUiState(screen = TvScreen.Home, serverUrl = base)
+            val savedCode = stored.roomCode
+            val savedToken = stored.tvToken
+            val hasSavedRoom = !savedCode.isNullOrBlank() && !savedToken.isNullOrBlank()
+            when {
+                base.isNullOrBlank() -> {
+                    _ui.value = TvUiState(screen = TvScreen.Setup, serverUrl = DEFAULT_SERVER_URL)
+                }
+
+                hasSavedRoom -> {
+                    _ui.value = TvUiState(
+                        screen = TvScreen.Loading,
+                        serverUrl = base,
+                        busy = true,
+                        hasSavedSession = true,
+                        savedRoomCode = savedCode,
+                    )
+                }
+
+                else -> {
+                    _ui.value = TvUiState(screen = TvScreen.Home, serverUrl = base)
+                }
             }
+            checkForUpdates()
+            if (hasSavedRoom && !base.isNullOrBlank()) {
+                loadSavedRoom(base, savedCode.orEmpty(), savedToken.orEmpty())
+            }
+        }
+    }
+
+    private fun checkForUpdates() {
+        viewModelScope.launch {
+            _ui.update { it.copy(updateState = UpdateCheckState.Checking) }
+            val release = try {
+                updateChecker.findUpdate(BuildConfig.VERSION_NAME)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            _ui.update {
+                it.copy(
+                    updateState = release
+                        ?.let { UpdateCheckState.Available(it) }
+                        ?: UpdateCheckState.Idle,
+                )
+            }
+        }
+    }
+
+    fun openUpdateDialog() {
+        val current = _ui.value
+        if (current.screen != TvScreen.Home || current.updateState !is UpdateCheckState.Available) return
+        _ui.update {
+            it.copy(
+                updateDialogVisible = true,
+                updateDownloadState = if (it.updateDownloadState is UpdateDownloadState.Failed) {
+                    UpdateDownloadState.Idle
+                } else {
+                    it.updateDownloadState
+                },
+            )
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _ui.update {
+            it.copy(
+                updateDialogVisible = false,
+                updateDownloadState = UpdateDownloadState.Idle,
+            )
+        }
+    }
+
+    fun downloadUpdate() {
+        val release = (_ui.value.updateState as? UpdateCheckState.Available)?.release ?: return
+        if (updateDownloadJob?.isActive == true) return
+        updateDownloadJob = viewModelScope.launch {
+            _ui.update { it.copy(updateDownloadState = UpdateDownloadState.Downloading(null)) }
+            try {
+                val updatesDir = File(getApplication<Application>().filesDir, "updates")
+                val file = updateDownloader.download(release, updatesDir) { progress ->
+                    _ui.update { state ->
+                        if (state.updateDownloadState is UpdateDownloadState.Downloading) {
+                            state.copy(updateDownloadState = UpdateDownloadState.Downloading(progress))
+                        } else {
+                            state
+                        }
+                    }
+                }
+                if (!ApkInstaller.validateUpdateApk(
+                        getApplication(),
+                        file,
+                        BuildConfig.VERSION_CODE.toLong(),
+                    )
+                ) {
+                    file.delete()
+                    throw IOException("The downloaded file is not a valid CroonQueue update.")
+                }
+                _ui.update { it.copy(updateDownloadState = UpdateDownloadState.Ready(file)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update {
+                    it.copy(
+                        updateDownloadState = UpdateDownloadState.Failed(
+                            e.message?.takeIf { message -> message.isNotBlank() }
+                                ?: "Could not download the update. Try again.",
+                        ),
+                    )
+                }
+            } finally {
+                updateDownloadJob = null
+            }
+        }
+    }
+
+    fun markUpdateInstallerLaunched() {
+        updateDownloadJob = null
+        _ui.update {
+            it.copy(
+                updateDialogVisible = false,
+                updateDownloadState = UpdateDownloadState.Idle,
+            )
         }
     }
 

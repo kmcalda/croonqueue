@@ -4,6 +4,10 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val appVersionName = providers.gradleProperty("appVersionName").orElse("0.1.0").get()
+val appVersionCode = providers.gradleProperty("appVersionCode").orElse("1").get().toInt()
+val releaseKeystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "com.croonqueue.tv"
     compileSdk {
@@ -16,16 +20,34 @@ android {
         applicationId = "com.croonqueue.tv"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    signingConfigs {
+        if (releaseKeystorePath != null) {
+            val signingStorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+                ?: error("ANDROID_KEYSTORE_PASSWORD is required when ANDROID_KEYSTORE_PATH is set.")
+            val signingKeyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+                ?: error("ANDROID_KEY_ALIAS is required when ANDROID_KEYSTORE_PATH is set.")
+            val signingKeyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
+                ?: error("ANDROID_KEY_PASSWORD is required when ANDROID_KEYSTORE_PATH is set.")
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = signingStorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -41,6 +63,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {

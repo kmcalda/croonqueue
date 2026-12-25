@@ -72,6 +72,15 @@ fun CroonQueueApp(viewModel: TvViewModel) {
                     onDismissNotice = viewModel::dismissNotice,
                 )
             }
+            if (ui.screen == TvScreen.Home) {
+                LandingUpdateOverlay(
+                    ui = ui,
+                    onOpenUpdate = viewModel::openUpdateDialog,
+                    onDismissDialog = viewModel::dismissUpdateDialog,
+                    onDownloadUpdate = viewModel::downloadUpdate,
+                    onInstallerLaunched = viewModel::markUpdateInstallerLaunched,
+                )
+            }
         }
     }
 }

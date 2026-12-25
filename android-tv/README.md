@@ -53,6 +53,12 @@ guest controls remain on the web/mobile app.
   transport/corner controls, and remote Back opening TV room options while in a
   room.
 - Supports HTTP servers on a local LAN (cleartext enabled for self-hosted use).
+- Launch-time update check against GitHub Releases: a pulsing badge appears at
+  the top-right of the landing page while checking, hides when no update exists,
+  and becomes a **NEW UPDATE** pill when a newer Android release is available.
+  Tapping it opens a D-pad-friendly dialog with release notes, **Download and
+  install**, and **Cancel**; installation hands off to Android's package
+  installer after downloading the signed APK into app-private storage.
 
 ## Requirements
 
@@ -80,6 +86,61 @@ Unit tests:
 The app uses Android Gradle Plugin 9.5.3's built-in Kotlin support (do not add
 `org.jetbrains.kotlin.android`) and uses the Java 25 toolchain with Java 21
 bytecode compatibility, matching the current AGP/Metrolist setup.
+
+## Releases and app updates
+
+GitHub Releases are built from tags matching `android-vMAJOR.MINOR.PATCH`
+(for example `android-v0.2.0`). The `.github/workflows/android-release.yml`
+workflow runs unit tests, builds a signed release APK with the tag's
+`versionName` and a monotonic `versionCode`
+(`major * 1_000_000 + minor * 1_000 + patch`), and publishes the GitHub Release
+with `croonqueue-tv-v<version>.apk` plus a `.sha256` checksum.
+
+### One-time signing setup
+
+Every release must use the same signing key, otherwise Android rejects updates
+over an installed copy. From the repository root, generate a release keystore
+outside the repository and add its values as GitHub Actions repository secrets:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\setup-android-release-keystore.ps1
+```
+
+Or manually with JDK 25 `keytool`:
+
+```powershell
+keytool -genkeypair -v -keystore "$env:USERPROFILE\.croonqueue\android\croonqueue-release.jks" `
+  -storetype PKCS12 -alias croonqueue -keyalg RSA -keysize 4096 -validity 10000
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\.croonqueue\android\croonqueue-release.jks")) |
+  Set-Content "$env:USERPROFILE\.croonqueue\android\croonqueue-release.jks.base64" -Encoding ascii -NoNewline
+```
+
+Add these repository secrets under **Settings → Secrets and variables → Actions**:
+
+- `ANDROID_KEYSTORE_BASE64` — contents of `croonqueue-release.jks.base64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS` — `croonqueue` unless you chose another alias
+- `ANDROID_KEY_PASSWORD` — usually the same as the keystore password
+
+Keep the keystore and passwords backed up. Do not commit them; `.jks`,
+`.keystore`, and base64 variants are gitignored.
+
+> Existing debug builds are signed with a different key. Uninstall the old
+> debug app once, install the first release-signed APK, and future in-app
+> updates will install normally over it.
+
+### Publishing a release
+
+```powershell
+git tag -a android-v0.2.0 -m "CroonQueue TV v0.2.0"
+git push origin android-v0.2.0
+```
+
+The release body (which the app shows as update details) is generated from
+GitHub release notes and can be edited on the release page afterward. The app
+checks GitHub Releases once on launch; the pulsing indicator and update pill
+appear only on the landing page. If no newer `android-v*` release with an APK
+asset exists or the check fails, the indicator hides silently.
 
 ## Server URL behavior
 
