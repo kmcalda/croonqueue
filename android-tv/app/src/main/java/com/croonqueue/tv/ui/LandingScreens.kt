@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.croonqueue.tv.BuildConfig
 import com.croonqueue.tv.R
 import com.croonqueue.tv.TvUiState
 import com.croonqueue.tv.data.DEFAULT_SERVER_URL
@@ -539,6 +540,14 @@ private fun LandingHero(
             fontSize = if (compact) 11.sp else 13.sp,
             lineHeight = if (compact) 15.sp else 18.sp,
             modifier = Modifier.widthIn(max = 480.dp),
+        )
+        Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+        Text(
+            text = "CroonQueue TV v${BuildConfig.VERSION_NAME}",
+            color = LandingMuted.copy(alpha = 0.62f),
+            fontSize = if (compact) 10.sp else 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.6.sp,
         )
     }
 }
