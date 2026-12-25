@@ -202,6 +202,12 @@ def test_prefetch_endpoint_skips_resolvers_for_embeddable_and_uses_relay_fallbac
         code = created["code"]
         headers = {"X-TV-Token": created["tv_token"]}
         video_id = results[0]["video_id"]
+        off = client.post(
+            f"/api/rooms/{code}/host/command",
+            json={"command": "set_ad_free", "ad_free": False},
+            headers={"X-Host-Pin": created["host_pin"]},
+        )
+        assert off.status_code == 200
         assert (
             client.post(f"/api/rooms/{code}/prefetch/{video_id}", headers=headers).status_code
             == 202
@@ -228,7 +234,7 @@ def test_prefetch_endpoint_skips_resolvers_for_embeddable_and_uses_relay_fallbac
         assert direct.calls == [video_id]
         assert public.calls == [video_id]
 
-    # Ad-free preference warms resolvers even for embeddable videos.
+    # Default ad-free preference warms resolvers even for embeddable videos.
     monkeypatch.setenv("PLAYBACK_MODE", "auto")
     checker = FakeEmbeddableChecker(True)
     direct = FakeDirectResolver()
@@ -240,13 +246,7 @@ def test_prefetch_endpoint_skips_resolvers_for_embeddable_and_uses_relay_fallbac
         code = created["code"]
         headers = {"X-TV-Token": created["tv_token"]}
         video_id = results[0]["video_id"]
-        toggled = client.post(
-            f"/api/rooms/{code}/host/command",
-            json={"command": "set_ad_free", "ad_free": True},
-            headers={"X-Host-Pin": created["host_pin"]},
-        )
-        assert toggled.status_code == 200
-        assert toggled.json()["settings"]["ad_free"] is True
+        assert created["room"]["settings"]["ad_free"] is True
         assert (
             client.post(f"/api/rooms/{code}/prefetch/{video_id}", headers=headers).status_code
             == 202

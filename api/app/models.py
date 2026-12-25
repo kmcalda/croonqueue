@@ -5,7 +5,7 @@ class RoomSettings(BaseModel):
     qr_visible: bool = True
     joins_locked: bool = False
     strict_join: bool = False
-    ad_free: bool = False
+    ad_free: bool = True
     guest_song_limit: int = 10
     songs_per_turn: int = 2
     first_come_first_served: bool = False

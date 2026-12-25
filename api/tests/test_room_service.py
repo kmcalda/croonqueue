@@ -395,11 +395,11 @@ def test_guest_permissions_leave_lock_and_capacity():
         service.join_guest(room, "Late")
     assert exc.value.code == 403
     service.handle_host_command(room, HostCommand(command="set_lock", locked=False))
-    assert room.settings.ad_free is False
-    service.handle_host_command(room, HostCommand(command="set_ad_free", ad_free=True))
     assert room.settings.ad_free is True
     service.handle_host_command(room, HostCommand(command="set_ad_free", ad_free=False))
     assert room.settings.ad_free is False
+    service.handle_host_command(room, HostCommand(command="set_ad_free", ad_free=True))
+    assert room.settings.ad_free is True
     assert room.muted is False
     service.handle_host_command(room, HostCommand(command="set_muted", muted=True))
     assert room.muted is True
