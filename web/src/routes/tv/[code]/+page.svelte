@@ -2489,7 +2489,7 @@
 					<div class="tv-stage-card">
 						<div class="tv-stage-head">
 							<div class="tv-stage-singer">
-								<img class="tv-stage-mic" src="/requester-mic.svg" alt="" />
+								<img class="tv-stage-mic" src="/app-mark.png" alt="" />
 								<span>
 									{showCountdownHold || showCountdownExit
 										? heldCountdownLabel
