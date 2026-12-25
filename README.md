@@ -174,3 +174,5 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) for resolver details and deployment con
 ## License
 
 MIT © 2026 kmcalda — see [`LICENSE`](LICENSE).
+#   f e r r o d e s k  
+ 
